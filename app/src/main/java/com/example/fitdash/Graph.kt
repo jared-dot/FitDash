@@ -1,0 +1,167 @@
+package com.example.fitdash
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import kotlin.math.abs
+
+val rangeLabels = listOf("1m", "3m", "6m", "1y", "all")
+private val rangeMonths = listOf(1L, 3L, 6L, 12L, null)
+
+fun inRange(points: List<Point>, range: Int, today: LocalDate): List<Point> {
+    val from = rangeMonths[range]?.let { today.minusMonths(it) } ?: return points
+    return points.filter { it.date >= from }
+}
+
+private val shortDate = DateTimeFormatter.ofPattern("d MMM")
+private val longDate = DateTimeFormatter.ofPattern("d MMM yyyy")
+
+@Composable
+fun GraphTab(mine: List<SetEntry>, defaultMetric: Metric) {
+    val p = prefs(LocalContext.current)
+    val today = LocalDate.now()
+    var metric by rememberSaveable { mutableStateOf(defaultMetric) }
+    var range by rememberSaveable { mutableIntStateOf(rangeLabels.lastIndex) }
+    val usual = remember(mine) { mine.filter { it.done && it.reps > 0 }.groupingBy { it.reps }.eachCount().maxByOrNull { it.value }?.key ?: 5 }
+    var reps by rememberSaveable { mutableIntStateOf(usual) }
+    var menu by remember { mutableStateOf(false) }
+    var dots by remember { mutableStateOf(p.getBoolean("graph_dots", true)) }
+    var trend by remember { mutableStateOf(p.getBoolean("graph_trend", true)) }
+    var zero by remember { mutableStateOf(p.getBoolean("graph_zero", true)) }
+    val points = remember(mine, metric, range, reps) { inRange(series(mine, metric, reps), range, today) }
+    var picked by remember(points) { mutableIntStateOf(points.lastIndex) }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Picker(Metric.entries.map { it.label }, metric.ordinal, Modifier.weight(1f)) { metric = Metric.entries[it] }
+            Box {
+                IconBtn(Ico.More, "Graph options") { menu = true }
+                Menu(menu, { menu = false }) {
+                    MenuItem(if (dots) "Hide points" else "Show points") { menu = false; dots = !dots; p.edit().putBoolean("graph_dots", dots).apply() }
+                    MenuItem(if (trend) "Hide trend line" else "Show trend line") { menu = false; trend = !trend; p.edit().putBoolean("graph_trend", trend).apply() }
+                    MenuItem(if (zero) "Zoom Y axis to data" else "Start Y axis at 0") { menu = false; zero = !zero; p.edit().putBoolean("graph_zero", zero).apply() }
+                }
+            }
+        }
+        if (metric.needsReps) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (metric == Metric.Records) "Best weight for at least" else "Heaviest set of exactly", Modifier.weight(1f), color = Muted, fontSize = 14.sp)
+            IconBtn(Ico.Left, "Fewer reps", if (reps > 1) Color.White else Track) { if (reps > 1) reps-- }
+            Text("$reps ${if (reps == 1) "rep" else "reps"}", Modifier.width(64.dp), color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center)
+            IconBtn(Ico.Right, "More reps") { if (reps < 50) reps++ }
+        }
+        Segments(rangeLabels, range) { range = it }
+        if (points.isEmpty()) Text(
+            if (mine.none { it.done }) "Finish a set to start this graph." else "Nothing to show here. Try a longer time range" +
+                if (metric.needsReps) " or a different rep count." else ".", Modifier.padding(vertical = 24.dp), color = Muted)
+        else {
+            Box(Modifier.card().padding(10.dp)) {
+                LineChart(points, picked, { picked = it }, Pink, showPoints = dots, showTrend = trend, fromZero = zero,
+                    label = "${metric.label}, ${points.size} workouts")
+            }
+            val point = points[picked.coerceIn(0, points.lastIndex)]
+            Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text("%,.1f".format(point.value).removeSuffix(".0"), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+                    Text(" ${metric.unit}", Modifier.weight(1f).padding(bottom = 3.dp), color = Color.White, fontSize = 15.sp)
+                    Text(point.date.format(longDate), Modifier.padding(bottom = 3.dp), color = Muted, fontSize = 14.sp)
+                }
+                Text(mine.filter { it.done && it.date == point.date.toString() }.joinToString { "${fmt(it.weight)} × ${it.reps}" }, color = Muted, fontSize = 14.sp)
+            }
+            if (points.size > 1) Text("Tap a point on the graph for details", Modifier.fillMaxWidth(), color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+/** Dates run to scale, so gaps between workouts show as gaps. */
+@Composable
+fun LineChart(points: List<Point>, picked: Int, pick: (Int) -> Unit, color: Color, label: String, height: Dp = 300.dp,
+    showPoints: Boolean = true, showTrend: Boolean = true, fromZero: Boolean = true, goal: Double? = null) {
+    val measure = rememberTextMeasurer()
+    val style = TextStyle(color = Muted, fontSize = 12.sp)
+    val low = minOf(points.minOf { it.value }, goal ?: Double.MAX_VALUE)
+    val high = maxOf(points.maxOf { it.value }, goal ?: 0.0)
+    val ticks = remember(points, goal, fromZero) { axisTicks(low, high, fromZero) }
+    val first = points.first().date.toEpochDay()
+    val span = (points.last().date.toEpochDay() - first).coerceAtLeast(1)
+    fun across(i: Int): Float = if (points.size == 1) 0.5f else (points[i].date.toEpochDay() - first).toFloat() / span
+
+    Canvas(Modifier.fillMaxWidth().height(height).semantics { contentDescription = "Graph: $label" }.pointerInput(points) {
+        detectTapGestures { tap ->
+            val left = 42.dp.toPx()
+            val x = (tap.x - left) / (size.width - left - 10.dp.toPx())
+            pick(points.indices.minByOrNull { abs(across(it) - x) } ?: 0)
+        }
+    }) {
+        val left = 42.dp.toPx()
+        val right = size.width - 10.dp.toPx()
+        val top = 10.dp.toPx()
+        val bottom = size.height - 26.dp.toPx()
+        val lowest = ticks.first()
+        val range = ticks.last() - lowest
+        fun yOf(v: Double) = (bottom - (v - lowest) / range * (bottom - top)).toFloat()
+        fun spot(i: Int) = Offset(left + across(i) * (right - left), yOf(points[i].value))
+
+        for (t in ticks) {
+            val y = yOf(t)
+            drawLine(Line, Offset(left, y), Offset(right, y), 1.dp.toPx())
+            val text = measure.measure(if (t >= 10_000) "%.0fk".format(t / 1000) else fmt(t), style)
+            drawText(text, topLeft = Offset(left - 8.dp.toPx() - text.size.width, y - text.size.height / 2f))
+        }
+        val line = Path()
+        points.indices.forEach { i -> val s = spot(i); if (i == 0) line.moveTo(s.x, s.y) else line.lineTo(s.x, s.y) }
+        if (points.size > 1) {
+            val area = Path().apply {
+                addPath(line); lineTo(spot(points.lastIndex).x, bottom); lineTo(spot(0).x, bottom); close()
+            }
+            drawPath(area, color.copy(alpha = 0.16f))
+            drawPath(line, color, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round))
+        }
+        val dash = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx()))
+        if (showTrend) trendLine(points)?.let { (a, b) ->
+            drawLine(Red, Offset(left, yOf(a.coerceIn(lowest, ticks.last()))), Offset(right, yOf(b.coerceIn(lowest, ticks.last()))), 1.5.dp.toPx(), pathEffect = dash)
+        }
+        if (goal != null) drawLine(Color.White, Offset(left, yOf(goal)), Offset(right, yOf(goal)), 1.5.dp.toPx(), pathEffect = dash)
+        if (showPoints && points.size <= 80) points.indices.forEach { drawCircle(color, 3.5.dp.toPx(), spot(it)) }
+        val chosen = spot(picked.coerceIn(0, points.lastIndex))
+        drawCircle(Color.White, 6.5.dp.toPx(), chosen)
+        drawCircle(color, 4.dp.toPx(), chosen)
+
+        val years = points.first().date.year != points.last().date.year
+        val format = if (years) DateTimeFormatter.ofPattern("MMM yyyy") else shortDate
+        val dates = if (span < 2) listOf(0L to 0.5f).takeIf { points.size == 1 } ?: listOf(0L to 0f, span to 1f)
+            else listOf(0L to 0f, span / 2 to 0.5f, span to 1f)
+        for ((day, at) in dates) {
+            val text = measure.measure(LocalDate.ofEpochDay(first + day).format(format), style)
+            val x = (left + at * (right - left) - text.size.width * at).coerceAtMost(size.width - text.size.width)
+            drawText(text, topLeft = Offset(x, bottom + 8.dp.toPx()))
+        }
+    }
+}

@@ -4,9 +4,11 @@ import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.aggregate.AggregateMetric
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.BodyFatRecord
 import androidx.health.connect.client.records.NutritionRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -21,7 +23,12 @@ object Health {
     private val stepsPerm = HealthPermission.getReadPermission(StepsRecord::class)
     private val sleepPerm = HealthPermission.getReadPermission(SleepSessionRecord::class)
     private val foodPerm = HealthPermission.getReadPermission(NutritionRecord::class)
-    val permissions = setOf(stepsPerm, sleepPerm, foodPerm)
+    private val weightPerm = HealthPermission.getReadPermission(WeightRecord::class)
+    private val fatPerm = HealthPermission.getReadPermission(BodyFatRecord::class)
+    private val names = mapOf(stepsPerm to "steps", sleepPerm to "sleep", foodPerm to "nutrition", weightPerm to "weight", fatPerm to "body fat")
+    val permissions = names.keys
+    /** Plain names of what hasn't been allowed yet. */
+    fun missing(granted: Set<String>): List<String> = names.filterKeys { it !in granted }.values.toList()
     private val awake = setOf(SleepSessionRecord.STAGE_TYPE_AWAKE,
         SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED, SleepSessionRecord.STAGE_TYPE_OUT_OF_BED)
 
@@ -65,35 +72,45 @@ object Health {
         fun sleepOn(d: LocalDate): Int = sleep[d].orEmpty().sumOf { asleep(it) }.toInt()
         fun last(days: Int, value: (LocalDate) -> Int): List<Int> =
             (days - 1 downTo 0).map { value(today.minusDays(it.toLong())) }
-        fun streak(met: (LocalDate) -> Boolean): Int {
-            var day = if (met(today)) today else today.minusDays(1)
-            var n = 0
-            while (n < 30 && met(day)) { n++; day = day.minusDays(1) }
-            return n
-        }
+        fun month(met: (LocalDate) -> Boolean): List<Boolean> = (29 downTo 0).map { met(today.minusDays(it.toLong())) }
         // Bedtimes come from each day's longest session, so naps don't skew them
         val main = (0L..6L).mapNotNull { sleep[today.minusDays(it)]?.maxByOrNull { s -> asleep(s) } }
         fun minute(i: Instant): Int = i.atZone(zone).let { it.hour * 60 + it.minute }
         val now = food[today]
         return Day(
-            steps = stepsOn(today), stepStreak = streak { stepsOn(it) >= t.steps },
-            sleepMin = sleepOn(today), sleepStreak = streak { sleepOn(it) >= t.sleepMin },
-            kcal = kcalOn(today), logStreak = streak { kcalOn(it) > 0 },
+            steps = stepsOn(today), stepStreak = currentStreak(month { stepsOn(it) >= t.steps }),
+            // Last night is over once it has been recorded, so a short night ends the streak
+            sleepMin = sleepOn(today), sleepStreak = currentStreak(month { sleepOn(it) >= t.sleepMin }, todayOpen = sleepOn(today) == 0),
+            kcal = kcalOn(today), logStreak = currentStreak(month { kcalOn(it) > 0 }),
             protein = proteinOn(today),
             carbs = now?.get(NutritionRecord.TOTAL_CARBOHYDRATE_TOTAL)?.inGrams?.toInt() ?: 0,
             fat = now?.get(NutritionRecord.TOTAL_FAT_TOTAL)?.inGrams?.toInt() ?: 0,
-            bestStepStreak = longestRun(last(30) { stepsOn(it) }.map { it >= t.steps }),
+            bestStepStreak = longestStreak(month { stepsOn(it) >= t.steps }),
             stepDays = last(8) { stepsOn(it) }, sleepDays = last(7) { sleepOn(it) },
             kcalDays = last(8) { kcalOn(it) }, proteinDays = last(8) { proteinOn(it) },
             bed = averageClock(main.map { minute(it.startTime) }, 12 * 60),
             wake = averageClock(main.map { minute(it.endTime) }, 18 * 60)
         )
     }
+
+    /** Weigh-ins from the last 30 days, one per day, keeping the latest reading of each day. */
+    suspend fun readBody(c: Context): List<BodyEntry> {
+        val client = HealthConnectClient.getOrCreate(c)
+        val have = client.permissionController.getGrantedPermissions()
+        val zone = ZoneId.systemDefault()
+        val range = TimeRangeFilter.between(LocalDate.now().minusDays(29).atStartOfDay(zone).toInstant(), Instant.now())
+        val weights = if (weightPerm in have) client.readRecords(ReadRecordsRequest(WeightRecord::class, range)).records
+            .sortedBy { it.time }.associate { it.time.atZone(zone).toLocalDate() to it.weight.inPounds } else emptyMap()
+        val fats = if (fatPerm in have) client.readRecords(ReadRecordsRequest(BodyFatRecord::class, range)).records
+            .sortedBy { it.time }.associate { it.time.atZone(zone).toLocalDate() to it.percentage.value } else emptyMap()
+        return (weights.keys + fats.keys).sorted().map { day ->
+            BodyEntry(day.toString(), weights[day]?.let { Math.round(it * 10) / 10.0 }, fats[day]?.takeIf { it > 0 }, SYNCED)
+        }
+    }
 }
 
-fun longestRun(days: List<Boolean>): Int {
-    var best = 0
-    var run = 0
-    for (hit in days) { run = if (hit) run + 1 else 0; if (run > best) best = run }
-    return best
+/** Synced weigh-ins to save. Anything typed in by hand for that day wins. */
+fun bodyUpdates(synced: List<BodyEntry>, saved: List<BodyEntry>): List<BodyEntry> {
+    val have = saved.associateBy { it.date }
+    return synced.filter { s -> have[s.date].let { it == null || (it.source == SYNCED && it != s) } }
 }

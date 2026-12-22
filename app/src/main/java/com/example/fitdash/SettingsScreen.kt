@@ -1,107 +1,175 @@
 package com.example.fitdash
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.health.connect.client.PermissionController
+import kotlinx.coroutines.launch
 
-private val goalFields = listOf("bw" to "Bodyweight (lbs)", "gym" to "Workouts per week", "steps" to "Daily steps",
-    "sleep" to "Sleep goal (hours)", "kcal" to "Daily calories", "protein" to "Protein goal (g), blank for automatic",
-    "carbs" to "Carbs goal (g), blank for automatic", "fat" to "Fat goal (g), blank for automatic")
-private val logFields = listOf("inc" to "Weight step for + and - (lbs)", "rest" to "Rest timer (seconds)")
-
+/** Everything here saves as it is changed. `changed` tells the rest of the app to re-read the settings. */
 @Composable
-fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, resumes: Int, back: () -> Unit) {
+fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, body: List<BodyEntry>, t: Targets, resumes: Int, changed: () -> Unit, back: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val p = prefs(context)
-    var live by remember { mutableStateOf(p.getBoolean("live", false)) }
-    var granted by remember { mutableStateOf(emptySet<String>()) }
-    var key by remember { mutableStateOf(secrets(context).getString("gemini", null).orEmpty()) }
-    LaunchedEffect(resumes) { granted = runCatching { Health.granted(context) }.getOrDefault(emptySet()) }
-    val connect = rememberLauncherForActivityResult(
-        PermissionController.createRequestPermissionResultContract()) { granted = it }
-    val importCsv = rememberCsvImport(dao)
-    val exportCsv = rememberCsvExport(sets)
-    val values = remember {
-        val now = targets(p)
-        val shown = mapOf("bw" to fmt(now.bw), "gym" to "${now.gym}", "steps" to "${now.steps}",
-            "sleep" to "${now.sleepMin / 60.0}", "kcal" to "${now.kcal}", "inc" to fmt(now.increment), "rest" to "${now.restSec}")
-        mutableStateMapOf<String, String>().apply {
-            (goalFields + logFields).forEach { (k, _) -> put(k, shown[k] ?: p.getString(k, null).orEmpty()) }
-        }
-    }
-    @Composable
-    fun field(name: String, label: String) = OutlinedTextField(value = values[name].orEmpty(),
-        onValueChange = { values[name] = it }, modifier = Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+    Column(Modifier.fillMaxSize().background(Bg).systemBarsPadding().imePadding().padding(horizontal = 14.dp)) {
+        TopBar("Settings", back, "Back to dashboard", "Changes save as you make them")
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
 
-    Column(Modifier.fillMaxSize().background(Bg).systemBarsPadding().imePadding()
-        .verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconBtn(Ico.Left, "Back without saving", onClick = back)
-            Text("Settings", Modifier.weight(1f), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Button(onClick = {
-                val edit = p.edit()
-                values.forEach { (k, v) -> edit.putString(k, v.trim()) }
-                edit.apply()
-                secrets(context).edit().putString("gemini", key.trim()).apply()
-                back()
-            }) { Text("Save") }
-        }
+            SectionBar("Profile")
+            Group {
+                var name by remember { mutableStateOf(displayName(context)) }
+                val photo = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
+                    if (uri != null) scope.launch {
+                        try { Photo.save(context, uri) } catch (e: Exception) { toast(context, "That photo couldn't be used") }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Avatar(name.ifBlank { "Jared" }, 64.dp)
+                    val hasPhoto = remember(Photo.version) { Photo.file(context).exists() }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        QuietButton(if (hasPhoto) "Change photo" else "Choose photo", Modifier.fillMaxWidth()) { photo.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+                        if (hasPhoto) QuietButton("Remove photo", Modifier.fillMaxWidth(), Muted) { Photo.remove(context) }
+                    }
+                }
+                Entry(name, { name = it; p.edit().putString("name", it).apply(); changed() }, "Display name")
+                Text("Your photo is copied into the app and stays on this phone.", color = Muted, fontSize = 13.sp)
+            }
 
-        Heading("Health data")
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (live) "Live Health Connect data" else "Mock data", Modifier.weight(1f), color = Color.White)
-            Switch(checked = live, onCheckedChange = { live = it; p.edit().putBoolean("live", it).apply() })
-        }
-        if (!live) OutlinedButton(onClick = {
-            p.edit().putInt("mock", (p.getInt("mock", 0) + 1) % samples.size).apply()
-            back()
-        }) { Text("Show next sample day") }
-        Text(when {
-            !Health.available(context) -> "Health Connect is unavailable. Install or update it."
-            granted.containsAll(Health.permissions) -> "Connected"
-            granted.any { it in Health.permissions } -> "Partly connected"
-            else -> "Disconnected"
-        }, color = Muted)
-        Button(enabled = Health.available(context), onClick = { connect.launch(Health.permissions) }) {
-            Text("Connect Health Connect")
-        }
+            SectionBar("Targets & Macros")
+            Group {
+                TwoSettings("gym", "Workouts per week", "4", changed, "steps", "Daily steps", "6500")
+                TwoSettings("sleep", "Sleep goal (hours)", "8", changed, "kcal", "Daily calories", "1700")
+                TwoSettings("protein", "Protein (g)", "${t.protein} auto", changed, "carbs", "Carbs (g)", "${t.carbs} auto")
+                TwoSettings("fat", "Fat (g)", "${t.fat} auto", changed, "bw", "Bodyweight (lbs)", "170")
+                Text("MyFitnessPal shares what you eat through Health Connect but not your goals, so copy those here. " +
+                    "Blank macros are split from your calories. Bodyweight is only used until you log a weigh-in.", color = Muted, fontSize = 13.sp)
+                Rule()
+                TwoSettings("inc", "Weight step (lbs)", "5", changed, "rest", "Rest timer (sec)", "90")
+                Text("These are the workout defaults. Any exercise can have its own under its info button.", color = Muted, fontSize = 13.sp)
+            }
 
-        Heading("Goals")
-        goalFields.forEach { (k, label) -> field(k, label) }
+            SectionBar("Connected Apps & Launchers")
+            Group { Connections(resumes, changed, back) }
+            AppLaunchers()
 
-        Heading("Workout log")
-        logFields.forEach { (k, label) -> field(k, label) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = importCsv) { Text("Import CSV") }
-            OutlinedButton(onClick = exportCsv) { Text("Export CSV") }
+            SectionBar("Renpho / DEXA Calibration")
+            Group {
+                TwoSettings("goal_weight", "Goal weight (lbs)", "None", changed, "goal_fat", "Goal body fat (%)", "None")
+            }
+            Calibration(body.lastOrNull { it.fat != null }, t.fatMultiplier, changed)
+
+            SectionBar("AI Coach")
+            Group {
+                var key by remember { mutableStateOf(secrets(context).getString("gemini", null).orEmpty()) }
+                Entry(key, { key = it; secrets(context).edit().putString("gemini", it.trim()).apply(); changed() }, "Gemini API key (optional)",
+                    keyboard = KeyboardType.Password, transformation = PasswordVisualTransformation())
+                Text("Get a free key at aistudio.google.com. It stays on this phone. Tapping Analyze My Week sends a summary of your " +
+                    "workouts, steps, sleep and nutrition to Google, which may use free-tier content to improve its products.", color = Muted, fontSize = 13.sp)
+            }
+
+            SectionBar("Backup / CSV")
+            Group {
+                var confirming by remember { mutableStateOf(false) }
+                val importCsv = rememberCsvImport(dao)
+                val exportCsv = rememberCsvExport(sets)
+                val backup = rememberSaveFile("application/json", "FitDash_Backup.json", "Backup saved") { writeBackup(context) }
+                val restore = rememberOpen { text -> restoreBackup(context, text).also { changed() } }
+                Text("Full backup", color = Color.White, fontSize = 16.sp)
+                Text("Workouts, routines, exercise notes, weigh-ins and settings. Your Gemini key and photo aren't included.", color = Muted, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MainButton("Back up", Modifier.weight(1f), onClick = backup)
+                    QuietButton("Restore", Modifier.weight(1f)) { confirming = true }
+                }
+                Rule()
+                Text("FitNotes CSV", color = Color.White, fontSize = 16.sp)
+                Text("Finished sets only. Importing skips sets you already have.", color = Muted, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuietButton("Import", Modifier.weight(1f), onClick = importCsv)
+                    QuietButton("Export", Modifier.weight(1f), onClick = exportCsv)
+                }
+                if (confirming) ConfirmPanel("Restore a backup?", "This replaces every workout, routine, weigh-in and setting in the app with what's in the file.", "Choose file",
+                    { confirming = false }, restore)
+            }
         }
-
-        Heading("AI Coach (optional)")
-        OutlinedTextField(value = key, onValueChange = { key = it }, modifier = Modifier.fillMaxWidth(),
-            label = { Text("Gemini API key") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-        Text("Get a free key at aistudio.google.com. The key stays on this phone. Tapping Analyze My Week sends a 7-day " +
-            "summary of your workouts, steps, sleep and nutrition to Google, which may use free-tier content to improve its products.",
-            color = Muted, fontSize = 13.sp)
     }
 }
 
 @Composable
-private fun Heading(text: String) =
-    Text(text, Modifier.padding(top = 10.dp), color = Pink, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+private fun Group(content: @Composable ColumnScope.() -> Unit) =
+    Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+
+/** Two number settings side by side. The placeholder shows what applies when a field is blank. */
+@Composable
+private fun TwoSettings(key1: String, label1: String, blank1: String, changed: () -> Unit, key2: String, label2: String, blank2: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Setting(key1, label1, blank1, Modifier.weight(1f), changed)
+        Setting(key2, label2, blank2, Modifier.weight(1f), changed)
+    }
+}
+
+@Composable
+private fun Setting(key: String, label: String, blank: String, modifier: Modifier, changed: () -> Unit) {
+    val p = prefs(LocalContext.current)
+    val stored = p.getString(key, null).orEmpty()
+    var text by remember { mutableStateOf(stored) }
+    // Picks up values changed elsewhere, such as by restoring a backup
+    LaunchedEffect(stored) { if (stored != text.trim()) text = stored }
+    Entry(text, { text = it; p.edit().putString(key, it.trim()).apply(); changed() }, label, modifier, KeyboardType.Decimal, placeholder = blank)
+}
+
+@Composable
+private fun ColumnScope.Connections(resumes: Int, changed: () -> Unit, back: () -> Unit) {
+    val context = LocalContext.current
+    val p = prefs(context)
+    var live by remember { mutableStateOf(p.getBoolean("live", false)) }
+    var granted by remember { mutableStateOf<Set<String>?>(null) }
+    LaunchedEffect(resumes) { granted = runCatching { Health.granted(context) }.getOrDefault(emptySet()) }
+    val connect = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted = it; changed() }
+    val available = Health.available(context)
+    val missing = Health.missing(granted.orEmpty())
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(if (live) "Live data" else "Mock data", color = Color.White, fontSize = 16.sp)
+            Text(if (live) "Steps, sleep, nutrition and weigh-ins from Health Connect" else "Sample steps, sleep and nutrition", color = Muted, fontSize = 13.sp)
+        }
+        Switch(checked = live, onCheckedChange = { live = it; p.edit().putBoolean("live", it).apply(); changed() },
+            colors = SwitchDefaults.colors(checkedThumbColor = Bg, checkedTrackColor = Color.White, uncheckedThumbColor = Muted, uncheckedTrackColor = Bg, uncheckedBorderColor = Track))
+    }
+    if (!live) QuietButton("Show next sample day", Modifier.fillMaxWidth()) {
+        p.edit().putInt("mock", (p.getInt("mock", 0) + 1) % samples.size).apply()
+        changed()
+        back()
+    }
+    Rule()
+    val (label, color) = when {
+        !available -> "Health Connect is unavailable. Install or update it." to Orange
+        granted == null -> "Checking…" to Muted
+        missing.isEmpty() -> "Connected" to Green
+        missing.size == Health.permissions.size -> "Disconnected" to Orange
+        else -> "Connected, but not to ${missing.joinToString(" or ")}" to Gold
+    }
+    Text(label, color = color, fontSize = 15.sp)
+    if (missing.isNotEmpty()) {
+        MainButton(if (missing.size == Health.permissions.size) "Connect Health Connect" else "Allow the rest", Modifier.fillMaxWidth(), enabled = available) { connect.launch(Health.permissions) }
+        Text("If no permission screen appears, open Health Connect with the button further down and allow FitDash there.", color = Muted, fontSize = 13.sp)
+    }
+    Text("For Renpho weigh-ins, turn on Health Connect in the Renpho app. You can also type them in under Weight.", color = Muted, fontSize = 13.sp)
+}

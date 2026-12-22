@@ -1,7 +1,6 @@
 package com.example.fitdash
 
 import android.content.SharedPreferences
-import androidx.compose.ui.graphics.Color
 import kotlin.math.abs
 import kotlin.math.min
 
@@ -43,8 +42,8 @@ fun clock(minutes: Int): String {
 fun hm(minutes: Int): String = "${abs(minutes) / 60}h ${abs(minutes) % 60}m"
 
 val samples = listOf(
-    Day(6400, 5, 435, 82, 4, 1420, 12, 128, 140, 42, 9,
-        listOf(7100, 5200, 5900, 6900, 7400, 6600, 8100, 6700, 6400), listOf(490, 455, 480, 500, 485, 490, 435),
+    Day(6400, 5, 485, 82, 5, 1420, 12, 128, 140, 42, 9,
+        listOf(7100, 5200, 5900, 6900, 7400, 6600, 8100, 6700, 6400), listOf(490, 455, 480, 500, 485, 490, 485),
         listOf(1650, 1710, 1580, 1820, 1690, 1600, 1740, 1420), listOf(131, 140, 122, 118, 135, 129, 138, 128), 1385, 410),
     Day(3900, 0, 330, 64, 0, 1810, 13, 110, 190, 66, 6,
         listOf(6600, 4800, 6700, 5100, 3900, 7000, 4500, 5600, 3900), listOf(400, 420, 390, 450, 410, 380, 330),
@@ -56,26 +55,30 @@ val samples = listOf(
 
 data class Targets(
     val bw: Double, val gym: Int, val steps: Int, val sleepMin: Int, val kcal: Int,
-    val protein: Int, val carbs: Int, val fat: Int, val increment: Double, val restSec: Int
+    val protein: Int, val carbs: Int, val fat: Int, val increment: Double, val restSec: Int,
+    val goalWeight: Double? = null, val goalFat: Double? = null, val fatMultiplier: Double = 1.0
 )
 
-/** Blank macro goals are split from the calorie goal: 30% protein, 40% carbs, 30% fat. */
-fun targets(p: SharedPreferences): Targets {
-    fun num(key: String, default: Double) =
-        p.getString(key, null)?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it > 0 } ?: default
+/**
+ * Blank macro goals are split from the calorie goal: 30% protein, 40% carbs, 30% fat.
+ * Strength ranks use the latest logged weight, and the typed-in bodyweight until there is one.
+ */
+fun targets(p: SharedPreferences, latestWeight: Double? = null): Targets {
+    fun set(key: String) = p.getString(key, null)?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it > 0 }
+    fun num(key: String, default: Double) = set(key) ?: default
     fun whole(key: String, default: Double) = num(key, default).toInt().coerceAtLeast(1)
     val kcal = whole("kcal", 1700.0)
-    return Targets(num("bw", 170.0), whole("gym", 4.0), whole("steps", 6500.0),
+    return Targets(latestWeight ?: num("bw", 170.0), whole("gym", 4.0), whole("steps", 6500.0),
         (num("sleep", 8.0) * 60).toInt().coerceAtLeast(1), kcal,
         whole("protein", kcal * 0.30 / 4), whole("carbs", kcal * 0.40 / 4), whole("fat", kcal * 0.30 / 9),
-        num("inc", 5.0), whole("rest", 90.0))
+        num("inc", 5.0), whole("rest", 90.0), set("goal_weight"), set("goal_fat"), num("fatmult", 1.0))
 }
 
 fun statusColor(label: String) = when (label) {
-    "Healthy" -> Color(0xFF7DDC8A)
-    "Recovering" -> Color(0xFFF2D36B)
-    "Fatigued" -> Color(0xFFFF5D5D)
-    else -> Color(0xFFB4B4BC)
+    "Healthy" -> Green
+    "Recovering" -> Gold
+    "Fatigued" -> Red
+    else -> Muted
 }
 
 /** Steps and food are judged against how far through the day it is (7 am to 10 pm). Missing data is left out. */

@@ -1,25 +1,23 @@
 package com.example.fitdash
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -38,17 +36,27 @@ fun dayTitle(date: LocalDate): String {
     }
 }
 
-fun groupColor(group: String) = when (group) {
+fun groupColor(category: String) = when (category) {
     "Chest" -> Pink
-    "Back" -> Color(0xFF7FB8FF)
+    "Back" -> Blue
     "Legs" -> Teal
     "Shoulders" -> Gold
-    "Arms" -> Violet
-    "Core" -> Color(0xFFFFA76B)
+    "Biceps" -> Violet
+    "Triceps" -> Color(0xFFE08BFF)
+    "Forearms" -> Color(0xFFA3B8CC)
+    "Abs" -> Orange
     else -> Muted
 }
 
-private enum class Sheet { None, Calendar, Copy, Routines, SaveRoutine }
+/** One exercise in a day's workout. */
+data class Session(val name: String, val sets: List<SetEntry>) {
+    val superset get() = sets.first().superset
+}
+
+fun sessions(day: List<SetEntry>): List<Session> =
+    day.sortedWith(compareBy({ it.position }, { it.id })).groupBy { it.exercise }.map { (name, sets) -> Session(name, sets.sortedBy { it.id }) }
+
+private enum class Sheet { None, Calendar, Copy, SaveRoutine }
 
 @Composable
 fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, back: () -> Unit) {
@@ -57,148 +65,189 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, back: () -> Unit) {
     val today = LocalDate.now().toEpochDay().toInt()
     val pager = rememberPagerState(initialPage = today) { today + 3650 }
     val date = LocalDate.ofEpochDay(pager.currentPage.toLong())
+    val iso = date.toString()
     var training by rememberSaveable { mutableStateOf<String?>(null) }
     var picking by rememberSaveable { mutableStateOf(false) }
     var sheet by remember { mutableStateOf(Sheet.None) }
     var menu by remember { mutableStateOf(false) }
-    var removing by remember { mutableStateOf<List<SetEntry>>(emptyList()) }
+    var options by remember { mutableStateOf<Session?>(null) }
+    var linking by remember { mutableStateOf<Session?>(null) }
+    var details by remember { mutableStateOf<Session?>(null) }
+    var removing by remember { mutableStateOf<Session?>(null) }
     val exerciseFlow = remember { dao.exercises() }
-    val routineFlow = remember { dao.routines() }
     val saved by exerciseFlow.collectAsState(emptyList())
-    val routines by routineFlow.collectAsState(emptyList())
+    val book = rememberBook(dao)
     val lifts = remember(sets, saved) { library(sets, saved) }
     val won = remember(sets) { trophies(sets) }
     val byDate = remember(sets) { sets.groupBy { it.date } }
     val importCsv = rememberCsvImport(dao)
     val exportCsv = rememberCsvExport(sets)
-    val iso = date.toString()
+    val now = remember(byDate, iso) { sessions(byDate[iso].orEmpty()) }
+    val slots = now.map { Slot(it.name, it.superset) }
 
-    fun add(copied: List<SetEntry>) {
-        scope.launch { dao.insert(copied.map { it.copy(id = 0, date = iso, notes = "") }) }
-        sheet = Sheet.None
-    }
+    fun arrange(order: List<Slot>) = scope.launch { order.forEachIndexed { i, slot -> dao.arrange(iso, slot.key, i + 1, slot.superset) } }
 
     val exercise = training
     if (exercise != null) {
         BackHandler { training = null }
-        val category = lifts.firstOrNull { it.name.equals(exercise, ignoreCase = true) }?.category ?: "Other"
-        TrainingScreen(dao, sets, exercise, category, date, won, t) { training = null }
+        val lift = lifts.firstOrNull { it.name.equals(exercise, ignoreCase = true) } ?: Lift(exercise, "Other", false)
+        key(exercise) {
+            TrainingScreen(dao, sets, lift, saved.firstOrNull { it.name == lift.name }, date, won, t, slots, { training = it }) { training = null }
+        }
         return
     }
     if (picking) {
-        ExercisePicker(dao, lifts, { picking = false }) { training = it; picking = false }
+        ExerciseHub(dao, lifts, saved, sets, book, iso, t, { picking = false }, { training = it; picking = false }) { picking = false }
         return
     }
 
-    Column(Modifier.fillMaxSize().background(Bg).systemBarsPadding().padding(horizontal = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconBtn(Ico.Left, "Back to dashboard", onClick = back)
-            Text("Workout Log", Modifier.weight(1f), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+    Column(Modifier.fillMaxSize().background(Bg).systemBarsPadding().padding(horizontal = 14.dp)) {
+        TopBar("Workout Log", back, "Back to dashboard") {
             IconBtn(Ico.Calendar, "Calendar") { sheet = Sheet.Calendar }
             IconBtn(Ico.Plus, "Add exercise") { picking = true }
             Box {
                 IconBtn(Ico.More, "More options") { menu = true }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    @Composable
-                    fun item(label: String, action: () -> Unit) =
-                        DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; action() })
-                    item("Copy previous workout") { sheet = Sheet.Copy }
-                    item("Routines") { sheet = Sheet.Routines }
-                    if (byDate[iso] != null) item("Save day as routine") { sheet = Sheet.SaveRoutine }
-                    item("Import FitNotes CSV") { importCsv() }
-                    item("Export FitNotes CSV") { exportCsv() }
+                Menu(menu, { menu = false }) {
+                    MenuItem("Copy previous workout") { menu = false; sheet = Sheet.Copy }
+                    if (now.isNotEmpty()) MenuItem("Save day as routine") { menu = false; sheet = Sheet.SaveRoutine }
+                    MenuItem("Import FitNotes CSV") { menu = false; importCsv() }
+                    MenuItem("Export FitNotes CSV") { menu = false; exportCsv() }
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(10.dp)), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().card(), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(Ico.Left, "Previous day") { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }
-            Text(dayTitle(date), Modifier.weight(1f)
-                .clickable(onClickLabel = "Go to today") { scope.launch { pager.scrollToPage(today) } }
-                .padding(vertical = 12.dp), color = Color.White, fontSize = 17.sp, textAlign = TextAlign.Center)
+            Column(Modifier.weight(1f).clickable(onClickLabel = "Go to today") { scope.launch { pager.scrollToPage(today) } }.padding(vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(dayTitle(date), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+                val planned = byDate[iso].orEmpty()
+                if (planned.any { !it.done }) Text("${planned.count { it.done }} of ${planned.size} sets done", color = Muted, fontSize = 13.sp)
+            }
             IconBtn(Ico.Right, "Next day") { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }
         }
-        Spacer(Modifier.height(10.dp))
-        RestBanner()
+        WorkoutWindow(Modifier.padding(top = 12.dp))
         HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
-            val day = byDate[LocalDate.ofEpochDay(page.toLong()).toString()].orEmpty()
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (day.isEmpty()) EmptyDay({ picking = true }, { sheet = Sheet.Copy }, { sheet = Sheet.Routines })
-                day.groupBy { it.exercise }.forEach { (name, list) ->
-                    ExerciseCard(name, list, won, { training = name }) { removing = list }
+            val pageDate = LocalDate.ofEpochDay(page.toLong()).toString()
+            val day = remember(byDate, pageDate) { sessions(byDate[pageDate].orEmpty()) }
+            val groups = day.map { it.superset }
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
+                if (day.isEmpty()) EmptyDay(book.routines.isNotEmpty(), { picking = true }) { sheet = Sheet.Copy }
+                ReorderColumn(day, { it.name }, { order -> arrange(order.map { Slot(it.name, it.superset) }) }) { session, handle ->
+                    val i = day.indexOfFirst { it.name == session.name }.coerceAtLeast(0)
+                    val (first, last) = edges(groups, i)
+                    Box(Modifier.bracket(session.superset, first, last).padding(start = if (session.superset == 0) 0.dp else 14.dp, bottom = 10.dp)) {
+                        ExerciseCard(session, won, handle, { training = session.name }) { options = session }
+                    }
                 }
             }
         }
     }
 
+    val close = { sheet = Sheet.None }
     when (sheet) {
-        Sheet.Calendar -> CalendarDialog(byDate.keys, date, { sheet = Sheet.None }) {
-            sheet = Sheet.None
+        Sheet.Calendar -> CalendarPanel(byDate.filterValues { day -> day.any { it.done } }.keys, date, close) {
+            close()
             scope.launch { pager.scrollToPage(it.toEpochDay().toInt().coerceIn(0, today + 3649)) }
         }
-        Sheet.Copy -> CopyDialog(byDate.filterKeys { it < iso }, { sheet = Sheet.None }) { add(it) }
-        Sheet.Routines -> RoutinesDialog(routines, { sheet = Sheet.None },
-            { name -> scope.launch { dao.deleteRoutine(name) } }) { chosen ->
-            add(chosen.map { SetEntry(date = iso, exercise = it.exercise, category = it.category, weight = it.weight, reps = it.reps) })
-        }
-        Sheet.SaveRoutine -> NameDialog("Save day as routine", "Routine name", { sheet = Sheet.None }) { name ->
-            val day = byDate[iso].orEmpty()
+        Sheet.Copy -> CopyPanel(byDate.filterKeys { it < iso }.mapValues { (_, day) -> day.filter { it.done } }.filterValues { it.isNotEmpty() }, close) { copied ->
+            close()
+            val last = now.maxOfOrNull { it.sets.first().position } ?: 0
+            val order = copied.map { it.exercise }.distinct()
+            // Supersets are kept, numbered after any already in this day
+            val groupBase = slots.maxOfOrNull { it.superset } ?: 0
             scope.launch {
-                dao.deleteRoutine(name)
-                dao.insertRoutine(day.map { RoutineSet(routine = name, exercise = it.exercise, category = it.category, weight = it.weight, reps = it.reps) })
+                dao.insert(copied.map {
+                    it.copy(id = 0, date = iso, notes = "", done = false, position = last + 1 + order.indexOf(it.exercise),
+                        superset = if (it.superset == 0) 0 else groupBase + it.superset)
+                })
             }
-            sheet = Sheet.None
+        }
+        Sheet.SaveRoutine -> SaveRoutinePanel(book, close) { target, routineName, dayName ->
+            close()
+            scope.launch {
+                val id = target?.id ?: dao.addRoutine(Routine(name = routineName, position = (book.routines.maxOfOrNull { it.position } ?: 0) + 1))
+                val position = (target?.let { r -> book.daysOf(r).maxOfOrNull { it.position } } ?: 0) + 1
+                val day = dao.addDay(RoutineDay(routineId = id, name = dayName, position = position))
+                dao.addPlans(now.mapIndexed { i, s ->
+                    RoutineExercise(dayId = day, exercise = s.name, category = s.sets.first().category, position = i + 1, superset = s.superset)
+                })
+            }
         }
         Sheet.None -> {}
     }
-    if (removing.isNotEmpty()) AlertDialog(
-        onDismissRequest = { removing = emptyList() },
-        title = { Text("Delete ${removing.first().exercise}?") },
-        text = { Text("This removes ${removing.size} sets from ${dayTitle(LocalDate.parse(removing.first().date))}.") },
-        confirmButton = { TextButton(onClick = {
-            val gone = removing
-            removing = emptyList()
-            scope.launch { dao.delete(gone) }
-        }) { Text("Delete") } },
-        dismissButton = { TextButton(onClick = { removing = emptyList() }) { Text("Cancel") } }
-    )
-}
-
-@Composable
-private fun EmptyDay(start: () -> Unit, copy: () -> Unit, routines: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 72.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Workout log empty", color = Muted, fontSize = 17.sp)
-        Button(onClick = start) { Text("Start new workout") }
-        OutlinedButton(onClick = copy) { Text("Copy previous workout") }
-        OutlinedButton(onClick = routines) { Text("Routines") }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun ExerciseCard(name: String, sets: List<SetEntry>, won: Set<Long>, open: () -> Unit, remove: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(CardBg)
-        .combinedClickable(onClick = open, onLongClick = remove, onLongClickLabel = "Delete exercise").padding(14.dp)) {
-        Text(name, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.height(8.dp))
-        Box(Modifier.fillMaxWidth().height(2.dp).background(groupColor(groupOf(sets.first().category))))
-        Spacer(Modifier.height(4.dp))
-        sets.forEach { SetLine(it, it.id in won) }
-    }
-}
-
-/** One set the way FitNotes lists it: comment and trophy on the left, weight and reps on the right. */
-@Composable
-fun SetLine(set: SetEntry, pr: Boolean, number: Int? = null, onComment: (() -> Unit)? = null) {
-    Column {
-        Row(Modifier.fillMaxWidth().heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (onComment != null) IconBtn(Ico.Comment, "Comment", if (set.notes.isBlank()) Track else Color(0xFF7FB8FF), onComment)
-            if (number != null) Text("$number", Modifier.width(28.dp), color = Muted, textAlign = TextAlign.Center)
-            Box(Modifier.width(32.dp)) { if (pr) Icon24(Ico.Trophy, "Personal record", Gold) }
-            Text("${fmt(set.weight)} lbs", Modifier.weight(1f), color = Color.White, textAlign = TextAlign.End)
-            Text("${set.reps} reps", Modifier.width(88.dp), color = Color.White, textAlign = TextAlign.End)
+    options?.let { s ->
+        Panel(s.name, { options = null }) {
+            ActionRow(Ico.Link, if (s.superset == 0) "Add to superset" else "Edit superset") { options = null; linking = s }
+            ActionRow(Ico.Info, "Exercise details") { options = null; details = s }
+            ActionRow(Ico.Trash, "Remove from this workout", Red) { options = null; removing = s }
         }
-        if (set.notes.isNotBlank()) Text(set.notes, color = Muted, fontSize = 13.sp)
+    }
+    linking?.let { s ->
+        SupersetPanel(s.name, now.filter { it.name != s.name }.map { it.name to it.name },
+            now.filter { it.superset != 0 && it.superset == s.superset && it.name != s.name }.map { it.name }.toSet(), { linking = null }) {
+            arrange(linkSuperset(slots, s.name, it))
+        }
+    }
+    details?.let { s ->
+        InfoPanel(saved.firstOrNull { it.name == s.name } ?: Exercise(s.name, s.sets.first().category), t, { scope.launch { dao.saveExercise(it) } }) { details = null }
+    }
+    removing?.let { s ->
+        ConfirmPanel("Remove ${s.name}?", "This deletes ${s.sets.size} ${if (s.sets.size == 1) "set" else "sets"} from ${dayTitle(date)}.", "Remove", { removing = null }) {
+            scope.launch {
+                dao.delete(s.sets)
+                tidySupersets(slots.filter { it.key != s.name }).forEachIndexed { i, slot -> dao.arrange(iso, slot.key, i + 1, slot.superset) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyDay(hasRoutines: Boolean, start: () -> Unit, copy: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 64.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Workout log empty", color = Muted, fontSize = 17.sp)
+        MainButton("Start new workout", Modifier.width(260.dp), onClick = start)
+        QuietButton("Copy previous workout", Modifier.width(260.dp), onClick = copy)
+        if (!hasRoutines) Text("Routines live behind Start new workout: tap the title there and choose Create New Routine.",
+            Modifier.width(260.dp).padding(top = 8.dp), color = Muted, fontSize = 14.sp, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun ExerciseCard(s: Session, won: Set<Long>, handle: Modifier, open: () -> Unit, options: () -> Unit) {
+    Column(Modifier.fillMaxWidth().card().clickable(onClickLabel = "Open ${s.name}", onClick = open)) {
+        Row(Modifier.padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(s.name, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (s.superset != 0) SupersetBadge(s.superset)
+            }
+            IconBtn(Ico.More, "Options for ${s.name}", Muted, onClick = options)
+            Box(handle.size(48.dp), contentAlignment = Alignment.Center) { Icon24(Ico.Drag, "Drag to reorder", Muted) }
+        }
+        val category = categoryOf(s.sets.first().category, s.name)
+        Box(Modifier.padding(horizontal = 14.dp).fillMaxWidth().height(2.dp).background(groupColor(category), RoundedCornerShape(1.dp)))
+        val planned = s.sets.any { !it.done }
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+            s.sets.forEachIndexed { i, set ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { SetLine(set, set.id in won, i + 1) }
+                    if (planned) Box(Modifier.width(30.dp), contentAlignment = Alignment.CenterEnd) { if (set.done) Icon24(Ico.Check, "Done", Green, 20.dp) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SaveRoutinePanel(book: Book, close: () -> Unit, save: (Routine?, String, String) -> Unit) {
+    var target by remember { mutableIntStateOf(0) }
+    var routineName by remember { mutableStateOf("") }
+    var dayName by remember { mutableStateOf("") }
+    val existing = book.routines.getOrNull(target - 1)
+    val ready = dayName.isNotBlank() && (existing != null || routineName.isNotBlank())
+    Panel("Save day as routine", close, listOf("Cancel" to close, "Save" to if (ready) ({ save(existing, routineName.trim(), dayName.trim()) }) else null)) {
+        Picker(listOf("New routine") + book.routines.map { it.name }, target) { target = it }
+        if (existing == null) Entry(routineName, { routineName = it }, "Routine name")
+        Entry(dayName, { dayName = it }, "Day name", placeholder = "Upper 1")
+        Text("Exercises, order and supersets are saved. Sets copy from your previous workout each time.", color = Muted, fontSize = 14.sp)
     }
 }

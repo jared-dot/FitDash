@@ -1,6 +1,5 @@
 package com.example.fitdash
 
-import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -10,143 +9,174 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.time.LocalDate
 
-fun prefs(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
+/** Where the dashboard can take you. */
+class Go(val log: () -> Unit, val body: () -> Unit, val settings: () -> Unit)
 
 @Composable
-fun DashboardScreen(sets: List<SetEntry>, d: Day, t: Targets, status: Pair<String, Color>, insight: Insight?,
-    hasKey: Boolean, analyze: suspend () -> Unit, openLog: () -> Unit, openSettings: () -> Unit) {
+fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d: Day, t: Targets, status: Pair<String, Color>,
+    insight: Insight?, hasKey: Boolean, analyze: suspend () -> Unit, go: Go) {
+    val context = LocalContext.current
+    val today = LocalDate.now()
     var open by rememberSaveable { mutableIntStateOf(0) }
-    val s = remember(sets, t) { strength(sets, t.bw) }
+    val s = remember(sets, t, today) { strength(sets, t.bw, today) }
+    val b = remember(body, t, today) { BodyStats(body, t, today) }
     fun toggle(i: Int) { open = if (open == i) -1 else i }
 
     Column(
-        Modifier.fillMaxSize().background(Bg).systemBarsPadding()
-            .verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().background(Bg).systemBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Jared", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-                Text(status.first, color = status.second)
+                Text(name, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(status.first, color = status.second, fontSize = 16.sp)
             }
-            Box(Modifier.size(48.dp).clip(CircleShape).background(Color(0xFFE8E4DC))
-                .clickable(onClickLabel = "Settings") { openSettings() }, contentAlignment = Alignment.Center) {
-                Text("J", color = Bg, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            }
+            Avatar(name, 52.dp, Modifier.clickable(onClickLabel = "Settings", onClick = go.settings))
         }
-        CoachCard(insight, hasKey, analyze, openSettings)
-        Text("Fitness", color = Color.LightGray)
-        StatCard("Strength", "${s.weekSessions}/${t.gym} workouts this week\n${s.rank} • Level ${s.level}/4",
-            Pink, s.progress, Glyph.Heart, open == 0, { toggle(0) }, openLog) {
+        CoachCard(insight, hasKey, trainingFacts(sets, t.gym, today), analyze, go.settings)
+
+        SectionBar("Fitness")
+        StatCard("Strength", "${s.weekSessions}/${t.gym} workouts this week",
+            if (s.ranked) "${s.rank} • Level ${s.level}/4" else "No rank yet",
+            Pink, s.progress, Glyph.Heart, open == 0, { toggle(0) }, go.log, always = { WorkoutWindow(Modifier.padding(top = 14.dp)) }) {
             Bar(s.weekSessions / t.gym.toFloat(), Pink)
             Text(s.pr, color = Color.White, fontSize = 14.sp)
-            Button(onClick = openLog) { Text("Open Workout Log") }
+            if (!s.ranked) Text("Your rank comes from barbell bench, incline bench, squat, deadlift and overhead press. Log one to get it.", color = Muted, fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MainButton("Open Workout Log", Modifier.weight(1f), onClick = go.log)
+                if (!RestTimer.recent) QuietButton("Rest", icon = Ico.Hourglass) { RestTimer.start(t.restSec, "") }
+            }
         }
-        StatCard("Steps", "%,d / %,d • %d-day streak".format(d.steps, t.steps, d.stepStreak),
+        val hit = d.steps >= t.steps
+        val streak = if (d.stepStreak == 0) "No streak" else "${d.stepStreak}-day streak"
+        StatCard("Steps", "%,d / %,d".format(d.steps, t.steps), if (hit) "$streak, goal hit today" else "$streak, today in progress",
             Teal, 4f * d.steps / t.steps, Glyph.Bolt, open == 1, { toggle(1) }) {
             Bar(d.steps / t.steps.toFloat(), Teal)
             WeekDots(d.stepDays.takeLast(7), t.steps)
             Fact("7-day average", d.avgSteps?.let { "%,d".format(it) } ?: "No data")
-            Fact("Current streak", days(d.stepStreak))
+            Fact("Current streak", days(d.stepStreak) + if (d.stepStreak == 0) "" else if (hit) ", through today" else ", through yesterday")
             Fact("Best streak, last 30 days", days(d.bestStepStreak))
+            Text(if (hit) "Today counts: you've passed your goal." else "Today isn't counted until you reach %,d steps.".format(t.steps), color = Muted, fontSize = 13.sp)
+            QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
         }
-        val score = d.sleepScore?.let { " • Score $it" } ?: ""
-        StatCard("Sleep", "${hm(d.sleepMin)}$score\n${d.sleepStreak}-day streak",
+        StatCard("Sleep", (if (d.sleepMin > 0) hm(d.sleepMin) else "No sleep recorded") + (d.sleepScore?.let { " • Score $it" } ?: ""),
+            if (d.sleepStreak == 0) "No streak" else "${d.sleepStreak}-day streak",
             Violet, 4f * d.sleepMin / t.sleepMin, Glyph.Eye, open == 2, { toggle(2) }) {
             Bar(d.sleepMin / t.sleepMin.toFloat(), Violet)
             if (d.nights.isEmpty()) Fact("Last 7 nights", "No data")
             else {
                 val balance = sleepBalance(d, t.sleepMin)
-                Fact(if (balance < 0) "Weekly sleep debt" else "Weekly sleep surplus", hm(balance),
-                    if (balance < 0) Color(0xFFFF9F45) else Color(0xFF7DDC8A))
+                Fact(if (balance < 0) "Weekly sleep debt" else "Weekly sleep surplus", hm(balance), if (balance < 0) Orange else Green)
                 Fact("Nights recorded", "${d.nights.size} of 7")
                 Fact("Average bedtime", d.bed?.let { clock(it) } ?: "No data")
                 Fact("Average wake time", d.wake?.let { clock(it) } ?: "No data")
             }
+            QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
         }
-        Text("Body & Nutrition", color = Color.LightGray)
+
+        SectionBar("Body & Nutrition")
         val ratio = d.kcal / t.kcal.toFloat()
-        val kcalColor = when { ratio > 1.1f -> Color(0xFFFF5D5D); ratio > 1f -> Color(0xFFFF9F45); else -> Gold }
-        StatCard("Nutrition", "%,d / %,d kcal • %d-day streak".format(d.kcal, t.kcal, d.logStreak),
-            Gold, 4f * ratio, Glyph.Heart, open == 3, { toggle(3) }) {
+        val kcalColor = if (ratio > 1.1f) Red else if (ratio > 1f) Orange else Gold
+        StatCard("Nutrition", "%,d / %,d kcal".format(d.kcal, t.kcal), if (d.logStreak == 0) "No logging streak" else "${d.logStreak}-day logging streak",
+            Gold, 4f * ratio, Glyph.Flame, open == 3, { toggle(3) }) {
             Bar(ratio, kcalColor)
             Macro("Protein", d.protein, t.protein, Pink)
             Macro("Carbs", d.carbs, t.carbs, Teal)
             Macro("Fat", d.fat, t.fat, Violet)
             Fact("7-day average", d.avgKcal?.let { "%,d kcal".format(it) } ?: "No data")
+            if (d.kcal == 0 && d.avgKcal == null) Text("Nothing has arrived yet. In MyFitnessPal, turn on Health Connect sharing for nutrition.", color = Muted, fontSize = 13.sp)
+            QuietButton("Open MyFitnessPal", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, MYFITNESSPAL) }
         }
+        val fatLine = b.fat?.let { "%.1f%% body fat".format(it.value) + if (b.rawFat?.source != DEXA && t.fatMultiplier != 1.0) " (×${fmt(t.fatMultiplier)})" else "" }
+        StatCard("Weight", b.weight?.let { "%.1f lbs".format(it.value) + (t.goalWeight?.let { g -> " / ${fmt(g)} lbs" } ?: "") } ?: "No weigh-ins yet",
+            fatLine ?: "No body fat yet", Blue, 4f * b.progress, Glyph.Scale, open == 4, { toggle(4) }, go.body) {
+            if (t.goalWeight != null && b.weight != null) Bar(b.progress, Blue)
+            Fact("7-day average", b.average?.let { "%.1f lbs".format(it) } ?: "No data")
+            Fact("Change over 4 weeks", b.change?.let { signed(it, "lbs") } ?: "Not enough data")
+            if (b.weight != null && t.goalWeight != null) Fact("To goal", signed(t.goalWeight - b.weight.value, "lbs"))
+            t.goalFat?.let { Fact("Body fat goal", "${fmt(it)}%") }
+            calibrationNote(b.rawFat, t.fatMultiplier)?.let { Text("$it, your own calibration", color = Muted, fontSize = 13.sp) }
+            MainButton(if (b.weight == null) "Log weight" else "Open Weight & Body Fat", Modifier.fillMaxWidth(), onClick = go.body)
+        }
+
+        SectionBar("Quick launch")
+        AppLaunchers()
+    }
+}
+
+@Composable
+fun AppLaunchers() {
+    val context = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            QuietButton("MyFitnessPal", Modifier.weight(1f), icon = Ico.Launch) { openApp(context, MYFITNESSPAL) }
+            QuietButton("Google Health", Modifier.weight(1f), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
+        }
+        QuietButton("Health Connect", Modifier.fillMaxWidth(), icon = Ico.Launch) { openHealthConnect(context) }
     }
 }
 
 private fun days(n: Int) = if (n == 1) "1 day" else "$n days"
 
 @Composable
-private fun CoachCard(insight: Insight?, hasKey: Boolean, analyze: suspend () -> Unit, openSettings: () -> Unit) {
+private fun CoachCard(insight: Insight?, hasKey: Boolean, facts: String, analyze: suspend () -> Unit, openSettings: () -> Unit) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val shape = RoundedCornerShape(14.dp)
-    Column(Modifier.fillMaxWidth().background(CardBg, shape).border(1.dp, Color(0x33D0D0D6), shape).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().card().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         if (insight != null) {
-            Text(insight.text, color = Color.White, fontSize = 15.sp)
+            Text(insight.text, color = Color.White, fontSize = 15.sp, lineHeight = 22.sp)
             val day = runCatching { dayTitle(LocalDate.parse(insight.date)) }.getOrDefault(insight.date)
             Text("AI Coach, $day" + if (insight.live) "" else " (from mock data)", color = Muted, fontSize = 13.sp)
-        } else Text(if (hasKey) "Get a quick read on your last 7 days." else "Optional: add a free Gemini API key in Settings to use the AI Coach.",
-            color = Muted, fontSize = 14.sp)
-        error?.let { Text(it, color = Color(0xFFFF9F45), fontSize = 14.sp) }
-        Button(enabled = !busy, onClick = {
+        } else Text(if (hasKey) "Get a quick read on your week." else "Optional: add a free Gemini API key in Settings to use the AI Coach.", color = Muted, fontSize = 14.sp)
+        Text(facts, color = Color(0xFFD5DAE3), fontSize = 13.sp)
+        error?.let { Text(it, color = Orange, fontSize = 14.sp) }
+        MainButton(if (busy) "Analyzing…" else "Analyze My Week", enabled = !busy) {
             if (!hasKey) openSettings()
             else scope.launch {
                 busy = true
                 error = null
                 try { analyze() } catch (e: IOException) { error = e.message } finally { busy = false }
             }
-        }) { Text(if (busy) "Analyzing…" else "Analyze My Week") }
+        }
     }
 }
 
-@Composable
-private fun Fact(label: String, value: String, color: Color = Color.White) {
-    Row(Modifier.fillMaxWidth()) {
-        Text(label, Modifier.weight(1f), color = Muted, fontSize = 14.sp)
-        Text(value, color = color, fontSize = 14.sp)
-    }
-}
-
-/** Filled means the goal was hit, a hollow ring means it was missed. The last dot is today. */
+/** Filled means the goal was hit, a hollow ring means it was missed. Today has a dashed-looking gold ring until it is hit. */
 @Composable
 private fun WeekDots(values: List<Int>, goal: Int) {
     if (values.isEmpty()) return
     val today = LocalDate.now()
     val hits = values.count { it >= goal }
-    Row(Modifier.fillMaxWidth().semantics { contentDescription = "Goal hit on $hits of the last ${values.size} days" },
+    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = "Goal hit on $hits of the last ${values.size} days" },
         horizontalArrangement = Arrangement.SpaceBetween) {
         values.forEachIndexed { i, v ->
             val day = today.minusDays((values.size - 1 - i).toLong())
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val now = day == today
+            Column(Modifier.width(36.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 val dot = Modifier.size(18.dp)
-                Box(if (v >= goal) dot.background(Teal, CircleShape) else dot.border(2.dp, Track, CircleShape))
-                Text(day.dayOfWeek.name.take(1), color = if (day == today) Color.White else Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                Box(if (v >= goal) dot.background(Teal, CircleShape) else dot.border(2.dp, if (now) Gold else Track, CircleShape))
+                Text(if (now) "Now" else day.dayOfWeek.name.take(1), color = if (now) Color.White else Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
             }
         }
     }
@@ -155,32 +185,31 @@ private fun WeekDots(values: List<Int>, goal: Int) {
 @Composable
 private fun Macro(label: String, grams: Int, goal: Int, color: Color) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.width(64.dp), color = Muted, fontSize = 14.sp)
+        Text(label, Modifier.width(60.dp), color = Muted, fontSize = 14.sp)
         Bar(grams / goal.toFloat(), color, Modifier.weight(1f).height(6.dp))
-        Text("$grams / $goal g", Modifier.width(96.dp), color = Color.White, fontSize = 14.sp, textAlign = TextAlign.End)
+        Text("$grams / $goal g", Modifier.width(98.dp), color = Color.White, fontSize = 14.sp, textAlign = TextAlign.End)
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StatCard(
-    title: String, subtitle: String, accent: Color, progress: Float, glyph: Glyph,
-    selected: Boolean, onTap: () -> Unit, onDoubleTap: (() -> Unit)? = null,
+    title: String, line1: String, line2: String, accent: Color, progress: Float, glyph: Glyph,
+    selected: Boolean, onTap: () -> Unit, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {},
     detail: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(14.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).background(CardBg)
-        .border(if (selected) 2.dp else 1.dp, if (selected) Color.White else Color(0x33D0D0D6), shape)
-        .combinedClickable(onClick = onTap, onDoubleClick = onDoubleTap).padding(16.dp)) {
+    Column(Modifier.fillMaxWidth().card(selected).combinedClickable(onClick = onTap, onDoubleClick = onDoubleTap).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, color = accent, fontSize = 19.sp, fontWeight = FontWeight.Medium)
-                Text(subtitle, color = Color.White, fontSize = 14.sp)
+                Text(line1, color = Color.White, fontSize = 15.sp)
+                Text(line2, color = Muted, fontSize = 14.sp)
             }
             SegmentedRing(progress, accent, glyph, title)
         }
+        always()
         AnimatedVisibility(selected) {
-            Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = detail)
+            Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(11.dp), content = detail)
         }
     }
 }

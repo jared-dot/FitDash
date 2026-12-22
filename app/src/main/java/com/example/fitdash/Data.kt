@@ -5,45 +5,82 @@ import androidx.room.*
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
-import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.temporal.TemporalAdjusters
 
+/**
+ * One set. `position` orders exercises within a day, `superset` links exercises that share a number (0 is none),
+ * and `done` is false for sets a routine planned that haven't been ticked off. Only done sets count in stats.
+ */
 @Entity
 data class SetEntry(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val date: String, val exercise: String, val category: String,
-    val weight: Double, val reps: Int, val notes: String = ""
+    val weight: Double, val reps: Int, val notes: String = "",
+    val position: Int = 0, val superset: Int = 0, val done: Boolean = true
 ) {
     val e1rm get() = weight * (1 + reps / 30.0)
     val key get() = listOf(date, exercise, weight, reps, notes)
 }
 
-/** Favorites and custom exercises. Built-in exercises live in Library.kt. */
+/** Favorites, custom exercises and per-exercise defaults. Null means "use the app default". */
 @Entity
-data class Exercise(@PrimaryKey val name: String, val category: String, val favorite: Boolean = false)
+data class Exercise(
+    @PrimaryKey val name: String, val category: String, val favorite: Boolean = false,
+    val notes: String = "", val increment: Double? = null, val rest: Int? = null, val graph: String? = null
+)
 
 @Entity
-data class RoutineSet(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val routine: String, val exercise: String, val category: String, val weight: Double, val reps: Int
+data class Routine(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String, val position: Int = 0)
+
+@Entity
+data class RoutineDay(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0, val routineId: Long, val name: String, val position: Int = 0
 )
+
+/** `sets` is blank to copy the previous workout, or fixed sets written as "135x5;135x5". */
+@Entity
+data class RoutineExercise(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0, val dayId: Long, val exercise: String, val category: String,
+    val position: Int = 0, val superset: Int = 0, val sets: String = ""
+)
+
+/** One weigh-in per day. `fat` is the raw percentage; the calibration multiplier is applied when it is shown. */
+@Entity
+data class BodyEntry(@PrimaryKey val date: String, val weight: Double?, val fat: Double?, val source: String)
 
 @Dao
 interface SetDao {
-    @Query("SELECT * FROM SetEntry ORDER BY date, id") fun all(): Flow<List<SetEntry>>
-    @Query("SELECT * FROM SetEntry") suspend fun snapshot(): List<SetEntry>
+    @Query("SELECT * FROM SetEntry ORDER BY date, position, id") fun all(): Flow<List<SetEntry>>
+    @Query("SELECT * FROM SetEntry ORDER BY date, position, id") suspend fun snapshot(): List<SetEntry>
     @Insert suspend fun insert(sets: List<SetEntry>)
     @Update suspend fun update(set: SetEntry)
     @Delete suspend fun delete(sets: List<SetEntry>)
+    @Query("UPDATE SetEntry SET position = :position, superset = :superset WHERE date = :date AND exercise = :exercise")
+    suspend fun arrange(date: String, exercise: String, position: Int, superset: Int)
+
     @Query("SELECT * FROM Exercise") fun exercises(): Flow<List<Exercise>>
     @Upsert suspend fun saveExercise(exercise: Exercise)
-    @Query("SELECT * FROM RoutineSet ORDER BY id") fun routines(): Flow<List<RoutineSet>>
-    @Insert suspend fun insertRoutine(sets: List<RoutineSet>)
-    @Query("DELETE FROM RoutineSet WHERE routine = :name") suspend fun deleteRoutine(name: String)
+
+    @Query("SELECT * FROM Routine ORDER BY position, id") fun routines(): Flow<List<Routine>>
+    @Query("SELECT * FROM RoutineDay ORDER BY position, id") fun days(): Flow<List<RoutineDay>>
+    @Query("SELECT * FROM RoutineExercise ORDER BY position, id") fun plans(): Flow<List<RoutineExercise>>
+    @Insert suspend fun addRoutine(routine: Routine): Long
+    @Insert suspend fun addDay(day: RoutineDay): Long
+    @Insert suspend fun addPlans(plans: List<RoutineExercise>)
+    @Update suspend fun updateRoutine(routine: Routine)
+    @Update suspend fun updateDays(days: List<RoutineDay>)
+    @Update suspend fun updatePlans(plans: List<RoutineExercise>)
+    @Delete suspend fun deletePlan(plan: RoutineExercise)
+    @Delete suspend fun deleteDay(day: RoutineDay)
+    @Delete suspend fun deleteRoutine(routine: Routine)
+    @Query("DELETE FROM RoutineExercise WHERE dayId = :dayId") suspend fun clearDay(dayId: Long)
+
+    @Query("SELECT * FROM BodyEntry ORDER BY date") fun body(): Flow<List<BodyEntry>>
+    @Query("SELECT * FROM BodyEntry ORDER BY date") suspend fun bodySnapshot(): List<BodyEntry>
+    @Upsert suspend fun saveBody(entries: List<BodyEntry>)
+    @Delete suspend fun deleteBody(entry: BodyEntry)
 }
 
-/** Adds the two new tables and leaves logged sets untouched. */
 private val addExercisesAndRoutines = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS `Exercise` (`name` TEXT NOT NULL, `category` TEXT NOT NULL, " +
@@ -54,13 +91,45 @@ private val addExercisesAndRoutines = object : Migration(1, 2) {
     }
 }
 
-@Database(entities = [SetEntry::class, Exercise::class, RoutineSet::class], version = 2, exportSchema = false)
+/** Version 3 splits routines into days. Each old routine becomes a routine with a single "Day 1". */
+private val splitRoutinesIntoDays = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `SetEntry` ADD COLUMN `position` INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE `SetEntry` ADD COLUMN `superset` INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE `SetEntry` ADD COLUMN `done` INTEGER NOT NULL DEFAULT 1")
+        db.execSQL("ALTER TABLE `Exercise` ADD COLUMN `notes` TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE `Exercise` ADD COLUMN `increment` REAL")
+        db.execSQL("ALTER TABLE `Exercise` ADD COLUMN `rest` INTEGER")
+        db.execSQL("ALTER TABLE `Exercise` ADD COLUMN `graph` TEXT")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `Routine` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+            "`name` TEXT NOT NULL, `position` INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `RoutineDay` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+            "`routineId` INTEGER NOT NULL, `name` TEXT NOT NULL, `position` INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `RoutineExercise` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+            "`dayId` INTEGER NOT NULL, `exercise` TEXT NOT NULL, `category` TEXT NOT NULL, " +
+            "`position` INTEGER NOT NULL, `superset` INTEGER NOT NULL, `sets` TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `BodyEntry` (`date` TEXT NOT NULL, `weight` REAL, `fat` REAL, " +
+            "`source` TEXT NOT NULL, PRIMARY KEY(`date`))")
+        db.execSQL("INSERT INTO `Routine` (`name`, `position`) SELECT `routine`, MIN(`id`) FROM `RoutineSet` GROUP BY `routine`")
+        db.execSQL("INSERT INTO `RoutineDay` (`routineId`, `name`, `position`) SELECT `id`, 'Day 1', 0 FROM `Routine`")
+        db.execSQL("INSERT INTO `RoutineExercise` (`dayId`, `exercise`, `category`, `position`, `superset`, `sets`) " +
+            "SELECT d.`id`, s.`exercise`, MAX(s.`category`), MIN(s.`id`), 0, GROUP_CONCAT(s.`weight` || 'x' || s.`reps`, ';') " +
+            "FROM (SELECT * FROM `RoutineSet` ORDER BY `id`) s JOIN `Routine` r ON r.`name` = s.`routine` " +
+            "JOIN `RoutineDay` d ON d.`routineId` = r.`id` GROUP BY d.`id`, s.`exercise`")
+        db.execSQL("DROP TABLE `RoutineSet`")
+    }
+}
+
+@Database(
+    entities = [SetEntry::class, Exercise::class, Routine::class, RoutineDay::class, RoutineExercise::class, BodyEntry::class],
+    version = 3, exportSchema = false
+)
 abstract class Db : RoomDatabase() { abstract fun sets(): SetDao }
 
 private var instance: Db? = null
 fun database(context: Context): Db =
     instance ?: Room.databaseBuilder(context, Db::class.java, "workouts.db")
-        .addMigrations(addExercisesAndRoutines).build().also { instance = it }
+        .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays).build().also { instance = it }
 
 private fun parseCsv(text: String): List<List<String>> {
     val rows = mutableListOf<List<String>>()
@@ -87,8 +156,7 @@ private fun parseCsv(text: String): List<List<String>> {
     return rows
 }
 
-/** Returns the number of sets added. Identical sets within one file are all kept. */
-suspend fun importCsv(dao: SetDao, text: String): Int {
+fun readCsv(text: String): List<SetEntry> {
     val rows = parseCsv(text.removePrefix("\uFEFF"))
     val head = rows.firstOrNull()?.map { it.trim().lowercase() } ?: error("Empty file")
     fun col(vararg names: String) = head.indexOfFirst { it in names }
@@ -97,7 +165,7 @@ suspend fun importCsv(dao: SetDao, text: String): Int {
     val plain = col("weight"); val unit = col("weight unit"); val note = col("notes", "comment")
     require(date >= 0 && ex >= 0 && reps >= 0 && maxOf(lbs, kg, plain) >= 0) { "Not a FitNotes export" }
     val weightCol = if (lbs >= 0) lbs else if (kg >= 0) kg else plain
-    val parsed = rows.drop(1).mapNotNull { r ->
+    return rows.drop(1).mapNotNull { r ->
         fun at(i: Int) = r.getOrNull(i)?.trim().orEmpty()
         val n = at(reps).toIntOrNull() ?: return@mapNotNull null
         val day = runCatching { LocalDate.parse(at(date)).toString() }.getOrNull() ?: return@mapNotNull null
@@ -106,72 +174,24 @@ suspend fun importCsv(dao: SetDao, text: String): Int {
         val w = if (isKg) Math.round(raw * 2.20462 * 10) / 10.0 else raw
         SetEntry(date = day, exercise = at(ex), category = at(cat), weight = w, reps = n, notes = at(note))
     }
-    val have = dao.snapshot().groupingBy { it.key }.eachCount()
-    val fresh = parsed.groupBy { it.key }.flatMap { (key, list) -> list.drop(have[key] ?: 0) }
+}
+
+/** Skips sets already logged. Identical sets within one file are all kept. */
+fun newSets(parsed: List<SetEntry>, existing: List<SetEntry>): List<SetEntry> {
+    val have = existing.groupingBy { it.key }.eachCount()
+    return parsed.groupBy { it.key }.flatMap { (key, list) -> list.drop(have[key] ?: 0) }
+}
+
+suspend fun importCsv(dao: SetDao, text: String): Int {
+    val fresh = newSets(readCsv(text), dao.snapshot())
     dao.insert(fresh)
     return fresh.size
-}
-
-// Bodyweight multiples for Beginner, Novice, Intermediate, Advanced
-private val standards = listOf(
-    setOf("flat barbell bench press", "bench press", "barbell bench press") to listOf(0.5, 0.75, 1.25, 1.75),
-    setOf("barbell squat", "squat", "back squat") to listOf(0.75, 1.25, 1.5, 2.25),
-    setOf("deadlift", "barbell deadlift") to listOf(1.0, 1.5, 2.0, 2.5),
-    setOf("overhead press", "barbell overhead press") to listOf(0.35, 0.55, 0.8, 1.05)
-)
-
-data class Strength(val rank: String, val progress: Float, val level: Int, val weekSessions: Int, val pr: String)
-
-fun strength(sets: List<SetEntry>, bodyweight: Double): Strength {
-    val today = LocalDate.now()
-    val weekAgo = today.minusDays(6).toString()
-    val scores = mutableListOf<Double>()
-    for ((names, t) in standards) {
-        val lift = sets.filter { it.exercise.lowercase() in names && it.reps > 0 }
-        val best = lift.maxByOrNull { it.e1rm } ?: continue
-        val ratio = best.e1rm / bodyweight
-        val k = t.count { ratio >= it }
-        val lower = if (k == 0) 0.0 else t[k - 1]
-        scores.add(if (k == 4) 4.0 else k + (ratio - lower) / (t[k] - lower))
-    }
-    var pr = "No new e1RM PR in the last 7 days"
-    var bestGain = 0.0
-    for (lift in sets.filter { it.reps > 0 }.groupBy { it.exercise.lowercase() }.values) {
-        val (recent, older) = lift.partition { it.date >= weekAgo }
-        val best = recent.maxByOrNull { it.e1rm } ?: continue
-        val previous = older.maxOfOrNull { it.e1rm } ?: continue
-        val gain = best.e1rm - previous
-        if (gain > bestGain) { bestGain = gain; pr = "+%.1f lbs e1RM on %s this week".format(gain, best.exercise) }
-    }
-    val p = if (scores.isEmpty()) 0.0 else scores.average()
-    val rank = listOf("Untrained", "Beginner", "Novice", "Intermediate", "Advanced")[p.toInt()]
-    val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toString()
-    val week = sets.filter { it.date >= monday && it.date <= today.toString() }.map { it.date }.distinct().size
-    return Strength(rank, p.toFloat(), p.toInt(), week, pr)
-}
-
-/**
- * Ids of sets that were a personal record when performed: more weight than any earlier set of that exercise
- * with the same reps or more. The first day an exercise is logged sets the baseline and earns nothing.
- */
-fun trophies(sets: List<SetEntry>): Set<Long> {
-    val won = mutableSetOf<Long>()
-    for (lift in sets.filter { it.reps > 0 }.groupBy { it.exercise.lowercase() }.values) {
-        val ordered = lift.sortedWith(compareBy({ it.date }, { it.id }))
-        val best = DoubleArray(101)
-        for (s in ordered) {
-            val r = s.reps.coerceAtMost(100)
-            var record = 0.0
-            for (i in r..100) if (best[i] > record) record = best[i]
-            if (s.date > ordered.first().date && s.weight > record) won.add(s.id)
-            if (s.weight > best[r]) best[r] = s.weight
-        }
-    }
-    return won
 }
 
 fun exportCsv(sets: List<SetEntry>) = buildString {
     fun q(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
     append("Date,Exercise,Category,Weight (lbs),Reps,Comment\n")
-    sets.forEach { append("${it.date},${q(it.exercise)},${q(it.category)},${it.weight},${it.reps},${q(it.notes)}\n") }
+    sets.filter { it.done }.forEach {
+        append("${it.date},${q(it.exercise)},${q(it.category)},${it.weight},${it.reps},${q(it.notes)}\n")
+    }
 }
