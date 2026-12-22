@@ -1,0 +1,124 @@
+package com.example.fitdash
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.time.LocalDate
+
+/** Kept in its own file, which the backup rules exclude, so the key never leaves the phone in a backup. */
+fun secrets(c: Context): SharedPreferences = c.getSharedPreferences("secrets", Context.MODE_PRIVATE)
+
+data class Insight(val status: String, val text: String, val date: String, val live: Boolean)
+
+fun loadInsight(p: SharedPreferences): Insight? {
+    val text = p.getString("coach_text", null) ?: return null
+    return Insight(p.getString("coach_status", null).orEmpty(), text,
+        p.getString("coach_date", null).orEmpty(), p.getBoolean("coach_live", false))
+}
+
+fun saveInsight(p: SharedPreferences, i: Insight) = p.edit().putString("coach_text", i.text)
+    .putString("coach_status", i.status).putString("coach_date", i.date).putBoolean("coach_live", i.live).apply()
+
+/** The compact 7-day summary. This text is all that gets sent. */
+fun weekSummary(d: Day, t: Targets, sets: List<SetEntry>, today: LocalDate): String {
+    val from = today.minusDays(6).toString()
+    val end = today.toString()
+    val week = sets.filter { it.date in from..end }
+    val won = trophies(sets)
+    // One line per exercise: its heaviest record this week
+    val prs = week.filter { it.id in won }.groupBy { it.exercise }.values.map { l -> l.maxByOrNull { it.weight }!! }
+    val monthAgo = today.minusDays(27).toString()
+    val twoMonthsAgo = today.minusDays(55).toString()
+    val trends = sets.filter { it.date in monthAgo..end && it.reps > 0 && it.weight > 0 }.groupBy { it.exercise }
+        .entries.sortedByDescending { e -> e.value.map { it.date }.distinct().size }.take(5).mapNotNull { (name, recent) ->
+            val before = sets.filter { it.exercise == name && it.date >= twoMonthsAgo && it.date < monthAgo }
+                .maxOfOrNull { it.e1rm } ?: return@mapNotNull null
+            "$name ${fmt(before)} -> ${fmt(recent.maxOf { it.e1rm })} lbs"
+        }
+    return buildString {
+        appendLine("Workouts: ${week.map { it.date }.distinct().size} days in the last 7 (goal ${t.gym} per week)")
+        appendLine("Exercises trained: " + week.map { it.exercise }.distinct().joinToString().ifEmpty { "none" })
+        appendLine("New PRs: " + prs.joinToString { "${it.exercise} ${fmt(it.weight)} lbs x ${it.reps}" }.ifEmpty { "none" })
+        appendLine("Best estimated 1RM, previous 4 weeks -> latest 4 weeks: " + trends.joinToString("; ").ifEmpty { "not enough history" })
+        appendLine("Average steps: ${d.avgSteps ?: "no data"} (goal ${t.steps})")
+        appendLine("Average sleep: ${d.avgSleep?.let { hm(it) } ?: "no data"} (goal ${hm(t.sleepMin)})")
+        if (d.nights.isNotEmpty()) sleepBalance(d, t.sleepMin).let {
+            appendLine("Sleep ${if (it < 0) "debt" else "surplus"}: ${hm(it)} over ${d.nights.size} nights")
+        }
+        appendLine("Last night: ${if (d.sleepMin > 0) hm(d.sleepMin) else "no data"}")
+        appendLine("Average calories: ${d.avgKcal ?: "no data"} (goal ${t.kcal})")
+        append("Average protein: ${d.avgProtein?.let { "$it g" } ?: "no data"} (goal ${t.protein} g)")
+    }
+}
+
+object Coach {
+    // All three had a free tier or free default when this was written. Later ones are tried if one is busy or retired.
+    private val models = listOf("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-flash-latest")
+
+    private const val RULES = """You are the coach inside a personal fitness app styled like an open-world crime game.
+Read the 7-day summary and reply with JSON only: {"status": "...", "insight": "..."}
+status: exactly one of Healthy, Recovering, Fatigued. Judge it mainly on sleep, then training load and food.
+insight: 2 or 3 short sentences in the voice of a dry, street-smart friend from that kind of game. No profanity, no quotes or characters from real games.
+Cover the most useful of: recovery, a lift that has plateaued, or what to focus on today. Use only numbers from the summary.
+"no data" means not recorded, not zero. Never suggest eating below the calorie goal, and give no medical advice."""
+
+    /** Returns the status label and the insight. Throws IOException with a message that can be shown. */
+    suspend fun analyze(key: String, summary: String): Pair<String, String> = withContext(Dispatchers.IO) {
+        val part = JSONObject().put("text", "$RULES\n\n7-day summary:\n$summary")
+        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user")
+            .put("parts", JSONArray().put(part)))).toString()
+        var problem = "Gemini didn't answer. Try again in a minute."
+        for (model in models) {
+            val (code, text) = post(model, key, body)
+            when (code) {
+                200 -> return@withContext parse(text)
+                400, 401, 403 -> throw IOException(
+                    if (code == 400 && "API key" !in text) "Gemini rejected the request."
+                    else "Gemini didn't accept that API key. Check it in Settings.")
+                429 -> problem = "Free-tier limit reached. Try again later."
+                else -> problem = "Gemini is unavailable (error $code). Try again later."
+            }
+        }
+        throw IOException(problem)
+    }
+
+    private fun post(model: String, key: String, body: String): Pair<Int, String> {
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+        val c = url.openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = "POST"
+            c.connectTimeout = 15_000
+            c.readTimeout = 60_000
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.setRequestProperty("x-goog-api-key", key)
+            c.outputStream.use { it.write(body.toByteArray()) }
+            val code = c.responseCode
+            val stream = if (code == 200) c.inputStream else c.errorStream
+            return code to stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        } catch (e: IOException) {
+            throw IOException("Couldn't reach Gemini. Check your connection.")
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun parse(response: String): Pair<String, String> = try {
+        val parts = JSONObject(response).getJSONArray("candidates").getJSONObject(0)
+            .getJSONObject("content").getJSONArray("parts")
+        val text = (0 until parts.length()).map { parts.getJSONObject(it) }
+            .filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") }
+        val json = JSONObject(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1))
+        val status = listOf("Healthy", "Recovering", "Fatigued")
+            .first { it.equals(json.getString("status").trim(), ignoreCase = true) }
+        status to json.getString("insight").trim()
+    } catch (e: Exception) {
+        throw IOException("Gemini sent an answer the app couldn't read. Try again.")
+    }
+}

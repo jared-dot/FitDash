@@ -2,6 +2,8 @@ package com.example.fitdash
 
 import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -17,20 +19,48 @@ data class SetEntry(
     val key get() = listOf(date, exercise, weight, reps, notes)
 }
 
+/** Favorites and custom exercises. Built-in exercises live in Library.kt. */
+@Entity
+data class Exercise(@PrimaryKey val name: String, val category: String, val favorite: Boolean = false)
+
+@Entity
+data class RoutineSet(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val routine: String, val exercise: String, val category: String, val weight: Double, val reps: Int
+)
+
 @Dao
 interface SetDao {
     @Query("SELECT * FROM SetEntry ORDER BY date, id") fun all(): Flow<List<SetEntry>>
     @Query("SELECT * FROM SetEntry") suspend fun snapshot(): List<SetEntry>
     @Insert suspend fun insert(sets: List<SetEntry>)
-    @Delete suspend fun delete(set: SetEntry)
+    @Update suspend fun update(set: SetEntry)
+    @Delete suspend fun delete(sets: List<SetEntry>)
+    @Query("SELECT * FROM Exercise") fun exercises(): Flow<List<Exercise>>
+    @Upsert suspend fun saveExercise(exercise: Exercise)
+    @Query("SELECT * FROM RoutineSet ORDER BY id") fun routines(): Flow<List<RoutineSet>>
+    @Insert suspend fun insertRoutine(sets: List<RoutineSet>)
+    @Query("DELETE FROM RoutineSet WHERE routine = :name") suspend fun deleteRoutine(name: String)
 }
 
-@Database(entities = [SetEntry::class], version = 1, exportSchema = false)
+/** Adds the two new tables and leaves logged sets untouched. */
+private val addExercisesAndRoutines = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `Exercise` (`name` TEXT NOT NULL, `category` TEXT NOT NULL, " +
+            "`favorite` INTEGER NOT NULL, PRIMARY KEY(`name`))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `RoutineSet` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+            "`routine` TEXT NOT NULL, `exercise` TEXT NOT NULL, `category` TEXT NOT NULL, " +
+            "`weight` REAL NOT NULL, `reps` INTEGER NOT NULL)")
+    }
+}
+
+@Database(entities = [SetEntry::class, Exercise::class, RoutineSet::class], version = 2, exportSchema = false)
 abstract class Db : RoomDatabase() { abstract fun sets(): SetDao }
 
 private var instance: Db? = null
 fun database(context: Context): Db =
-    instance ?: Room.databaseBuilder(context, Db::class.java, "workouts.db").build().also { instance = it }
+    instance ?: Room.databaseBuilder(context, Db::class.java, "workouts.db")
+        .addMigrations(addExercisesAndRoutines).build().also { instance = it }
 
 private fun parseCsv(text: String): List<List<String>> {
     val rows = mutableListOf<List<String>>()
@@ -118,6 +148,26 @@ fun strength(sets: List<SetEntry>, bodyweight: Double): Strength {
     val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toString()
     val week = sets.filter { it.date >= monday && it.date <= today.toString() }.map { it.date }.distinct().size
     return Strength(rank, p.toFloat(), p.toInt(), week, pr)
+}
+
+/**
+ * Ids of sets that were a personal record when performed: more weight than any earlier set of that exercise
+ * with the same reps or more. The first day an exercise is logged sets the baseline and earns nothing.
+ */
+fun trophies(sets: List<SetEntry>): Set<Long> {
+    val won = mutableSetOf<Long>()
+    for (lift in sets.filter { it.reps > 0 }.groupBy { it.exercise.lowercase() }.values) {
+        val ordered = lift.sortedWith(compareBy({ it.date }, { it.id }))
+        val best = DoubleArray(101)
+        for (s in ordered) {
+            val r = s.reps.coerceAtMost(100)
+            var record = 0.0
+            for (i in r..100) if (best[i] > record) record = best[i]
+            if (s.date > ordered.first().date && s.weight > record) won.add(s.id)
+            if (s.weight > best[r]) best[r] = s.weight
+        }
+    }
+    return won
 }
 
 fun exportCsv(sets: List<SetEntry>) = buildString {
