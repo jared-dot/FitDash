@@ -49,7 +49,7 @@ object Health {
         // Health Connect rejects reads older than 30 days
         val from = today.minusDays(29)
         val zone = ZoneId.systemDefault()
-        // Runs to midnight tonight, because a meal can be stamped later than the moment it was logged
+        // Runs to midnight tonight, so an entry that covers the whole day is counted in full
         val tomorrow = today.plusDays(1).atStartOfDay()
         val range = TimeRangeFilter.between(from.atStartOfDay(), tomorrow)
         suspend fun daily(metrics: Set<AggregateMetric<*>>) =

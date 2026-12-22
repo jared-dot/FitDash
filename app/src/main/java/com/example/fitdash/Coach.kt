@@ -2,7 +2,13 @@ package com.example.fitdash
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -187,5 +193,65 @@ Never suggest eating below the calorie goal, and give no medical advice."""
         status to json.getString("insight").trim()
     } catch (e: Exception) {
         throw IOException("Gemini sent an answer the app couldn't read. Try again.")
+    }
+}
+
+/**
+ * Runs an analysis outside any screen, so it carries on in Settings, in the log or in another app.
+ * If Android cuts the request off in the background, or closes the app, it is sent again on return.
+ */
+object CoachJob {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    var busy by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var insight by mutableStateOf<Insight?>(null)
+        private set
+    private var visible = false
+    private var interrupted = false
+
+    fun start(c: Context, summary: String, live: Boolean) {
+        if (busy) return
+        prefs(c).edit().putString("coach_waiting", summary).putBoolean("coach_waiting_live", live)
+            .putLong("coach_waiting_at", System.currentTimeMillis()).apply()
+        run(c.applicationContext, summary, live)
+    }
+
+    fun onOpen(c: Context) {
+        visible = true
+        val p = prefs(c)
+        insight = loadInsight(p)
+        val waiting = p.getString("coach_waiting", null) ?: return
+        if (System.currentTimeMillis() - p.getLong("coach_waiting_at", 0L) > 30 * 60_000L) forget(p)
+        else if (!busy) run(c.applicationContext, waiting, p.getBoolean("coach_waiting_live", false))
+    }
+
+    fun onLeave() { visible = false; interrupted = true }
+
+    private fun forget(p: SharedPreferences) = p.edit().remove("coach_waiting").remove("coach_waiting_live").remove("coach_waiting_at").apply()
+
+    private fun run(c: Context, summary: String, live: Boolean) {
+        val p = prefs(c)
+        busy = true
+        error = null
+        scope.launch {
+            while (true) {
+                interrupted = !visible
+                try {
+                    val (status, text) = Coach.analyze(secrets(c).getString("gemini", null).orEmpty(), summary)
+                    val fresh = Insight(status, text, LocalDate.now().toString(), live)
+                    saveInsight(p, fresh)
+                    insight = fresh
+                    forget(p)
+                    break
+                } catch (e: IOException) {
+                    if (!interrupted) { error = e.message; forget(p); break }
+                    // Still away: onOpen picks it up. Already back: send it again.
+                    if (!visible) break
+                }
+            }
+            busy = false
+        }
     }
 }

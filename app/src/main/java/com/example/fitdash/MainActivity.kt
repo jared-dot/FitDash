@@ -10,7 +10,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalTime
 import kotlinx.coroutines.CancellationException
@@ -20,7 +19,8 @@ private const val LOADING = "Loading health data"
 
 class MainActivity : ComponentActivity() {
     private var resumes by mutableIntStateOf(0)
-    override fun onResume() { super.onResume(); RestTimer.tick(); resumes++ }
+    override fun onResume() { super.onResume(); RestTimer.tick(); CoachJob.onOpen(this); resumes++ }
+    override fun onStop() { super.onStop(); CoachJob.onLeave() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
                 val mock = remember(edits) { p.getInt("mock", 0) }
                 var liveDay by remember { mutableStateOf(Day()) }
                 var note by remember { mutableStateOf<String?>(LOADING) }
-                var insight by remember { mutableStateOf(loadInsight(p)) }
+                val insight = CoachJob.insight
                 var syncs by remember { mutableIntStateOf(0) }
                 var asked by remember { mutableStateOf(false) }
                 var syncedAt by remember { mutableLongStateOf(0L) }
@@ -97,12 +97,8 @@ class MainActivity : ComponentActivity() {
                     "body" -> BodyScreen(dao, body, t, changed, home)
                     "settings" -> SettingsScreen(dao, sets, body, t, resumes, changed, home)
                     else -> DashboardScreen(name, sets, body, day, t, shown, insight, key.isNotBlank(), {
-                        if (live && problem == LOADING) throw IOException("Health data is still loading. Try again in a moment.")
-                        val today = LocalDate.now()
-                        val (state, text) = Coach.analyze(key, weekSummary(day, t, sets, today))
-                        val fresh = Insight(state, text, today.toString(), live)
-                        saveInsight(p, fresh)
-                        insight = fresh
+                        if (live && problem == LOADING) "Health data is still loading. Try again in a moment."
+                        else { CoachJob.start(this, weekSummary(day, t, sets, LocalDate.now()), live); null }
                     }, Sync(live, asked, syncedAt, syncFailed) { asked = true; syncs++ }, Go({ screen = "log" }, { screen = "body" }, { screen = "settings" }))
                 }
             }

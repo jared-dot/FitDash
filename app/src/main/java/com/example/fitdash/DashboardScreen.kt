@@ -31,8 +31,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
-import java.io.IOException
 import java.time.LocalDate
 
 /** Where the dashboard can take you. */
@@ -49,7 +47,7 @@ fun ago(then: Long, now: Long): String {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d: Day, t: Targets, status: Pair<String, Color>,
-    insight: Insight?, hasKey: Boolean, analyze: suspend () -> Unit, sync: Sync, go: Go) {
+    insight: Insight?, hasKey: Boolean, analyze: () -> String?, sync: Sync, go: Go) {
     val context = LocalContext.current
     val today = LocalDate.now()
     var open by rememberSaveable { mutableIntStateOf(0) }
@@ -176,10 +174,10 @@ fun AppLaunchers() {
 private fun days(n: Int) = if (n == 1) "1 day" else "$n days"
 
 @Composable
-private fun CoachCard(insight: Insight?, hasKey: Boolean, facts: String, analyze: suspend () -> Unit, openSettings: () -> Unit, prompt: (String, Boolean) -> String) {
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+private fun CoachCard(insight: Insight?, hasKey: Boolean, facts: String, analyze: () -> String?, openSettings: () -> Unit, prompt: (String, Boolean) -> String) {
+    val busy = CoachJob.busy
+    var problem by remember { mutableStateOf<String?>(null) }
+    val error = problem ?: CoachJob.error
     var copying by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().card().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         if (insight != null) {
@@ -189,14 +187,11 @@ private fun CoachCard(insight: Insight?, hasKey: Boolean, facts: String, analyze
         } else Text(if (hasKey) "Get a quick read on your week." else "Optional: add a free Gemini API key in Settings to use the AI Coach.", color = Muted, fontSize = 14.sp)
         Text(facts, color = Color(0xFFD5DAE3), fontSize = 13.sp)
         error?.let { Text(it, color = Orange, fontSize = 14.sp) }
+        if (busy) Text("You can leave this screen. It keeps going.", color = Muted, fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MainButton(if (busy) "Analyzing…" else "Analyze My Week", Modifier.weight(1f), enabled = !busy) {
                 if (!hasKey) openSettings()
-                else scope.launch {
-                    busy = true
-                    error = null
-                    try { analyze() } catch (e: IOException) { error = e.message } finally { busy = false }
-                }
+                else problem = analyze()
             }
             QuietButton("Copy prompt", icon = Ico.Copy) { copying = true }
         }

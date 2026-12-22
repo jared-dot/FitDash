@@ -5,7 +5,7 @@ import androidx.room.withTransaction
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val skipped = setOf("rest_ends", "rest_paused", "rest_used")
+private val skipped = setOf("rest_ends", "rest_paused", "rest_used", "coach_waiting", "coach_waiting_live", "coach_waiting_at")
 
 /** Everything except the Gemini key and the profile photo, as one JSON file. */
 suspend fun writeBackup(c: Context): String {
