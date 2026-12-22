@@ -153,9 +153,9 @@ private fun ColumnScope.Connections(resumes: Int, changed: () -> Unit, back: () 
     val missing = Health.missing(granted.orEmpty())
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 14.dp)) {
             Text(if (live) "Live data" else "Mock data", color = Color.White, fontSize = 16.sp)
-            Text(if (live) "Steps, sleep, nutrition and weigh-ins from Health Connect" else "Sample steps, sleep and nutrition", color = Muted, fontSize = 13.sp)
+            Text(if (live) "From Health Connect. Checks for new data every 2 minutes, or pull down on the dashboard." else "Sample steps, sleep and nutrition", color = Muted, fontSize = 13.sp)
         }
         Switch(checked = live, onCheckedChange = { live = it; p.edit().putBoolean("live", it).apply(); changed() },
             colors = SwitchDefaults.colors(checkedThumbColor = Bg, checkedTrackColor = Color.White, uncheckedThumbColor = Muted, uncheckedTrackColor = Bg, uncheckedBorderColor = Track))

@@ -77,6 +77,47 @@ fun weekSummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate): Stri
     }
 }
 
+/** The last few workouts, set by set, newest first. */
+fun recentWorkouts(all: List<SetEntry>, today: LocalDate, count: Int = 6): String {
+    val sets = all.filter { it.done && it.reps > 0 && it.date <= today.toString() }
+    return sets.groupBy { it.date }.toList().sortedByDescending { it.first }.take(count).joinToString("\n") { (date, day) ->
+        "$date: " + sessions(day).joinToString("; ") { s ->
+            plainName(s.name).ifEmpty { s.name } + " " + s.sets.joinToString(", ") { "${fmt(it.weight)}x${it.reps}" + if (it.notes.isBlank()) "" else " (${it.notes})" }
+        }
+    }.ifEmpty { "none" }
+}
+
+/** A complete question for any AI chat. Copied to the clipboard, never sent by the app. */
+fun chatPrompt(question: String, d: Day, t: Targets, sets: List<SetEntry>, body: BodyStats?, today: LocalDate, live: Boolean): String = buildString {
+    appendLine("You're my strength, recovery and nutrition coach. Answer my question using the data from my fitness tracker below.")
+    appendLine()
+    appendLine("MY QUESTION")
+    appendLine(question.ifBlank { "[type your question here]" })
+    appendLine()
+    appendLine("HOW TO READ THE DATA")
+    appendLine("- \"This week\" means startOfWeek..today. Earlier workouts were last week or before.")
+    appendLine("- \"no data\" means not recorded, not zero. Weights are in lbs, and sets are weight x reps.")
+    appendLine("- Use only these numbers. If you need something that isn't here, ask me.")
+    if (!live) appendLine("- Steps, sleep and nutrition are sample data, so don't draw conclusions from them.")
+    appendLine()
+    appendLine("SUMMARY")
+    appendLine(weekSummary(d, t, sets, today))
+    appendLine("todaySoFar: ${d.steps} steps, ${d.kcal} kcal, ${d.protein} g protein, ${d.carbs} g carbs, ${d.fat} g fat")
+    if (body?.weight != null) {
+        appendLine()
+        appendLine("WEIGHT AND BODY FAT")
+        appendLine("weight: %.1f lbs on ${body.weight.date}".format(body.weight.value) + (t.goalWeight?.let { ", goal ${fmt(it)} lbs" } ?: ""))
+        body.change?.let { appendLine("changeOver4Weeks: ${signed(it, "lbs")}") }
+        body.fat?.let {
+            appendLine("bodyFat: %.1f%% on ${it.date}".format(it.value) + (t.goalFat?.let { g -> ", goal ${fmt(g)}%" } ?: "") +
+                if (body.rawFat?.source != DEXA && t.fatMultiplier != 1.0) " (smart scale reading x ${fmt(t.fatMultiplier)}, my own calibration)" else "")
+        }
+    }
+    appendLine()
+    appendLine("RECENT WORKOUTS")
+    append(recentWorkouts(sets, today))
+}
+
 object Coach {
     // All three had a free tier or free default when this was written. Later ones are tried if one is busy or retired.
     private val models = listOf("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-flash-latest")

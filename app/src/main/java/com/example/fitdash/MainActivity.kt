@@ -14,6 +14,7 @@ import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalTime
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 private const val LOADING = "Loading health data"
 
@@ -46,20 +47,37 @@ class MainActivity : ComponentActivity() {
                 var liveDay by remember { mutableStateOf(Day()) }
                 var note by remember { mutableStateOf<String?>(LOADING) }
                 var insight by remember { mutableStateOf(loadInsight(p)) }
-                LaunchedEffect(screen, resumes, live) {
-                    if (live) try {
-                        if (Health.granted(applicationContext).isEmpty()) {
-                            liveDay = Day(); note = "Connect Health Connect in Settings"
-                        } else {
-                            liveDay = Health.read(applicationContext, t)
-                            note = null
-                            val fresh = bodyUpdates(Health.readBody(applicationContext), dao.bodySnapshot())
-                            if (fresh.isNotEmpty()) dao.saveBody(fresh)
+                var syncs by remember { mutableIntStateOf(0) }
+                var asked by remember { mutableStateOf(false) }
+                var syncedAt by remember { mutableLongStateOf(0L) }
+                var syncFailed by remember { mutableStateOf(false) }
+                // Reads on opening, on coming back to the app or the dashboard, on request, and every 2 minutes
+                LaunchedEffect(screen, resumes, live, syncs) {
+                    if (!live) {
+                        if (asked) { delay(500); asked = false; toast(this@MainActivity, "Mock data is on. Turn on live data in Settings.") }
+                        return@LaunchedEffect
+                    }
+                    while (true) {
+                        try {
+                            if (Health.granted(applicationContext).isEmpty()) {
+                                liveDay = Day(); note = "Connect Health Connect in Settings"
+                            } else {
+                                liveDay = Health.read(applicationContext, t)
+                                note = null
+                                val fresh = bodyUpdates(Health.readBody(applicationContext), dao.bodySnapshot())
+                                if (fresh.isNotEmpty()) dao.saveBody(fresh)
+                                syncedAt = System.currentTimeMillis()
+                            }
+                            syncFailed = false
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            syncFailed = true
+                            if (note != null) { liveDay = Day(); note = "Couldn't read Health Connect" }
                         }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        if (note != null) { liveDay = Day(); note = "Couldn't read Health Connect" }
+                        // Long enough for the indicator to be seen and to settle
+                        if (asked) { delay(500); asked = false }
+                        delay(120_000)
                     }
                 }
                 val day = if (live) liveDay else samples[mock.mod(samples.size)]
@@ -85,7 +103,7 @@ class MainActivity : ComponentActivity() {
                         val fresh = Insight(state, text, today.toString(), live)
                         saveInsight(p, fresh)
                         insight = fresh
-                    }, Go({ screen = "log" }, { screen = "body" }, { screen = "settings" }))
+                    }, Sync(live, asked, syncedAt, syncFailed) { asked = true; syncs++ }, Go({ screen = "log" }, { screen = "body" }, { screen = "settings" }))
                 }
             }
         }

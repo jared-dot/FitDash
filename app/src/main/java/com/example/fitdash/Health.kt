@@ -49,7 +49,9 @@ object Health {
         // Health Connect rejects reads older than 30 days
         val from = today.minusDays(29)
         val zone = ZoneId.systemDefault()
-        val range = TimeRangeFilter.between(from.atStartOfDay(), LocalDateTime.now())
+        // Runs to midnight tonight, because a meal can be stamped later than the moment it was logged
+        val tomorrow = today.plusDays(1).atStartOfDay()
+        val range = TimeRangeFilter.between(from.atStartOfDay(), tomorrow)
         suspend fun daily(metrics: Set<AggregateMetric<*>>) =
             client.aggregateGroupByPeriod(AggregateGroupByPeriodRequest(metrics, range, Period.ofDays(1)))
                 .associate { it.startTime.toLocalDate() to it.result }
@@ -89,8 +91,17 @@ object Health {
             stepDays = last(8) { stepsOn(it) }, sleepDays = last(7) { sleepOn(it) },
             kcalDays = last(8) { kcalOn(it) }, proteinDays = last(8) { proteinOn(it) },
             bed = averageClock(main.map { minute(it.startTime) }, 12 * 60),
-            wake = averageClock(main.map { minute(it.endTime) }, 18 * 60)
+            wake = averageClock(main.map { minute(it.endTime) }, 18 * 60),
+            food = if (foodPerm in have) lastFood(c, client, TimeRangeFilter.between(from.atStartOfDay(), tomorrow), zone) else null
         )
+    }
+
+    private suspend fun lastFood(c: Context, client: HealthConnectClient, range: TimeRangeFilter, zone: ZoneId): FoodEntry? {
+        val newest = client.readRecords(ReadRecordsRequest(NutritionRecord::class, range, ascendingOrder = false, pageSize = 50)).records
+            .maxByOrNull { it.metadata.lastModifiedTime } ?: return null
+        val id = newest.metadata.dataOrigin.packageName
+        val app = runCatching { c.packageManager.run { getApplicationLabel(getApplicationInfo(id, 0)).toString() } }.getOrDefault(id)
+        return FoodEntry(app, newest.metadata.lastModifiedTime.atZone(zone).toLocalDateTime())
     }
 
     /** Weigh-ins from the last 30 days, one per day, keeping the latest reading of each day. */

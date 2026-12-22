@@ -1,5 +1,7 @@
 package com.example.fitdash
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -10,7 +12,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -32,9 +38,18 @@ import java.time.LocalDate
 /** Where the dashboard can take you. */
 class Go(val log: () -> Unit, val body: () -> Unit, val settings: () -> Unit)
 
+/** `at` is the time of the last successful read, or 0. */
+class Sync(val live: Boolean, val busy: Boolean, val at: Long, val failed: Boolean, val now: () -> Unit)
+
+fun ago(then: Long, now: Long): String {
+    val minutes = ((now - then) / 60_000).coerceAtLeast(0)
+    return if (minutes < 1) "just now" else if (minutes < 60) "$minutes min ago" else "${minutes / 60}h ago"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d: Day, t: Targets, status: Pair<String, Color>,
-    insight: Insight?, hasKey: Boolean, analyze: suspend () -> Unit, go: Go) {
+    insight: Insight?, hasKey: Boolean, analyze: suspend () -> Unit, sync: Sync, go: Go) {
     val context = LocalContext.current
     val today = LocalDate.now()
     var open by rememberSaveable { mutableIntStateOf(0) }
@@ -44,18 +59,34 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
     val resting = RestTimer.running || RestTimer.paused
     fun toggle(i: Int) { open = if (open == i) -1 else i }
 
+    val pull = rememberPullToRefreshState()
+    PullToRefreshBox(isRefreshing = sync.busy, onRefresh = sync.now, state = pull, modifier = Modifier.fillMaxSize().background(Bg).systemBarsPadding(),
+        indicator = {
+            PullToRefreshDefaults.Indicator(pull, sync.busy, Modifier.align(Alignment.TopCenter), containerColor = Raised, color = Color.White)
+        }) {
     Column(
-        Modifier.fillMaxSize().background(Bg).systemBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(name, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(status.first, color = status.second, fontSize = 16.sp)
+                // Reading `minute` keeps "3 min ago" current
+                if (sync.live) Text(when {
+                    sync.busy -> "Syncing…"
+                    sync.failed -> "Sync failed. Pull down to try again."
+                    sync.at == 0L -> "Not synced yet"
+                    else -> minute.let { "Synced ${ago(sync.at, System.currentTimeMillis())}" }
+                }, color = if (sync.failed) Orange else Muted, fontSize = 13.sp)
             }
+            if (sync.live) IconBtn(Ico.Refresh, "Sync now", if (sync.busy) Track else Color.White) { if (!sync.busy) sync.now() }
+            Spacer(Modifier.width(6.dp))
             Avatar(name, 52.dp, Modifier.semantics { contentDescription = "Settings" }.clickable(onClick = go.settings))
         }
-        CoachCard(insight, hasKey, trainingFacts(sets, t.gym, today), analyze, go.settings)
+        CoachCard(insight, hasKey, trainingFacts(sets, t.gym, today), analyze, go.settings) { question, withBody ->
+            chatPrompt(question, d, t, sets, if (withBody) b else null, today, sync.live)
+        }
 
         SectionBar("Fitness")
         StatCard("Strength", "${s.weekSessions}/${t.gym} workouts this week",
@@ -106,7 +137,11 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
             Macro("Fat", d.fat, t.fat, Violet)
             Fact(if (room >= 0) "Calories left" else "Over by", "%,d kcal".format(kotlin.math.abs(room)), if (room >= 0) Color.White else kcalColor)
             Fact("7-day average", d.avgKcal?.let { "%,d kcal".format(it) } ?: "No data")
-            if (d.kcal == 0 && d.avgKcal == null) Text("Nothing has arrived yet. In MyFitnessPal, turn on Health Connect sharing for nutrition.", color = Muted, fontSize = 13.sp)
+            if (sync.live) {
+                Fact("Last food received", d.food?.let { "${if (it.received.toLocalDate() == today) "" else dayTitle(it.received.toLocalDate()) + ", "}${clock(it.received.hour * 60 + it.received.minute)}" } ?: "Nothing yet")
+                Text(if (d.food == null) "To connect it: in MyFitnessPal, tap More, Apps & Devices, Health Connect, then Connect and allow everything."
+                    else "Missing something? In MyFitnessPal, tap More, then Sync at the bottom. It decides when to share, and FitDash picks it up from there.", color = Muted, fontSize = 13.sp)
+            }
             QuietButton("Open MyFitnessPal", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, MYFITNESSPAL) }
         }
         val fatLine = b.fat?.let { "%.1f%% body fat".format(it.value) + if (b.rawFat?.source != DEXA && t.fatMultiplier != 1.0) " (×${fmt(t.fatMultiplier)})" else "" }
@@ -122,6 +157,7 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
 
         SectionBar("Quick launch")
         AppLaunchers()
+    }
     }
 }
 
@@ -140,10 +176,11 @@ fun AppLaunchers() {
 private fun days(n: Int) = if (n == 1) "1 day" else "$n days"
 
 @Composable
-private fun CoachCard(insight: Insight?, hasKey: Boolean, facts: String, analyze: suspend () -> Unit, openSettings: () -> Unit) {
+private fun CoachCard(insight: Insight?, hasKey: Boolean, facts: String, analyze: suspend () -> Unit, openSettings: () -> Unit, prompt: (String, Boolean) -> String) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var copying by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().card().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         if (insight != null) {
             Text(insight.text, color = Color.White, fontSize = 15.sp, lineHeight = 22.sp)
@@ -152,14 +189,36 @@ private fun CoachCard(insight: Insight?, hasKey: Boolean, facts: String, analyze
         } else Text(if (hasKey) "Get a quick read on your week." else "Optional: add a free Gemini API key in Settings to use the AI Coach.", color = Muted, fontSize = 14.sp)
         Text(facts, color = Color(0xFFD5DAE3), fontSize = 13.sp)
         error?.let { Text(it, color = Orange, fontSize = 14.sp) }
-        MainButton(if (busy) "Analyzing…" else "Analyze My Week", enabled = !busy) {
-            if (!hasKey) openSettings()
-            else scope.launch {
-                busy = true
-                error = null
-                try { analyze() } catch (e: IOException) { error = e.message } finally { busy = false }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MainButton(if (busy) "Analyzing…" else "Analyze My Week", Modifier.weight(1f), enabled = !busy) {
+                if (!hasKey) openSettings()
+                else scope.launch {
+                    busy = true
+                    error = null
+                    try { analyze() } catch (e: IOException) { error = e.message } finally { busy = false }
+                }
             }
+            QuietButton("Copy prompt", icon = Ico.Copy) { copying = true }
         }
+    }
+    if (copying) CopyPromptPanel(prompt) { copying = false }
+}
+
+/** Packs a question and the current data into text for any AI chat. */
+@Composable
+private fun CopyPromptPanel(prompt: (String, Boolean) -> String, close: () -> Unit) {
+    val context = LocalContext.current
+    var question by rememberSaveable { mutableStateOf("") }
+    var withBody by rememberSaveable { mutableStateOf(true) }
+    Panel("Ask any AI", close, listOf("Cancel" to close, "Copy" to {
+        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("FitDash prompt", prompt(question.trim(), withBody)))
+        toast(context, "Copied. Paste it into any AI chat.")
+        close()
+    })) {
+        Entry(question, { question = it }, "Your question (optional)", singleLine = false)
+        CheckRow("Include weight and body fat", withBody) { withBody = it }
+        Text("Copies your question with your recent workouts, averages, goals and today's numbers. It works without a Gemini key, and nothing is sent until you paste it somewhere.",
+            color = Muted, fontSize = 13.sp)
     }
 }
 

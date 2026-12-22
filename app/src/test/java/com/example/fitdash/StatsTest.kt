@@ -48,6 +48,20 @@ class StatsTest {
         assertTrue("lastWorkoutDate: never" in weekSummary(Day(), targets, emptyList(), tuesday))
     }
 
+    @Test fun `the copied prompt stands on its own`() {
+        val sets = listOf(set("2026-12-16", 145.0, 8, "🟥 Incline Barbell Bench Press (Primary)"), set("2026-12-16", 145.0, 7, "🟥 Incline Barbell Bench Press (Primary)"))
+        val body = BodyStats(listOf(BodyEntry("2026-12-22", 172.4, 18.5, SYNCED)), targets.copy(fatMultiplier = 1.6), tuesday)
+        val text = chatPrompt("Should I train today?", Day(steps = 588), targets.copy(fatMultiplier = 1.6), sets, body, tuesday, true)
+        assertTrue(text, "MY QUESTION\nShould I train today?" in text)
+        assertTrue(text, "daysSinceLastWorkout: 6" in text)
+        assertTrue(text, "2026-12-16: Incline Barbell Bench Press 145x8, 145x7" in text)
+        assertTrue(text, "bodyFat: 29.6% on 2026-12-22 (smart scale reading x 1.6, my own calibration)" in text)
+        assertFalse("sample data" in text)
+        val without = chatPrompt("", Day(), targets, emptyList(), null, tuesday, false)
+        assertTrue("[type your question here]" in without && "sample data" in without && "WEIGHT AND BODY FAT" !in without)
+        assertEquals("just now", ago(0, 30_000)); assertEquals("12 min ago", ago(0, 12 * 60_000L)); assertEquals("2h ago", ago(0, 130 * 60_000L))
+    }
+
     @Test fun `tagged FitNotes names still get a strength rank`() {
         assertEquals("Incline Barbell Bench Press", plainName("🟥 Incline Barbell Bench Press (Primary)"))
         assertEquals("Cable Low Row - Narrow Grip", plainName("🟩 Cable Low Row - Narrow Grip (Light)"))

@@ -14,7 +14,7 @@ data class Day(
     val protein: Int = 0, val carbs: Int = 0, val fat: Int = 0,
     val bestStepStreak: Int = 0, val stepDays: List<Int> = emptyList(), val sleepDays: List<Int> = emptyList(),
     val kcalDays: List<Int> = emptyList(), val proteinDays: List<Int> = emptyList(),
-    val bed: Int? = null, val wake: Int? = null
+    val bed: Int? = null, val wake: Int? = null, val food: FoodEntry? = null
 ) {
     /** Today is still in progress, so these average the 7 days before it and skip days with no data. */
     val avgSteps get() = average(stepDays.dropLast(1))
@@ -24,6 +24,9 @@ data class Day(
     val nights get() = sleepDays.takeLast(7).filter { it > 0 }
     val avgSleep get() = average(nights)
 }
+
+/** The newest food record received, and when it arrived. */
+data class FoodEntry(val app: String, val received: java.time.LocalDateTime)
 
 private fun average(values: List<Int>): Int? = values.takeLast(7).filter { it > 0 }.takeIf { it.isNotEmpty() }?.average()?.toInt()
 
