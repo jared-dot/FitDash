@@ -1,0 +1,68 @@
+package com.example.fitdash
+
+import android.content.Context
+import androidx.room.withTransaction
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val skipped = setOf("rest_ends", "rest_paused", "rest_used", "coach_waiting", "coach_waiting_live", "coach_waiting_at")
+
+/** Everything except the Gemini key and the profile photo, as one JSON file. */
+suspend fun writeBackup(c: Context): String {
+    val db = database(c).openHelper.readableDatabase
+    val tables = JSONObject()
+    for (table in listOf("SetEntry", "Exercise", "Routine", "RoutineDay", "RoutineExercise", "BodyEntry")) {
+        val rows = JSONArray()
+        db.query("SELECT * FROM `$table`").use { q ->
+            while (q.moveToNext()) {
+                val row = JSONObject()
+                for (i in 0 until q.columnCount) when (q.getType(i)) {
+                    android.database.Cursor.FIELD_TYPE_NULL -> {}
+                    android.database.Cursor.FIELD_TYPE_INTEGER -> row.put(q.getColumnName(i), q.getLong(i))
+                    android.database.Cursor.FIELD_TYPE_FLOAT -> row.put(q.getColumnName(i), q.getDouble(i))
+                    else -> row.put(q.getColumnName(i), q.getString(i))
+                }
+                rows.put(row)
+            }
+        }
+        tables.put(table, rows)
+    }
+    val settings = JSONObject()
+    prefs(c).all.filterKeys { it !in skipped }.forEach { (k, v) -> settings.put(k, v) }
+    return JSONObject().put("app", "FitDash").put("version", 3).put("tables", tables).put("settings", settings).toString()
+}
+
+/** Replaces everything in the app with the backup. Either all of it is restored or none of it. */
+suspend fun restoreBackup(c: Context, text: String): String {
+    val file = JSONObject(text)
+    require(file.optString("app") == "FitDash" && file.optInt("version") == 3) { "it isn't a FitDash backup" }
+    val tables = file.getJSONObject("tables")
+    val db = database(c)
+    var sets = 0
+    db.withTransaction {
+        val raw = db.openHelper.writableDatabase
+        for (table in listOf("SetEntry", "Exercise", "Routine", "RoutineDay", "RoutineExercise", "BodyEntry")) {
+            raw.execSQL("DELETE FROM `$table`")
+            val columns = raw.query("SELECT * FROM `$table` LIMIT 0").use { it.columnNames.toSet() }
+            val rows = tables.getJSONArray(table)
+            for (i in 0 until rows.length()) {
+                val row = rows.getJSONObject(i)
+                val names = row.keys().asSequence().filter { it in columns }.toList()
+                raw.execSQL("INSERT INTO `$table` (${names.joinToString { "`$it`" }}) VALUES (${names.joinToString { "?" }})",
+                    names.map { row.get(it) }.toTypedArray())
+            }
+            if (table == "SetEntry") sets = rows.length()
+        }
+    }
+    db.invalidationTracker.refreshVersionsAsync()
+    val settings = file.getJSONObject("settings")
+    val edit = prefs(c).edit()
+    for (k in settings.keys()) when (val v = settings.get(k)) {
+        is Boolean -> edit.putBoolean(k, v)
+        is Int -> if (k == "rest_total" || k == "rest_volume" || k == "mock") edit.putInt(k, v) else edit.putLong(k, v.toLong())
+        is Long -> edit.putLong(k, v)
+        is String -> edit.putString(k, v)
+    }
+    edit.apply()
+    return "Restored $sets sets, your routines and your settings"
+}

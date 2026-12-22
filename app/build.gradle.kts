@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.fitdash"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.2"
+        versionCode = 6
+        versionName = "0.3.1"
     }
     System.getenv("KEYSTORE_FILE")?.let { path ->
         signingConfigs.getByName("debug") {
@@ -42,4 +42,5 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.9.3")
+    testImplementation("junit:junit:4.13.2")
 }

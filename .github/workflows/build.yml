@@ -2,6 +2,7 @@ name: Build APK
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -18,19 +19,40 @@ jobs:
           gradle-version: '8.11.1'
       # The wrapper jar is a binary and isn't committed, so create it here
       - run: gradle wrapper --gradle-version 8.11.1
-      - name: Restore signing key, if set
+
+      # See SIGNING.md. Your own KEYSTORE_BASE64 wins, then the locked key in app/fitdash.jks, then a throwaway key.
+      - name: Choose signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/fitdash.jks"
             echo "KEYSTORE_FILE=$RUNNER_TEMP/fitdash.jks" >> "$GITHUB_ENV"
+            echo "Signed with the key from KEYSTORE_BASE64." >> "$GITHUB_STEP_SUMMARY"
+          elif [ -n "$SIGNING_PASSWORD" ]; then
+            if ! keytool -list -keystore app/fitdash.jks -storepass:env SIGNING_PASSWORD > /dev/null 2>&1; then
+              echo "::error::SIGNING_PASSWORD doesn't open app/fitdash.jks. Paste it again without spaces or line breaks."
+              exit 1
+            fi
+            echo "KEYSTORE_FILE=$GITHUB_WORKSPACE/app/fitdash.jks" >> "$GITHUB_ENV"
+            echo "Signed with your fixed key. This APK installs over earlier ones signed the same way." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::No signing secret is set, so this APK uses a throwaway key and won't install over other builds. See SIGNING.md."
+            echo "Signed with a throwaway key. See SIGNING.md." >> "$GITHUB_STEP_SUMMARY"
           fi
-      - run: ./gradlew assembleDebug --stacktrace
+
+      # Library downloads are sometimes rate-limited, so wait and try once more before giving up
+      - name: Test and build
+        run: ./gradlew testDebugUnitTest assembleDebug --stacktrace || (sleep 60 && ./gradlew testDebugUnitTest assembleDebug --stacktrace)
         env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.SIGNING_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'fitdash' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYSTORE_PASSWORD || secrets.SIGNING_PASSWORD }}
+
+      - name: Show which key signed it
+        run: $(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -E "DN|SHA-256"
+
       - uses: actions/upload-artifact@v6
         with:
           name: app-debug

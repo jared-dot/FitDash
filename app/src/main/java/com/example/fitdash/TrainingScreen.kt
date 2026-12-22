@@ -1,245 +1,258 @@
 package com.example.fitdash
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import kotlin.math.abs
+
+private enum class Open { None, Rest, Records, Info }
 
 @Composable
-fun TrainingScreen(dao: SetDao, sets: List<SetEntry>, exercise: String, category: String, date: LocalDate,
-    won: Set<Long>, t: Targets, back: () -> Unit) {
-    val mine = remember(sets, exercise) { sets.filter { it.exercise.equals(exercise, ignoreCase = true) } }
+fun TrainingScreen(dao: SetDao, all: List<SetEntry>, lift: Lift, details: Exercise?, date: LocalDate, won: Set<Long>,
+    t: Targets, slots: List<Slot>, open: (String) -> Unit, back: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val mine = remember(all, lift.name) { all.filter { it.exercise.equals(lift.name, ignoreCase = true) } }
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize().background(Bg).systemBarsPadding().imePadding().padding(horizontal = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconBtn(Ico.Left, "Back to workout", onClick = back)
-            Column(Modifier.weight(1f)) {
-                Text(exercise, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Text(dayTitle(date), color = Muted, fontSize = 13.sp)
-            }
-            TextButton(onClick = { RestTimer.start(t.restSec) }) { Text("Rest") }
+    var panel by remember { mutableStateOf(Open.None) }
+    val saved = details ?: Exercise(lift.name, lift.category, lift.favorite)
+    val rest = saved.rest ?: t.restSec
+
+    Column(Modifier.fillMaxSize().background(Bg).systemBarsPadding().imePadding().padding(horizontal = 14.dp)) {
+        TopBar(lift.name, back, "Back to workout", dayTitle(date)) {
+            IconBtn(Ico.Clock, "Rest timer") { panel = Open.Rest }
+            IconBtn(Ico.Trophy, "Personal records") { panel = Open.Records }
+            IconBtn(Ico.Info, "Exercise details") { panel = Open.Info }
         }
-        TabRow(selectedTabIndex = tab, containerColor = Bg, contentColor = Color.White) {
-            listOf("Track", "History", "Graph").forEachIndexed { i, name ->
-                Tab(selected = tab == i, onClick = { tab = i }, text = { Text(name) })
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        RestBanner()
+        Segments(listOf("Track", "History", "Graph"), tab) { tab = it }
+        WorkoutWindow(Modifier.padding(top = 12.dp))
         when (tab) {
-            0 -> TrackTab(dao, mine, exercise, category, date.toString(), won, t)
+            0 -> TrackTab(dao, all, mine, lift, date.toString(), won, saved.increment ?: t.increment, rest, slots, open)
             1 -> HistoryTab(mine, won)
-            else -> GraphTab(mine)
+            else -> GraphTab(mine, Metric.entries.firstOrNull { it.name == saved.graph } ?: Metric.E1rm)
         }
+    }
+    when (panel) {
+        Open.Rest -> RestPanel(rest, plainName(lift.name), { scope.launch { dao.saveExercise(saved.copy(rest = it)) } }) { panel = Open.None }
+        Open.Records -> RecordsPanel(mine) { panel = Open.None }
+        Open.Info -> InfoPanel(saved, t, { scope.launch { dao.saveExercise(it) } }) { panel = Open.None }
+        Open.None -> {}
     }
 }
 
 @Composable
-private fun TrackTab(dao: SetDao, mine: List<SetEntry>, exercise: String, category: String, date: String,
-    won: Set<Long>, t: Targets) {
+private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lift: Lift, date: String, won: Set<Long>,
+    increment: Double, rest: Int, slots: List<Slot>, open: (String) -> Unit) {
     val scope = rememberCoroutineScope()
-    val today = mine.filter { it.date == date }
-    val lastDate = mine.filter { it.date < date }.maxOfOrNull { it.date }
-    val last = mine.filter { it.date == lastDate }
-    // Like FitNotes, start from the last set logged today or the first set of the previous workout
-    val start = today.lastOrNull() ?: last.firstOrNull()
-    var weight by rememberSaveable { mutableStateOf(start?.let { fmt(it.weight) }.orEmpty()) }
-    var reps by rememberSaveable { mutableStateOf(start?.reps?.toString().orEmpty()) }
-    var selectedId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val p = prefs(LocalContext.current)
+    val today = mine.filter { it.date == date }.sortedBy { it.id }
+    val last = remember(mine, date) { previousSets(mine, lift.name, date) }
+    // Start from the next planned set, then the last one logged today, then the previous workout
+    val start = today.firstOrNull { !it.done && it.reps > 0 } ?: today.lastOrNull { it.reps > 0 } ?: last.firstOrNull()
+    var weight by rememberSaveable(lift.name, date) { mutableStateOf(start?.let { fmt(it.weight) }.orEmpty()) }
+    var reps by rememberSaveable(lift.name, date) { mutableStateOf(start?.reps?.toString().orEmpty()) }
+    var selectedId by rememberSaveable(lift.name, date) { mutableStateOf<Long?>(null) }
     var commenting by remember { mutableStateOf<SetEntry?>(null) }
     val selected = today.firstOrNull { it.id == selectedId }
     val w = if (weight.isBlank()) 0.0 else weight.replace(',', '.').toDoubleOrNull()
     val r = reps.toIntOrNull()
     val valid = w != null && w >= 0 && r != null && r > 0
+    val group = slots.firstOrNull { it.key == lift.name }?.superset ?: 0
+    val partners = if (group == 0) emptyList() else slots.filter { it.superset == group }.map { it.key }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Stepper("Weight (lbs)", weight, { weight = it }, KeyboardType.Decimal) { up ->
-            weight = fmt(((w ?: 0.0) + if (up) t.increment else -t.increment).coerceAtLeast(0.0))
-        }
-        Stepper("Reps", reps, { reps = it }, KeyboardType.Number) { up ->
-            reps = ((r ?: 0) + if (up) 1 else -1).coerceAtLeast(0).toString()
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(enabled = valid, modifier = Modifier.weight(1f), onClick = {
-                val target = selected
-                val newWeight = w ?: 0.0
-                val newReps = r ?: 0
-                scope.launch {
-                    if (target != null) dao.update(target.copy(weight = newWeight, reps = newReps))
-                    else {
-                        dao.insert(listOf(SetEntry(date = date, exercise = exercise, category = category, weight = newWeight, reps = newReps)))
-                        RestTimer.start(t.restSec)
+    /** After a finished set: move to the next exercise of a superset, and rest once the round is complete. */
+    fun finished(saved: Boolean) {
+        val at = partners.indexOf(lift.name)
+        val order = if (at < 0) emptyList() else partners.drop(at + 1) + partners.take(at)
+        fun waiting(name: String) = all.any { it.date == date && it.exercise == name && !it.done }
+        val next = order.firstOrNull { waiting(it) } ?: order.firstOrNull()?.takeIf { saved }
+        val roundDone = next == null || partners.indexOf(next) <= at
+        if (roundDone && p.getBoolean("rest_auto", true)) RestTimer.start(rest, plainName(lift.name))
+        if (next != null) open(next)
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (partners.size > 1) Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text("Superset ${supersetLetter(group)}", color = supersetColor(group), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                partners.forEach { name ->
+                    val here = name == lift.name
+                    Box(Modifier.weight(1f).fillMaxHeight().clip(SmallShape).background(if (here) Color.White else CardBg)
+                        .border(1.dp, supersetColor(group), SmallShape).clickable(enabled = !here) { open(name) }.padding(horizontal = 8.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.Center) {
+                        Text(plainName(name), color = if (here) Bg else Color.White, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                     }
                 }
-                selectedId = null
-            }) { Text(if (selected != null) "Update" else "Save") }
-            OutlinedButton(modifier = Modifier.weight(1f), onClick = {
-                if (selected != null) { scope.launch { dao.delete(listOf(selected)) }; selectedId = null }
-                else { weight = ""; reps = "" }
-            }) { Text(if (selected != null) "Delete" else "Clear") }
-        }
-        if (last.isNotEmpty()) Text("Last time (${dayTitle(LocalDate.parse(lastDate))}): " +
-            last.joinToString { "${fmt(it.weight)} × ${it.reps}" }, color = Muted, fontSize = 14.sp)
-        if (today.isEmpty()) Text("No sets yet. Enter weight and reps, then tap Save.", color = Muted)
-        today.forEachIndexed { i, set ->
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                .background(if (set.id == selectedId) Color(0xFF4A2F3C) else CardBg)
-                .clickable(onClickLabel = "Select set to edit") {
-                    if (selectedId == set.id) selectedId = null
-                    else { selectedId = set.id; weight = fmt(set.weight); reps = "${set.reps}" }
-                }.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                SetLine(set, set.id in won, i + 1) { commenting = set }
             }
         }
+        Column(Modifier.card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Stepper("Weight (lbs)", weight, { weight = it }, KeyboardType.Decimal) { up ->
+                weight = fmt(((w ?: 0.0) + if (up) increment else -increment).coerceAtLeast(0.0))
+            }
+            Stepper("Reps", reps, { reps = it }, KeyboardType.Number) { up -> reps = "${((r ?: 0) + if (up) 1 else -1).coerceAtLeast(0)}" }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                MainButton(if (selected != null) "Update" else "Save", Modifier.weight(1f), Teal, valid) {
+                    val target = selected
+                    val newWeight = w ?: 0.0
+                    val newReps = r ?: 0
+                    scope.launch {
+                        if (target != null) dao.update(target.copy(weight = newWeight, reps = newReps))
+                        else {
+                            val slot = today.firstOrNull()
+                            val position = slot?.position ?: ((all.filter { it.date == date }.maxOfOrNull { it.position } ?: 0) + 1)
+                            dao.insert(listOf(SetEntry(date = date, exercise = lift.name, category = lift.category, weight = newWeight,
+                                reps = newReps, position = position, superset = slot?.superset ?: 0)))
+                            finished(saved = true)
+                        }
+                    }
+                    selectedId = null
+                }
+                if (selected != null) QuietButton("Delete", Modifier.weight(1f), Red) { scope.launch { dao.delete(listOf(selected)) }; selectedId = null }
+                else QuietButton("Clear", Modifier.weight(1f)) { weight = ""; reps = "" }
+            }
+        }
+        if (last.isNotEmpty()) Text("Last time (${dayTitle(LocalDate.parse(last.first().date))}): " +
+            last.joinToString { "${fmt(it.weight)} × ${it.reps}" }, color = Muted, fontSize = 14.sp)
+        if (today.isEmpty()) Text("No sets yet. Enter weight and reps, then tap Save.", color = Muted, fontSize = 14.sp)
+        else Column(Modifier.card()) {
+            today.forEachIndexed { i, set ->
+                if (i > 0) Rule()
+                Box(Modifier.fillMaxWidth().background(if (set.id == selectedId) PinkDeep else Color.Transparent)
+                    .clickable(onClickLabel = "Select set to edit") {
+                        if (selectedId == set.id) selectedId = null
+                        else { selectedId = set.id; weight = fmt(set.weight); reps = "${set.reps}" }
+                    }.padding(start = 2.dp, end = 4.dp)) {
+                    SetLine(set, set.id in won, i + 1, { commenting = set }) {
+                        scope.launch {
+                            dao.update(set.copy(done = !set.done))
+                            if (!set.done) finished(saved = false)
+                        }
+                    }
+                }
+            }
+        }
+        if (today.any { !it.done }) Text("Tick each set when you finish it. Unticked sets don't count toward records, streaks or the coach.",
+            color = Muted, fontSize = 13.sp)
     }
     commenting?.let { set ->
-        NameDialog("Set comment", "Comment", { commenting = null }, set.notes, allowBlank = true) { text ->
+        NamePanel("Set comment", "Comment", set.notes, allowBlank = true, close = { commenting = null }) { text ->
             commenting = null
             scope.launch { dao.update(set.copy(notes = text)) }
         }
     }
 }
 
+/** One set in fixed columns, so weights, reps, trophies and ticks line up on every screen. */
 @Composable
-private fun Stepper(label: String, value: String, change: (String) -> Unit, keyboard: KeyboardType, step: (Boolean) -> Unit) {
-    Column(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(12.dp)).padding(12.dp)) {
-        Text(label, color = Muted, fontSize = 14.sp)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilledTonalButton(onClick = { step(false) }) { Text("−", fontSize = 22.sp) }
-            OutlinedTextField(value = value, onValueChange = change, modifier = Modifier.weight(1f), singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 24.sp, textAlign = TextAlign.Center),
-                keyboardOptions = KeyboardOptions(keyboardType = keyboard))
-            FilledTonalButton(onClick = { step(true) }) { Text("+", fontSize = 22.sp) }
+fun SetLine(set: SetEntry, pr: Boolean, number: Int? = null, onComment: (() -> Unit)? = null, onTick: (() -> Unit)? = null) {
+    val color = if (set.done) Color.White else Muted
+    Column {
+        Row(Modifier.fillMaxWidth().heightIn(min = if (onTick != null) 48.dp else 34.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (onComment != null) IconBtn(Ico.Comment, "Comment", if (set.notes.isBlank()) Color(0xFF5A5A66) else Blue, Modifier.size(44.dp), onComment)
+            if (number != null) Text("$number", Modifier.width(22.dp), color = Muted, fontSize = 15.sp, textAlign = TextAlign.Center)
+            Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) { if (pr) Icon24(Ico.Trophy, "Personal record", Gold, 20.dp) }
+            Text(fmt(set.weight), Modifier.weight(1f), color = color, fontSize = 17.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End)
+            Text("lbs", Modifier.width(34.dp).padding(start = 5.dp), color = Muted, fontSize = 13.sp)
+            Text("${set.reps}", Modifier.width(42.dp), color = color, fontSize = 17.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End)
+            Text("reps", Modifier.width(42.dp).padding(start = 5.dp), color = Muted, fontSize = 13.sp)
+            if (onTick != null) Box(Modifier.size(48.dp).clickable(onClickLabel = if (set.done) "Mark not done" else "Mark done", role = Role.Checkbox, onClick = onTick),
+                contentAlignment = Alignment.Center) { Tick(set.done) }
         }
+        if (set.notes.isNotBlank()) Text(set.notes, Modifier.padding(start = if (onComment != null) 12.dp else 0.dp, bottom = 8.dp), color = Muted, fontSize = 13.sp)
     }
 }
 
 @Composable
 private fun HistoryTab(mine: List<SetEntry>, won: Set<Long>) {
-    val days = remember(mine) { mine.groupBy { it.date }.toList().sortedByDescending { it.first } }
-    if (days.isEmpty()) { Text("No history for this exercise yet.", color = Muted); return }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val days = remember(mine) { mine.filter { it.done }.groupBy { it.date }.toList().sortedByDescending { it.first } }
+    if (days.isEmpty()) { Text("No history for this exercise yet.", Modifier.padding(vertical = 24.dp), color = Muted); return }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(days) { (date, sets) ->
-            Column(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(12.dp)).padding(12.dp)) {
-                Text(dayTitle(LocalDate.parse(date)), color = Pink, fontWeight = FontWeight.Medium)
-                Text("Volume %,d lbs, %d reps".format(volume(sets).toLong(), sets.sumOf { it.reps }), color = Muted, fontSize = 13.sp)
-                sets.forEach { SetLine(it, it.id in won) }
+            Column(Modifier.fillMaxWidth().card().padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Text(dayTitle(LocalDate.parse(date)), color = Pink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text("%,d lbs volume, %d reps".format(volume(sets).toLong(), sets.sumOf { it.reps }), color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(4.dp))
+                sets.sortedBy { it.id }.forEachIndexed { i, set -> SetLine(set, set.id in won, i + 1) }
             }
         }
     }
 }
 
-fun volume(sets: List<SetEntry>): Double = sets.sumOf { it.weight * it.reps }
-
-enum class Metric(val label: String) { E1rm("Est. 1RM"), Max("Max weight"), Volume("Volume") }
-
-/** One point per workout day, oldest first. */
-fun series(mine: List<SetEntry>, metric: Metric): List<Pair<LocalDate, Double>> =
-    mine.filter { it.reps > 0 }.groupBy { it.date }.toList().sortedBy { it.first }.map { (date, sets) ->
-        LocalDate.parse(date) to when (metric) {
-            Metric.E1rm -> sets.maxOf { it.e1rm }
-            Metric.Max -> sets.maxOf { it.weight }
-            Metric.Volume -> volume(sets)
-        }
-    }
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun GraphTab(mine: List<SetEntry>) {
-    var metric by rememberSaveable { mutableStateOf(Metric.E1rm) }
-    val points = remember(mine, metric) { series(mine, metric) }
-    var picked by remember(points) { mutableIntStateOf(points.lastIndex) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Metric.entries.forEach { m -> FilterChip(selected = m == metric, onClick = { metric = m }, label = { Text(m.label) }) }
-        }
-        if (points.isEmpty()) Text("Log a set to start this graph.", color = Muted)
+private fun RecordsPanel(mine: List<SetEntry>, close: () -> Unit) {
+    val records = remember(mine) { repMaxes(mine) }
+    Panel("Personal records", close) {
+        if (records.isEmpty()) Text("Finish a set to start your records.", color = Muted)
         else {
-            val point = points[picked.coerceIn(0, points.lastIndex)]
-            Text("%,.1f lbs".format(point.second), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-            Text(dayTitle(point.first), color = Muted)
-            LineChart(points, picked) { picked = it }
-            if (points.size > 1) Text("Tap the graph to see any workout.", color = Muted, fontSize = 13.sp)
+            val best = mine.filter { it.done && it.reps > 0 }.maxByOrNull { it.e1rm }
+            if (best != null) Fact("Estimated 1RM", "%.1f lbs, from %s × %d".format(best.e1rm, fmt(best.weight), best.reps))
+            Rule()
+            records.forEach { r ->
+                val color = if (r.own) Color.White else Color(0xFF7A7A86)
+                Row {
+                    Text("${r.reps} RM", Modifier.width(64.dp), color = color, fontSize = 15.sp)
+                    Text("${fmt(r.weight)} lbs", Modifier.weight(1f), color = color, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(dayTitle(LocalDate.parse(r.date)), color = if (r.own) Muted else Color(0xFF7A7A86), fontSize = 13.sp)
+                }
+            }
+            if (records.any { !it.own }) Text("Dimmed records come from a set with more reps.", color = Muted, fontSize = 13.sp)
         }
     }
 }
 
+/** Notes and defaults for one exercise, read first and editable in place, as in FitNotes. */
 @Composable
-private fun LineChart(points: List<Pair<LocalDate, Double>>, picked: Int, pick: (Int) -> Unit) {
-    val low = points.minOf { it.second }
-    val high = points.maxOf { it.second }
-    val pad = ((high - low) * 0.1).coerceAtLeast(high * 0.02).coerceAtLeast(1.0)
-    val bottom = (low - pad).coerceAtLeast(0.0)
-    val top = high + pad
-    val first = points.first().first.toEpochDay()
-    val span = (points.last().first.toEpochDay() - first).coerceAtLeast(1)
-    // Horizontal position by date, so gaps between workouts show as gaps
-    fun across(i: Int): Float =
-        if (points.size == 1) 0.5f else (points[i].first.toEpochDay() - first).toFloat() / span
-    Column(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(12.dp)).padding(12.dp)) {
-        Row(Modifier.height(220.dp)) {
-            Column(Modifier.fillMaxHeight().padding(end = 8.dp), verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.End) {
-                listOf(top, (top + bottom) / 2, bottom).forEach { Text("%,.0f".format(it), color = Muted, fontSize = 12.sp) }
-            }
-            Canvas(Modifier.weight(1f).fillMaxHeight().pointerInput(points) {
-                detectTapGestures { tap ->
-                    val inset = 8.dp.toPx()
-                    val x = (tap.x - inset) / (size.width - 2 * inset)
-                    pick(points.indices.minByOrNull { abs(across(it) - x) } ?: 0)
-                }
-            }) {
-                val inset = 8.dp.toPx()
-                fun spot(i: Int) = Offset(inset + across(i) * (size.width - 2 * inset),
-                    inset + (1f - ((points[i].second - bottom) / (top - bottom)).toFloat()) * (size.height - 2 * inset))
-                for (k in 0..2) {
-                    val y = inset + k * (size.height - 2 * inset) / 2
-                    drawLine(Track, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
-                }
-                val line = Path()
-                points.indices.forEach { i -> val p = spot(i); if (i == 0) line.moveTo(p.x, p.y) else line.lineTo(p.x, p.y) }
-                drawPath(line, Pink, style = Stroke(2.dp.toPx()))
-                if (points.size <= 40) points.indices.forEach { drawCircle(Pink, 3.dp.toPx(), spot(it)) }
-                val chosen = spot(picked.coerceIn(0, points.lastIndex))
-                drawCircle(Color.White, 6.dp.toPx(), chosen)
-                drawCircle(Pink, 4.dp.toPx(), chosen)
-            }
-        }
-        val format = DateTimeFormatter.ofPattern("MMM d, yyyy")
-        if (points.size > 1) Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(points.first().first.format(format), color = Muted, fontSize = 12.sp)
-            Text(points.last().first.format(format), color = Muted, fontSize = 12.sp)
-        }
+fun InfoPanel(saved: Exercise, t: Targets, save: (Exercise) -> Unit, close: () -> Unit) {
+    var editing by remember { mutableStateOf(false) }
+    var notes by remember { mutableStateOf(saved.notes) }
+    var step by remember { mutableStateOf(saved.increment?.let { fmt(it) }.orEmpty()) }
+    var rest by remember { mutableStateOf(saved.rest?.toString().orEmpty()) }
+    var graph by remember { mutableIntStateOf(Metric.entries.indexOfFirst { it.name == saved.graph }.coerceAtLeast(0)) }
+    if (!editing) Panel(saved.name, close, listOf("Edit" to { editing = true }, "Close" to close)) {
+        Text(saved.notes.ifBlank { "No notes yet." }, color = if (saved.notes.isBlank()) Muted else Color.White, fontSize = 17.sp)
+        Info("Weight increment", saved.increment?.let { "${fmt(it)} lbs" } ?: "${fmt(t.increment)} lbs (app default)")
+        Info("Rest time", saved.rest?.let { "$it seconds" } ?: "${t.restSec} seconds (app default)")
+        Info("Default graph", Metric.entries[graph].label)
+    } else Panel(saved.name, close, listOf("Cancel" to close, "Save" to {
+        save(saved.copy(notes = notes.trim(), increment = step.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 },
+            rest = rest.toIntOrNull()?.takeIf { it > 0 }, graph = Metric.entries[graph].name))
+        close()
+    })) {
+        Entry(notes, { notes = it }, "Notes", singleLine = false)
+        Entry(step, { step = it }, "Weight increment (lbs)", keyboard = KeyboardType.Decimal, placeholder = fmt(t.increment))
+        Entry(rest, { rest = it }, "Rest time (seconds)", keyboard = KeyboardType.Number, placeholder = "${t.restSec}")
+        Text("Default graph", color = Muted, fontSize = 14.sp)
+        Picker(Metric.entries.map { it.label }, graph) { graph = it }
+    }
+}
+
+@Composable
+private fun Info(label: String, value: String) {
+    Rule()
+    Column {
+        Text(label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text(value, color = Muted, fontSize = 15.sp)
     }
 }

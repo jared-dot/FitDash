@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -13,7 +14,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
-enum class Glyph { Heart, Bolt, Eye }
+enum class Glyph { Heart, Bolt, Eye, Flame, Scale }
 
 /** progress is 0..4: whole numbers are filled segments. */
 @Composable
@@ -26,7 +27,7 @@ fun SegmentedRing(progress: Float, color: Color, glyph: Glyph, label: String) {
         val origin = Offset(w / 2, w / 2)
         repeat(4) { i ->
             val start = -90f + i * 90f + 4f
-            drawArc(Color(0xFF3A3A40), start, 82f, false, origin, arc, style = Stroke(w))
+            drawArc(Track, start, 82f, false, origin, arc, style = Stroke(w))
             val fill = (progress - i).coerceIn(0f, 1f)
             if (fill > 0f) drawArc(color, start, 82f * fill, false, origin, arc, style = Stroke(w))
         }
@@ -45,6 +46,22 @@ fun SegmentedRing(progress: Float, color: Color, glyph: Glyph, label: String) {
                 p.lineTo(x(31f), x(48f)); p.lineTo(x(44f), x(31f)); p.lineTo(x(35f), x(31f))
                 p.close()
                 drawPath(p, Color.White)
+            }
+            Glyph.Flame -> {
+                p.moveTo(x(35f), x(19f))
+                p.cubicTo(x(36f), x(27f), x(46f), x(30f), x(45f), x(39f))
+                p.cubicTo(x(44f), x(46f), x(39f), x(49f), x(34f), x(49f))
+                p.cubicTo(x(28f), x(49f), x(23f), x(45f), x(23f), x(38f))
+                p.cubicTo(x(23f), x(33f), x(26f), x(31f), x(27f), x(27f))
+                p.cubicTo(x(30f), x(29f), x(31f), x(31f), x(31f), x(33f))
+                p.cubicTo(x(34f), x(29f), x(35f), x(24f), x(35f), x(19f))
+                p.close()
+                drawPath(p, Color.White)
+            }
+            Glyph.Scale -> {
+                val line = Stroke(x(2.5f))
+                drawRoundRect(Color.White, Offset(x(21f), x(21f)), Size(x(26f), x(26f)), CornerRadius(x(6f)), line)
+                drawArc(Color.White, 180f, 180f, true, Offset(x(27f), x(26f)), Size(x(14f), x(14f)), style = line)
             }
             Glyph.Eye -> {
                 p.moveTo(x(21f), x(34f))
