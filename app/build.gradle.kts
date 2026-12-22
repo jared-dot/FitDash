@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.fitdash"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.3"
+        versionCode = 6
+        versionName = "0.3.1"
     }
     System.getenv("KEYSTORE_FILE")?.let { path ->
         signingConfigs.getByName("debug") {

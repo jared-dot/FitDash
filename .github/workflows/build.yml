@@ -42,7 +42,9 @@ jobs:
             echo "Signed with a throwaway key. See SIGNING.md." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - run: ./gradlew testDebugUnitTest assembleDebug --stacktrace
+      # Library downloads are sometimes rate-limited, so wait and try once more before giving up
+      - name: Test and build
+        run: ./gradlew testDebugUnitTest assembleDebug --stacktrace || (sleep 60 && ./gradlew testDebugUnitTest assembleDebug --stacktrace)
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.SIGNING_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'fitdash' }}
