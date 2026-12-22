@@ -207,7 +207,8 @@ private fun CopyPromptPanel(prompt: (String, Boolean) -> String, close: () -> Un
     var withBody by rememberSaveable { mutableStateOf(true) }
     Panel("Ask any AI", close, listOf("Cancel" to close, "Copy" to {
         context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("FitDash prompt", prompt(question.trim(), withBody)))
-        toast(context, "Copied. Paste it into any AI chat.")
+        // Android 13 and later show their own confirmation
+        if (android.os.Build.VERSION.SDK_INT < 33) toast(context, "Copied. Paste it into any AI chat.")
         close()
     })) {
         Entry(question, { question = it }, "Your question (optional)", singleLine = false)

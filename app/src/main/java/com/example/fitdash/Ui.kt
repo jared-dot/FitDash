@@ -146,8 +146,9 @@ fun Icon24(icon: Ico, label: String?, tint: Color = Color.White, size: Dp = 24.d
             }
             Ico.Launch -> { stroke(13f, 5f, 19f, 5f, 19f, 11f); stroke(19f, 5f, 11f, 13f); stroke(9f, 6f, 5f, 6f, 5f, 19f, 18f, 19f, 18f, 15f) }
             Ico.Refresh -> {
-                drawArc(tint, -50f, 290f, false, at(4.5f, 4.5f), Size(15f * u, 15f * u), style = line)
-                stroke(12.5f, 3.2f, 17.2f, 6.2f, 13.5f, 10f)
+                // Runs clockwise from the right and ends in an arrowhead at the top
+                drawArc(tint, -25f, 290f, false, at(4.5f, 5.5f), Size(15f * u, 15f * u), style = line)
+                drawPath(shape(11f, 1.6f, 16.4f, 5.6f, 11f, 9.6f, close = true), tint)
             }
             Ico.Copy -> { stroke(9f, 9f, 19f, 9f, 19f, 20f, 9f, 20f, close = true); stroke(5.5f, 15f, 5f, 15f, 5f, 4f, 15f, 4f, 15f, 5.5f) }
             Ico.Trash -> {

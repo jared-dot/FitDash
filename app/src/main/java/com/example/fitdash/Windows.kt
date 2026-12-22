@@ -185,7 +185,7 @@ fun WeekWindow(week: WeekStrip) =
 
 @Composable
 fun WeightWindow(range: WeightRange?, change: Double?, note: String) =
-    WindowBox("4-week trend", change?.let { signed(it, "lbs") } ?: if (range == null) "No data" else "", note, Blue, icon = Ico.Calendar) {
+    WindowBox("4-week trend", change?.let { signed(it, "lbs") } ?: if (range == null) "Needs 2 weigh-ins" else "", note, Blue, icon = Ico.Calendar) {
         if (range == null) Bar(0f, Blue, Modifier.fillMaxWidth().height(9.dp), WindowTrack)
         else Column {
             Canvas(Modifier.fillMaxWidth().height(16.dp).semantics { contentDescription = "Latest weigh-in, from lowest to highest" }) {
