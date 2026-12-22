@@ -15,6 +15,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -131,7 +133,12 @@ private fun Setting(key: String, label: String, blank: String, modifier: Modifie
     var text by remember { mutableStateOf(stored) }
     // Picks up values changed elsewhere, such as by restoring a backup
     LaunchedEffect(stored) { if (stored != text.trim()) text = stored }
-    Entry(text, { text = it; p.edit().putString(key, it.trim()).apply(); changed() }, label, modifier, KeyboardType.Decimal, placeholder = blank)
+    // The label sits above the field so the placeholder, which is the value in use, always shows
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(label, color = Muted, fontSize = 13.sp)
+        Entry(text, { text = it; p.edit().putString(key, it.trim()).apply(); changed() }, null, Modifier.fillMaxWidth().semantics { contentDescription = label },
+            KeyboardType.Decimal, placeholder = blank)
+    }
 }
 
 @Composable

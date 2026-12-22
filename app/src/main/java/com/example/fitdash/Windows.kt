@@ -95,20 +95,21 @@ fun proteinGauge(protein: Int, goal: Int, kcal: Int, kcalGoal: Int): Gauge {
     val toGo = goal - protein
     val room = kcalGoal - kcal
     val fraction = protein / goal.toFloat()
+    val have = "$protein of $goal g."
     return when {
         kcal == 0 && protein == 0 -> Gauge("$goal g to go", "Nothing logged yet today.", 0f)
-        toGo <= 0 -> Gauge("Done", if (room > 0) "Protein goal hit, with %,d kcal left for the day.".format(room) else "Protein goal hit.", 1f)
-        room <= 0 -> Gauge("$toGo g to go", "You've reached today's calorie goal.", fraction, 1)
-        toGo * 4 > room -> Gauge("$toGo g to go", "%,d kcal left. Lean protein will be the best fit.".format(room), fraction, 1)
-        else -> Gauge("$toGo g to go", "%,d kcal left to fit it in.".format(room), fraction)
+        toGo <= 0 -> Gauge("Done", if (room > 0) "$have %,d kcal left for the day.".format(room) else have, 1f)
+        room <= 0 -> Gauge("$toGo g to go", "$have You've reached today's calorie goal.", fraction, 1)
+        toGo * 4 > room -> Gauge("$toGo g to go", "$have %,d kcal left, so lean protein fits best.".format(room), fraction, 1)
+        else -> Gauge("$toGo g to go", "$have %,d kcal left to fit it in.".format(room), fraction)
     }
 }
 
-/** Where the latest weigh-in sits between the lowest and highest of the last 30 days. */
+/** Where the latest weigh-in sits between the lowest and highest of the last 4 weeks. */
 data class WeightRange(val low: Double, val high: Double, val at: Float)
 
 fun weightRange(points: List<Point>, today: LocalDate): WeightRange? {
-    val recent = points.filter { it.date > today.minusDays(30) && it.date <= today }
+    val recent = points.filter { it.date > today.minusDays(28) && it.date <= today }
     if (recent.size < 2) return null
     val low = recent.minOf { it.value }
     val high = recent.maxOf { it.value }
@@ -183,8 +184,8 @@ fun WeekWindow(week: WeekStrip) =
     }
 
 @Composable
-fun WeightWindow(range: WeightRange?, note: String) =
-    WindowBox("30-day range", if (range == null) "No data" else "%.1f lbs wide".format(range.high - range.low), note, Blue, icon = Ico.Calendar) {
+fun WeightWindow(range: WeightRange?, change: Double?, note: String) =
+    WindowBox("4-week trend", change?.let { signed(it, "lbs") } ?: if (range == null) "No data" else "", note, Blue, icon = Ico.Calendar) {
         if (range == null) Bar(0f, Blue, Modifier.fillMaxWidth().height(9.dp), WindowTrack)
         else Column {
             Canvas(Modifier.fillMaxWidth().height(16.dp).semantics { contentDescription = "Latest weigh-in, from lowest to highest" }) {

@@ -234,11 +234,11 @@ fun Segments(options: List<String>, selected: Int, modifier: Modifier = Modifier
 }
 
 @Composable
-fun Entry(value: String, change: (String) -> Unit, label: String, modifier: Modifier = Modifier.fillMaxWidth(),
+fun Entry(value: String, change: (String) -> Unit, label: String?, modifier: Modifier = Modifier.fillMaxWidth(),
     keyboard: KeyboardType = KeyboardType.Text, singleLine: Boolean = true, placeholder: String? = null,
     transformation: VisualTransformation = VisualTransformation.None) {
     OutlinedTextField(value = value, onValueChange = change, modifier = modifier, singleLine = singleLine, shape = SmallShape,
-        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, placeholder = placeholder?.let { { Text(it, color = Muted) } },
+        label = label?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } }, placeholder = placeholder?.let { { Text(it, color = Muted) } },
         visualTransformation = transformation, keyboardOptions = KeyboardOptions(keyboardType = keyboard),
         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.White, unfocusedBorderColor = Track,
             focusedLabelColor = Color.White, unfocusedLabelColor = Muted, cursorColor = Pink,

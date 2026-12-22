@@ -174,7 +174,7 @@ class StatsTest {
     }
 
     @Test fun `protein and weight windows`() {
-        assertEquals("280 kcal left to fit it in.", proteinGauge(100, 128, 1420, 1700).note)
+        assertEquals("100 of 128 g. 280 kcal left to fit it in.", proteinGauge(100, 128, 1420, 1700).note)
         assertEquals(1, proteinGauge(20, 128, 1420, 1700).level)
         assertEquals("Done", proteinGauge(130, 128, 1420, 1700).value)
         assertEquals("Nothing logged yet today.", proteinGauge(0, 128, 0, 1700).note)

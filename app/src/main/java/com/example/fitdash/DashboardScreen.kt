@@ -102,7 +102,6 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
         StatCard("Nutrition", "%,d / %,d kcal".format(d.kcal, t.kcal), if (d.logStreak == 0) "No logging streak" else "${d.logStreak}-day logging streak",
             kcalColor, 4f * ratio, Glyph.Flame, open == 3, { toggle(3) }) {
             GaugeWindow("Protein window", proteinGauge(d.protein, t.protein, d.kcal, t.kcal), Gold)
-            Macro("Protein", d.protein, t.protein, Pink)
             Macro("Carbs", d.carbs, t.carbs, Teal)
             Macro("Fat", d.fat, t.fat, Violet)
             Fact(if (room >= 0) "Calories left" else "Over by", "%,d kcal".format(kotlin.math.abs(room)), if (room >= 0) Color.White else kcalColor)
@@ -113,9 +112,8 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
         val fatLine = b.fat?.let { "%.1f%% body fat".format(it.value) + if (b.rawFat?.source != DEXA && t.fatMultiplier != 1.0) " (×${fmt(t.fatMultiplier)})" else "" }
         StatCard("Weight", b.weight?.let { "%.1f lbs".format(it.value) + (t.goalWeight?.let { g -> " / ${fmt(g)} lbs" } ?: "") } ?: "No weigh-ins yet",
             fatLine ?: "No body fat yet", Blue, 4f * b.progress, Glyph.Scale, open == 4, { toggle(4) }, go.body) {
-            WeightWindow(remember(b) { weightRange(b.weights, today) }, goalPace(b.average ?: b.weight?.value, b.change, t.goalWeight))
+            WeightWindow(remember(b) { weightRange(b.weights, today) }, b.change, goalPace(b.average ?: b.weight?.value, b.change, t.goalWeight))
             Fact("7-day average", b.average?.let { "%.1f lbs".format(it) } ?: "No data")
-            Fact("Change over 4 weeks", b.change?.let { signed(it, "lbs") } ?: "Not enough data")
             if (b.weight != null && t.goalWeight != null) Fact("To goal", signed(t.goalWeight - b.weight.value, "lbs"))
             t.goalFat?.let { Fact("Body fat goal", "${fmt(it)}%") }
             calibrationNote(b.rawFat, t.fatMultiplier)?.let { Text("$it, your own calibration", color = Muted, fontSize = 13.sp) }

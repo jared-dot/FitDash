@@ -188,7 +188,7 @@ fun Calibration(latest: BodyEntry?, multiplier: Double, changed: () -> Unit) {
             text = value
             value.replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.3..3.0 }?.let { set("$it") }
         }, "Multiplier, 0.3 to 3", keyboard = KeyboardType.Decimal)
-        if (latest?.fat != null && latest.source != DEXA) Text("%.1f%% on the scale is shown as %.1f%%".format(latest.fat, latest.fat * multiplier), color = Violet, fontSize = 15.sp)
+        if (latest?.fat != null && latest.source != DEXA && multiplier != 1.0) Text("%.1f%% on the scale is shown as %.1f%%".format(latest.fat, latest.fat * multiplier), color = Violet, fontSize = 15.sp)
         Text("This is your own calibration formula, not a medical or DEXA measurement. It scales every scale reading by the same amount. " +
             "To set it, divide a DEXA result by what your scale said that week.", color = Muted, fontSize = 13.sp)
     }
