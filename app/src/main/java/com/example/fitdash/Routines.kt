@@ -70,6 +70,7 @@ private sealed interface Task {
     data class Move(val plan: RoutineExercise) : Task
     data class Details(val plan: RoutineExercise) : Task
     data object NewExercise : Task
+    data object DiscardPicks : Task
 }
 
 /** FitNotes' exercise screen: "All Exercises" or one of your routines, switched from the title. */
@@ -105,7 +106,8 @@ fun ExerciseHub(dao: SetDao, lifts: List<Lift>, saved: List<Exercise>, all: List
         when {
             query.isNotEmpty() -> query = ""
             group != null -> group = null
-            adding != null -> { addingTo = null; chosen = emptyList() }
+            adding != null && chosen.isNotEmpty() -> task = Task.DiscardPicks
+            adding != null -> addingTo = null
             editing -> editing = false
             else -> back()
         }
@@ -116,17 +118,17 @@ fun ExerciseHub(dao: SetDao, lifts: List<Lift>, saved: List<Exercise>, all: List
         if (adding != null) {
             TopBar(if (chosen.isEmpty()) "Add exercises" else "${chosen.size} selected", { up() }, subtitle = adding.name) {
                 IconBtn(Ico.Plus, "Create exercise") { task = Task.NewExercise }
-                IconBtn(Ico.Check, "Add selected", if (chosen.isEmpty()) Track else Color.White) {
-                    val start = (book.plansOf(adding).maxOfOrNull { it.position } ?: 0) + 1
-                    val rows = chosen.mapIndexed { i, name ->
-                        RoutineExercise(dayId = adding.id, exercise = name, category = lifts.firstOrNull { it.name == name }?.category ?: "Other", position = start + i)
-                    }
-                    scope.launch { dao.addPlans(rows) }
-                    addingTo = null; chosen = emptyList(); query = ""; group = null
-                }
             }
             ExerciseList(lifts, query, { query = it }, group, { group = it }, chosen, { favorite(it) }, { task = Task.NewExercise }, Modifier.weight(1f)) { lift ->
                 chosen = if (lift.name in chosen) chosen - lift.name else chosen + lift.name
+            }
+            if (chosen.isNotEmpty()) MainButton("Add ${chosen.size} to ${adding.name}", Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                val start = (book.plansOf(adding).maxOfOrNull { it.position } ?: 0) + 1
+                val rows = chosen.mapIndexed { i, name ->
+                    RoutineExercise(dayId = adding.id, exercise = name, category = lifts.firstOrNull { it.name == name }?.category ?: "Other", position = start + i)
+                }
+                scope.launch { dao.addPlans(rows) }
+                addingTo = null; chosen = emptyList(); query = ""; group = null
             }
         } else {
             Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -227,6 +229,10 @@ fun ExerciseHub(dao: SetDao, lifts: List<Lift>, saved: List<Exercise>, all: List
         is Task.Details -> {
             val name = now.plan.exercise
             InfoPanel(saved.firstOrNull { it.name == name } ?: Exercise(name, now.plan.category), t, { scope.launch { dao.saveExercise(it) } }, close)
+        }
+        Task.DiscardPicks -> ConfirmPanel("Discard your picks?", "You've picked ${chosen.size} but haven't added them yet.", "Discard", close) {
+            addingTo = null
+            chosen = emptyList()
         }
         Task.NewExercise -> CreateExercisePanel(query.trim(), group ?: "Chest", close) { name, category ->
             close()

@@ -106,8 +106,9 @@ fun LineChart(points: List<Point>, picked: Int, pick: (Int) -> Unit, color: Colo
     showPoints: Boolean = true, showTrend: Boolean = true, fromZero: Boolean = true, goal: Double? = null) {
     val measure = rememberTextMeasurer()
     val style = TextStyle(color = Muted, fontSize = 12.sp)
-    val low = minOf(points.minOf { it.value }, goal ?: Double.MAX_VALUE)
+    val least = minOf(points.minOf { it.value }, goal ?: Double.MAX_VALUE)
     val high = maxOf(points.maxOf { it.value }, goal ?: 0.0)
+    val low = (least - (high - least) * 0.04).coerceAtLeast(0.0)
     val ticks = remember(points, goal, fromZero) { axisTicks(low, high, fromZero) }
     val first = points.first().date.toEpochDay()
     val span = (points.last().date.toEpochDay() - first).coerceAtLeast(1)
@@ -141,7 +142,8 @@ fun LineChart(points: List<Point>, picked: Int, pick: (Int) -> Unit, color: Colo
             val area = Path().apply {
                 addPath(line); lineTo(spot(points.lastIndex).x, bottom); lineTo(spot(0).x, bottom); close()
             }
-            drawPath(area, color.copy(alpha = 0.16f))
+            // A fill only makes sense when the axis starts at zero
+            if (lowest == 0.0) drawPath(area, color.copy(alpha = 0.16f))
             drawPath(line, color, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round))
         }
         val dash = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx()))

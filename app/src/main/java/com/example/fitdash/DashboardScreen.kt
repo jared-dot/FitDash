@@ -51,7 +51,7 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
                 Text(name, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(status.first, color = status.second, fontSize = 16.sp)
             }
-            Avatar(name, 52.dp, Modifier.clickable(onClickLabel = "Settings", onClick = go.settings))
+            Avatar(name, 52.dp, Modifier.semantics { contentDescription = "Settings" }.clickable(onClick = go.settings))
         }
         CoachCard(insight, hasKey, trainingFacts(sets, t.gym, today), analyze, go.settings)
 

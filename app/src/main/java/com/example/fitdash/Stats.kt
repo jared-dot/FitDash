@@ -67,7 +67,7 @@ fun strength(all: List<SetEntry>, bodyweight: Double, today: LocalDate = LocalDa
         val best = recent.maxByOrNull { it.e1rm } ?: continue
         val previous = older.maxOfOrNull { it.e1rm } ?: continue
         val gain = best.e1rm - previous
-        if (gain > bestGain) { bestGain = gain; pr = "+%.1f lbs e1RM on %s this week".format(gain, best.exercise) }
+        if (gain > bestGain) { bestGain = gain; pr = "+%.1f lbs e1RM on %s in the last 7 days".format(gain, plainName(best.exercise)) }
     }
     val p = if (scores.isEmpty()) 0.0 else scores.average()
     val rank = if (scores.isEmpty()) UNRANKED

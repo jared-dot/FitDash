@@ -54,6 +54,8 @@ class StatsTest {
         val ranked = strength(listOf(set("2026-12-16", 135.0, 5, "🟩 Flat Barbell Bench Press (Light)")), 170.0, tuesday)
         assertEquals("Novice", ranked.rank)
         assertEquals(2, ranked.level)
+        val gain = strength(listOf(set("2026-12-09", 100.0, 5, "🟥 Lat Pulldown (Primary)"), set("2026-12-16", 105.0, 5, "🟥 Lat Pulldown (Primary)")), 170.0, tuesday)
+        assertEquals("+5.8 lbs e1RM on Lat Pulldown in the last 7 days", gain.pr)
         val none = strength(listOf(set("2026-12-16", 200.0, 8, "Hack Squat"), set("2026-12-16", 150.0, 8, "Romanian Deadlift - Smith Machine")), 170.0, tuesday)
         assertFalse(none.ranked)
         assertEquals(0f, none.progress)
