@@ -60,6 +60,8 @@ val Raised = Color(0xFF1C1C23)
 val Slate = Color(0xFF1A1F28)
 val Track = Color(0xFF33333D)
 val Line = Color(0x24FFFFFF)
+/** The empty part of a bar that sits on a tinted box. */
+val WindowTrack = Color(0x2EFFFFFF)
 val Muted = Color(0xFFABABB8)
 val Pink = Color(0xFFF2A7C3)
 val PinkDeep = Color(0xFF43293A)
@@ -210,7 +212,8 @@ fun TopBar(title: String, back: () -> Unit, backLabel: String = "Back", subtitle
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
         IconBtn(Ico.Left, backLabel, onClick = back)
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = Color.White, fontSize = if (title.length > 20) 16.sp else 19.sp, lineHeight = if (title.length > 20) 20.sp else 24.sp,
+                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) Text(subtitle, color = Muted, fontSize = 13.sp, maxLines = 1)
         }
         actions()
@@ -351,8 +354,8 @@ private fun StepKey(sign: String, label: String, onClick: () -> Unit) {
 }
 
 @Composable
-fun Bar(fraction: Float, color: Color, modifier: Modifier = Modifier.fillMaxWidth().height(10.dp)) {
-    Box(modifier.clip(CircleShape).background(Track)) {
+fun Bar(fraction: Float, color: Color, modifier: Modifier = Modifier.fillMaxWidth().height(10.dp), track: Color = Track) {
+    Box(modifier.clip(CircleShape).background(track)) {
         Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().background(color, CircleShape))
     }
 }

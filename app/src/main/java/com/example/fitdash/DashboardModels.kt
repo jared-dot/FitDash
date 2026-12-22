@@ -39,7 +39,12 @@ fun clock(minutes: Int): String {
     return "%d:%02d %s".format(if (h % 12 == 0) 12 else h % 12, minutes % 60, if (h < 12) "am" else "pm")
 }
 
-fun hm(minutes: Int): String = "${abs(minutes) / 60}h ${abs(minutes) % 60}m"
+/** "7h 15m", "8h" or "25m". */
+fun hm(minutes: Int): String {
+    val h = abs(minutes) / 60
+    val m = abs(minutes) % 60
+    return if (h == 0) "${m}m" else if (m == 0) "${h}h" else "${h}h ${m}m"
+}
 
 val samples = listOf(
     Day(6400, 5, 485, 82, 5, 1420, 12, 128, 140, 42, 9,

@@ -40,6 +40,8 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
     var open by rememberSaveable { mutableIntStateOf(0) }
     val s = remember(sets, t, today) { strength(sets, t.bw, today) }
     val b = remember(body, t, today) { BodyStats(body, t, today) }
+    val minute = rememberMinute()
+    val resting = RestTimer.running || RestTimer.paused
     fun toggle(i: Int) { open = if (open == i) -1 else i }
 
     Column(
@@ -58,31 +60,30 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
         SectionBar("Fitness")
         StatCard("Strength", "${s.weekSessions}/${t.gym} workouts this week",
             if (s.ranked) "${s.rank} • Level ${s.level}/4" else "No rank yet",
-            Pink, s.progress, Glyph.Heart, open == 0, { toggle(0) }, go.log, always = { WorkoutWindow(Modifier.padding(top = 14.dp)) }) {
-            Bar(s.weekSessions / t.gym.toFloat(), Pink)
+            Pink, s.progress, Glyph.Heart, open == 0, { toggle(0) }, go.log, always = { if (resting) WorkoutWindow(Modifier.padding(top = 14.dp)) }) {
+            if (!resting) WeekWindow(remember(sets, t, today) { weekStrip(sets, t.gym, today) })
             Text(s.pr, color = Color.White, fontSize = 14.sp)
             if (!s.ranked) Text("Your rank comes from barbell bench, incline bench, squat, deadlift and overhead press. Log one to get it.", color = Muted, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MainButton("Open Workout Log", Modifier.weight(1f), onClick = go.log)
-                if (!RestTimer.recent) QuietButton("Rest", icon = Ico.Hourglass) { RestTimer.start(t.restSec, "") }
+                if (!resting) QuietButton("Rest", icon = Ico.Hourglass) { if (RestTimer.recent) RestTimer.resume() else RestTimer.start(t.restSec, "") }
             }
         }
         val hit = d.steps >= t.steps
         val streak = if (d.stepStreak == 0) "No streak" else "${d.stepStreak}-day streak"
         StatCard("Steps", "%,d / %,d".format(d.steps, t.steps), if (hit) "$streak, goal hit today" else "$streak, today in progress",
             Teal, 4f * d.steps / t.steps, Glyph.Bolt, open == 1, { toggle(1) }) {
-            Bar(d.steps / t.steps.toFloat(), Teal)
+            GaugeWindow("Walk window", stepGauge(d.steps, t.steps, d.wake, d.bed, minute), Teal)
             WeekDots(d.stepDays.takeLast(7), t.steps)
             Fact("7-day average", d.avgSteps?.let { "%,d".format(it) } ?: "No data")
             Fact("Current streak", days(d.stepStreak) + if (d.stepStreak == 0) "" else if (hit) ", through today" else ", through yesterday")
             Fact("Best streak, last 30 days", days(d.bestStepStreak))
-            Text(if (hit) "Today counts: you've passed your goal." else "Today isn't counted until you reach %,d steps.".format(t.steps), color = Muted, fontSize = 13.sp)
             QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
         }
         StatCard("Sleep", (if (d.sleepMin > 0) hm(d.sleepMin) else "No sleep recorded") + (d.sleepScore?.let { " • Score $it" } ?: ""),
             if (d.sleepStreak == 0) "No streak" else "${d.sleepStreak}-day streak",
             Violet, 4f * d.sleepMin / t.sleepMin, Glyph.Eye, open == 2, { toggle(2) }) {
-            Bar(d.sleepMin / t.sleepMin.toFloat(), Violet)
+            GaugeWindow("Bedtime window", sleepGauge(t.sleepMin, d.wake, minute), Violet)
             if (d.nights.isEmpty()) Fact("Last 7 nights", "No data")
             else {
                 val balance = sleepBalance(d, t.sleepMin)
@@ -97,12 +98,14 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
         SectionBar("Body & Nutrition")
         val ratio = d.kcal / t.kcal.toFloat()
         val kcalColor = if (ratio > 1.1f) Red else if (ratio > 1f) Orange else Gold
+        val room = t.kcal - d.kcal
         StatCard("Nutrition", "%,d / %,d kcal".format(d.kcal, t.kcal), if (d.logStreak == 0) "No logging streak" else "${d.logStreak}-day logging streak",
-            Gold, 4f * ratio, Glyph.Flame, open == 3, { toggle(3) }) {
-            Bar(ratio, kcalColor)
+            kcalColor, 4f * ratio, Glyph.Flame, open == 3, { toggle(3) }) {
+            GaugeWindow("Protein window", proteinGauge(d.protein, t.protein, d.kcal, t.kcal), Gold)
             Macro("Protein", d.protein, t.protein, Pink)
             Macro("Carbs", d.carbs, t.carbs, Teal)
             Macro("Fat", d.fat, t.fat, Violet)
+            Fact(if (room >= 0) "Calories left" else "Over by", "%,d kcal".format(kotlin.math.abs(room)), if (room >= 0) Color.White else kcalColor)
             Fact("7-day average", d.avgKcal?.let { "%,d kcal".format(it) } ?: "No data")
             if (d.kcal == 0 && d.avgKcal == null) Text("Nothing has arrived yet. In MyFitnessPal, turn on Health Connect sharing for nutrition.", color = Muted, fontSize = 13.sp)
             QuietButton("Open MyFitnessPal", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, MYFITNESSPAL) }
@@ -110,7 +113,7 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
         val fatLine = b.fat?.let { "%.1f%% body fat".format(it.value) + if (b.rawFat?.source != DEXA && t.fatMultiplier != 1.0) " (×${fmt(t.fatMultiplier)})" else "" }
         StatCard("Weight", b.weight?.let { "%.1f lbs".format(it.value) + (t.goalWeight?.let { g -> " / ${fmt(g)} lbs" } ?: "") } ?: "No weigh-ins yet",
             fatLine ?: "No body fat yet", Blue, 4f * b.progress, Glyph.Scale, open == 4, { toggle(4) }, go.body) {
-            if (t.goalWeight != null && b.weight != null) Bar(b.progress, Blue)
+            WeightWindow(remember(b) { weightRange(b.weights, today) }, goalPace(b.average ?: b.weight?.value, b.change, t.goalWeight))
             Fact("7-day average", b.average?.let { "%.1f lbs".format(it) } ?: "No data")
             Fact("Change over 4 weeks", b.change?.let { signed(it, "lbs") } ?: "Not enough data")
             if (b.weight != null && t.goalWeight != null) Fact("To goal", signed(t.goalWeight - b.weight.value, "lbs"))

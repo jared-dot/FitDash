@@ -24,7 +24,8 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-private val dayFormat = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")
+private val dayFormat = DateTimeFormatter.ofPattern("EEE, MMM d")
+private val dayFormatLong = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")
 
 fun dayTitle(date: LocalDate): String {
     val today = LocalDate.now()
@@ -32,7 +33,7 @@ fun dayTitle(date: LocalDate): String {
         today -> "Today"
         today.minusDays(1) -> "Yesterday"
         today.plusDays(1) -> "Tomorrow"
-        else -> date.format(dayFormat)
+        else -> date.format(if (date.year == today.year) dayFormat else dayFormatLong)
     }
 }
 

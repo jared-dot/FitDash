@@ -160,37 +160,37 @@ fun RestTicker() {
 
 fun mmss(ms: Long): String = ((ms + 999) / 1000).let { "%d:%02d".format(it / 60, it % 60) }
 
-/** The in-game "Workout window" bar: time left, with start, pause and reset. */
+/** The in-game "Workout window" bar as a rest timer. After a rest it shrinks to one line, ready to start again. */
 @Composable
 fun WorkoutWindow(modifier: Modifier = Modifier) {
     if (!RestTimer.recent) return
-    val active = RestTimer.running || RestTimer.paused
-    val left = if (active) RestTimer.left else RestTimer.total * 1000L
-    Column(modifier.fillMaxWidth().clip(SmallShape).background(PinkDeep).padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 2.dp)) {
+    if (!RestTimer.running && !RestTimer.paused) {
+        Row(modifier.fillMaxWidth().clip(SmallShape).background(tinted(Pink)).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon24(Ico.Hourglass, null, Color.White, 18.dp)
+            Text("Rest ${mmss(RestTimer.total * 1000L)}", Modifier.weight(1f).padding(start = 10.dp), color = Color.White, fontSize = 15.sp)
+            Text("Start", Modifier.clip(SmallShape).clickable { RestTimer.resume() }.padding(horizontal = 20.dp, vertical = 14.dp), color = Color(0xFFFFD6E5),
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        }
+        return
+    }
+    val left = RestTimer.left
+    Column(modifier.fillMaxWidth().clip(SmallShape).background(tinted(Pink)).padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Workout window", color = Color.White, fontSize = 15.sp)
-                val state = when {
-                    RestTimer.running -> "Resting"
-                    RestTimer.paused -> "Paused"
-                    else -> "Ready"
-                }
-                Text(if (RestTimer.label.isEmpty()) state else "$state, ${RestTimer.label}", color = Color(0xFFDDBFCD), fontSize = 13.sp,
+                val state = if (RestTimer.running) "Resting" else "Paused"
+                Text(if (RestTimer.label.isEmpty()) state else "$state, ${RestTimer.label}", color = Color(0xFFD5D5DE), fontSize = 13.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(mmss(left), Modifier.padding(horizontal = 10.dp), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Text(mmss(left), Modifier.padding(horizontal = 10.dp), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
             Icon24(Ico.Hourglass, null, Color.White, 20.dp)
         }
         Spacer(Modifier.height(8.dp))
-        Bar(if (active) left / (RestTimer.total * 1000f) else 1f, Color(0xFFFFD6E5), Modifier.fillMaxWidth().height(8.dp))
+        Bar(left / (RestTimer.total * 1000f), Color(0xFFFFD6E5), Modifier.fillMaxWidth().height(9.dp), WindowTrack)
         Row {
-            WindowKey(if (RestTimer.running) "Pause" else if (RestTimer.paused) "Resume" else "Start") {
-                if (RestTimer.running) RestTimer.pause() else RestTimer.resume()
-            }
-            if (active) {
-                WindowKey("Reset") { RestTimer.reset() }
-                WindowKey("+30 s") { RestTimer.add(30) }
-            }
+            WindowKey(if (RestTimer.running) "Pause" else "Resume") { if (RestTimer.running) RestTimer.pause() else RestTimer.resume() }
+            WindowKey("Reset") { RestTimer.reset() }
+            WindowKey("+30 s") { RestTimer.add(30) }
         }
     }
 }

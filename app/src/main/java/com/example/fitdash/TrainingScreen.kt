@@ -3,7 +3,6 @@ package com.example.fitdash
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,6 +20,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -93,14 +93,18 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (partners.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            SupersetBadge(group)
-            partners.forEach { name ->
-                val here = name == lift.name
-                Text(plainName(name), Modifier.clip(SmallShape).background(if (here) Color.White else CardBg).border(1.dp, Line, SmallShape)
-                    .clickable(enabled = !here) { open(name) }.padding(horizontal = 12.dp, vertical = 10.dp),
-                    color = if (here) Bg else Color.White, fontSize = 14.sp, maxLines = 1)
+        if (partners.size > 1) Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text("Superset ${supersetLetter(group)}", color = supersetColor(group), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                partners.forEach { name ->
+                    val here = name == lift.name
+                    Box(Modifier.weight(1f).fillMaxHeight().clip(SmallShape).background(if (here) Color.White else CardBg)
+                        .border(1.dp, supersetColor(group), SmallShape).clickable(enabled = !here) { open(name) }.padding(horizontal = 8.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.Center) {
+                        Text(plainName(name), color = if (here) Bg else Color.White, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    }
+                }
             }
         }
         Column(Modifier.card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {

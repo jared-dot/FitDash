@@ -137,6 +137,56 @@ class StatsTest {
         assertEquals(listOf("2026-12-22"), bodyUpdates(synced, saved).map { it.date })
     }
 
+    @Test fun `week strip`() {
+        val sets = listOf(set("2026-12-20", 100.0, 5), set("2026-12-21", 100.0, 5))
+        val tue = weekStrip(sets, 4, tuesday)
+        assertEquals(listOf(true, false, false, false, false, false, false), tue.days)
+        assertEquals("3 to go", tue.gauge.value)
+        assertEquals("6 days left this week to fit them in.", tue.gauge.note)
+        assertEquals(0, tue.gauge.level)
+        assertEquals("2 days left this week, enough for 2 more workouts.", weekStrip(sets, 4, LocalDate.parse("2026-12-26")).gauge.note)
+        assertEquals("Train every day left to make it.", weekStrip(sets, 4, LocalDate.parse("2026-12-25")).gauge.note)
+        assertEquals("Goal hit", weekStrip(sets, 1, tuesday).gauge.value)
+        assertEquals("1 short", weekStrip(sets + set("2026-12-27", 100.0, 5), 3, LocalDate.parse("2026-12-27")).gauge.value)
+    }
+
+    @Test fun `walk window`() {
+        // The screenshot: 588 of 6,500 steps at 12:17, usual bedtime 12:48 am, wake 8:16 am
+        val g = stepGauge(588, 6500, 8 * 60 + 16, 48, 12 * 60 + 17)
+        assertEquals("11h 43m left", g.value)
+        assertEquals("5,912 steps to go, about 1h of walking. You're behind today's pace.", g.note)
+        assertEquals(1, g.level)
+        assertEquals("Done", stepGauge(6500, 6500, null, null, 600).value)
+        assertEquals(2, stepGauge(0, 6500, 420, 23 * 60, 22 * 60 + 30).level)
+        assertEquals("Day's over", stepGauge(0, 6500, 420, 23 * 60, 23 * 60 + 30).value)
+        assertEquals(0, stepGauge(6000, 6500, null, null, 12 * 60).level)
+    }
+
+    @Test fun `bedtime window`() {
+        val wake = 8 * 60 + 16
+        assertEquals("11h 59m left", sleepGauge(480, wake, 12 * 60 + 17).value)
+        assertTrue("Lights out by 12:16 am gets you 8h before your usual 8:16 am" in sleepGauge(480, wake, 12 * 60 + 17).note)
+        assertEquals("Bed now", sleepGauge(480, wake, 2 * 60).value)
+        assertEquals("That gets you 6h 16m before your usual 8:16 am.", sleepGauge(480, wake, 2 * 60).note)
+        assertEquals("0 min left", sleepGauge(480, wake, 16).value)
+        assertEquals("16h left", sleepGauge(480, wake, wake).value)
+        assertEquals("No data", sleepGauge(480, null, 0).value)
+    }
+
+    @Test fun `protein and weight windows`() {
+        assertEquals("280 kcal left to fit it in.", proteinGauge(100, 128, 1420, 1700).note)
+        assertEquals(1, proteinGauge(20, 128, 1420, 1700).level)
+        assertEquals("Done", proteinGauge(130, 128, 1420, 1700).value)
+        assertEquals("Nothing logged yet today.", proteinGauge(0, 128, 0, 1700).note)
+        val points = listOf(Point(tuesday.minusDays(40), 190.0), Point(tuesday.minusDays(10), 176.0), Point(tuesday.minusDays(5), 172.0), Point(tuesday, 173.0))
+        assertEquals(WeightRange(172.0, 176.0, 0.25f), weightRange(points, tuesday))
+        assertNull(weightRange(points.take(2), tuesday))
+        assertEquals("At this pace, about 11 weeks to 165 lbs.", goalPace(172.5, -2.9, 165.0))
+        assertEquals("Moving away from your goal over the last 4 weeks.", goalPace(172.5, 2.0, 165.0))
+        assertEquals("Set a goal weight to see how long it could take.", goalPace(172.5, 2.0, null))
+        assertEquals("8h", hm(480)); assertEquals("25m", hm(-25)); assertEquals("7h 15m", hm(435))
+    }
+
     @Test fun `csv survives a round trip and skips repeats`() {
         val csv = "\uFEFFDate,Exercise,Category,Weight,Weight Unit,Reps,Distance,Distance Unit,Time,Comment\r\n" +
             "2026-12-16,🟥 Lat Pulldown (Primary),Back,100,lbs,8,,,,\"slow, \"\"strict\"\"\"\r\n2026-12-16,🟥 Lat Pulldown (Primary),Back,100,lbs,8,,,,\r\n" +
