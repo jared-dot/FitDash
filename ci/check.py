@@ -34,7 +34,7 @@ def dashboard():
     expect(shows('Copy prompt', False), 'the coach opens')
     shot('02_coach_open')
     tap('Collapse coach')
-    for i, (card, inside) in enumerate([('Steps', '7-day average'), ('Sleep', 'Bedtime window'), ('Nutrition', 'Protein window'), ('Weight', 'Open Weight')]):
+    for i, (card, inside) in enumerate([('Steps', '7-day average'), ('Sleep', 'Bedtime window'), ('Nutrition', 'Protein window'), ('Weight', '4-week trend')]):
         up()
         tap(card)
         expect(shows(inside), f'{card} opens')

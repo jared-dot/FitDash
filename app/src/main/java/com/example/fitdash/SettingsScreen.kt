@@ -178,7 +178,7 @@ private fun ColumnScope.Connections(resumes: Int, changed: () -> Unit, back: () 
         Text("If no permission screen appears, open Health Connect with the button further down and allow FitDash there.", color = Muted, fontSize = 13.sp)
     }
     Rule()
-    ToggleRow("Show Cardio Tracking", "Lists walks, runs and workouts your Fitbit detected inside the Steps card", cardio) { on ->
+    ToggleRow("Show Cardio Tracking", "Adds walks, runs and workouts from your Fitbit to the Steps card", cardio) { on ->
         cardio = on
         p.edit().putBoolean("cardio", on).apply()
         changed()

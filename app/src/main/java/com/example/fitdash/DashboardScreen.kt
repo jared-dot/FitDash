@@ -219,7 +219,7 @@ private fun CoachCard(insight: Insight?, hasKey: Boolean, facts: String, today: 
                 busy -> "Analyzing…" to Muted
                 error != null -> "Didn't finish" to Orange
                 current != null -> current.status to statusColor(current.status)
-                insight != null -> "${insight.status}, ${runCatching { dayTitle(LocalDate.parse(insight.date)) }.getOrDefault(insight.date)}" to Muted
+                insight != null -> "${insight.status}, ${runCatching { dayTitle(LocalDate.parse(insight.date)).replace("Yesterday", "yesterday") }.getOrDefault(insight.date)}" to Muted
                 else -> "Not run yet" to Muted
             }
             Text(label, Modifier.weight(1f).padding(horizontal = 10.dp), color = color, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
