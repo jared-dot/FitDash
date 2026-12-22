@@ -1,0 +1,147 @@
+"""Drives an Android emulator over adb: find things on screen by their text, tap them, take screenshots."""
+import base64, html, io, os, re, subprocess, time
+from PIL import Image
+
+PKG = 'com.example.fitdash'
+DATA = f'/data/data/{PKG}'
+DB = f'{DATA}/databases/workouts.db'
+problems = []
+
+
+def adb(*args):
+    r = subprocess.run(['adb', *args], capture_output=True, text=True)
+    return r.stdout + r.stderr
+
+
+def sh(command):
+    return subprocess.run(['adb', 'shell', command], capture_output=True, text=True).stdout
+
+
+def fail(what):
+    print('FAILED:', what, flush=True)
+    problems.append(what)
+
+
+def expect(ok, what):
+    print('ok:', what, flush=True) if ok else fail(what)
+
+
+def shot(name):
+    time.sleep(0.8)
+    raw = subprocess.run(['adb', 'exec-out', 'screencap', '-p'], capture_output=True).stdout
+    image = Image.open(io.BytesIO(raw)).convert('RGB')
+    os.makedirs('screenshots', exist_ok=True)
+    image.resize((540, image.height * 540 // image.width)).save(f'screenshots/{name}.png')
+    if os.environ.get('SHOTS_IN_LOG'):
+        small = io.BytesIO()
+        image.resize((432, image.height * 432 // image.width)).save(small, 'JPEG', quality=72)
+        text = base64.b64encode(small.getvalue()).decode()
+        print(f'@@SHOT {name}')
+        for i in range(0, len(text), 4000):
+            print('@@' + text[i:i + 4000])
+        print('@@END', flush=True)
+
+
+def nodes():
+    """Everything on screen as (text, description, x, y, class, bounds)."""
+    dump = ''
+    for _ in range(4):
+        sh('uiautomator dump /sdcard/u.xml')
+        dump = sh('cat /sdcard/u.xml')
+        if '<node' in dump:
+            break
+        time.sleep(1)
+    found = []
+    for m in re.finditer(r'<node [^>]*>', dump):
+        a = dict(re.findall(r'([\w-]+)="([^"]*)"', m.group(0)))
+        l, t, r, b = map(int, re.findall(r'\d+', a['bounds']))
+        found.append((html.unescape(a.get('text', '')), html.unescape(a.get('content-desc', '')), (l + r) // 2, (t + b) // 2, a.get('class', ''), (l, t, r, b)))
+    return found
+
+
+def texts():
+    return [x[0] or x[1] for x in nodes() if x[0] or x[1]]
+
+
+def find(text, exact=True, n=0):
+    hits = [x for x in nodes() if (text in (x[0], x[1]) if exact else (text in x[0] or text in x[1]))]
+    return hits[n] if len(hits) > n else None
+
+
+def touch(x, y):
+    sh(f'input tap {x} {y}')
+    time.sleep(0.9)
+
+
+def tap(text, exact=True, n=0, scroll=True):
+    for _ in range(9):
+        hit = find(text, exact, n)
+        if hit:
+            touch(hit[2], hit[3])
+            return True
+        if not scroll:
+            break
+        sh('input swipe 540 1700 540 1000 250')
+        time.sleep(0.6)
+    fail(f'nothing to tap called "{text}", on screen: {texts()[:40]}')
+    return False
+
+
+def shows(text, scroll=True):
+    """True once the text is on screen, scrolling down to look for it."""
+    for _ in range(9 if scroll else 1):
+        if find(text, False):
+            return True
+        if scroll:
+            sh('input swipe 540 1700 540 1000 250')
+            time.sleep(0.6)
+    return False
+
+
+def fill(field, text):
+    """Replaces what's in the nth text field."""
+    boxes = [x for x in nodes() if 'EditText' in x[4]]
+    if len(boxes) <= field:
+        return fail(f'no text field {field}')
+    touch(boxes[field][2], boxes[field][3])
+    sh('input keyevent KEYCODE_MOVE_END')
+    sh('input keyevent ' + ' '.join(['67'] * 12))
+    sh('input text "' + text.replace(' ', '%s') + '"')
+    time.sleep(0.4)
+
+
+def back():
+    sh('input keyevent 4')
+    time.sleep(0.9)
+
+
+def up():
+    for _ in range(4):
+        sh('input swipe 540 700 540 1900 150')
+    time.sleep(0.5)
+
+
+def launch():
+    sh(f'am start -W -n {PKG}/.MainActivity')
+    time.sleep(4)
+
+
+def alive(where):
+    if not sh(f'pidof {PKG}').strip():
+        fail('the app closed at: ' + where)
+        launch()
+
+
+def sql(query):
+    return sh(f'sqlite3 {DB} "{query}"').strip()
+
+
+def boot():
+    adb('root')
+    time.sleep(3)
+    adb('wait-for-device')
+    sh('settings put system screen_off_timeout 1800000')
+    sh('settings put global hide_error_dialogs 1')
+    sh('settings put global auto_time 0')
+    sh('cmd alarm set-timezone America/Toronto')
+    time.sleep(20)

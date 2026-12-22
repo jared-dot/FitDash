@@ -1,0 +1,144 @@
+"""Installs the built APK on an emulator, adds sample workouts and walks through the app."""
+import datetime, random, sys, time, traceback
+from phone import *
+
+APK = sys.argv[1]
+BENCH = 'Flat Barbell Bench Press'
+
+
+def seed():
+    """Ten weeks of workouts, the last one six days ago."""
+    random.seed(4)
+    today = datetime.date.fromisoformat(sh('date +%F').strip())
+    rows = []
+    for week in range(10):
+        day = today - datetime.timedelta(days=6 + week * 7)
+        for position, (name, group, weight) in enumerate([(BENCH, 'Chest', 145 - week * 1.5), ('Lat Pulldown', 'Back', 130 - week), ('Hack Squat', 'Legs', 230 - week * 3)]):
+            for _ in range(3):
+                rows.append(f"('{day}','{name}','{group}',{round(weight / 2.5) * 2.5},{random.randint(6, 10)},'',{position},0,1)")
+    open('seed.sql', 'w').write('INSERT INTO SetEntry(date,exercise,category,weight,reps,notes,position,superset,done) VALUES\n' + ',\n'.join(rows) + ';')
+    adb('push', 'seed.sql', '/sdcard/seed.sql')
+    sh(f'am force-stop {PKG}')
+    sh(f'sqlite3 {DB} < /sdcard/seed.sql; chown $(stat -c %u:%g {DATA}/databases) {DB}*')
+    expect(sql('SELECT count(*) FROM SetEntry') == str(len(rows)), f'{len(rows)} sample sets added')
+
+
+def dashboard():
+    launch()
+    alive('opening')
+    shot('01_dashboard')
+    expect(shows('AI Coach', False) and shows('Analyze', False), 'the coach is one line')
+    expect(not find('Copy prompt'), 'the coach starts collapsed')
+    expect(shows('Workout Overdue', False), 'a missed workout is called out')
+    tap('Expand coach')
+    expect(shows('Copy prompt', False), 'the coach opens')
+    shot('02_coach_open')
+    tap('Collapse coach')
+    for i, (card, inside) in enumerate([('Steps', '7-day average'), ('Sleep', 'Bedtime window'), ('Nutrition', 'Protein window'), ('Weight', 'Open Weight')]):
+        up()
+        tap(card)
+        expect(shows(inside), f'{card} opens')
+        expect(not find('Walk window'), 'no walk window')
+        expect(not find('Recent activities'), 'no activities until they are turned on')
+        shot(f'03_card_{i}_{card.lower()}')
+        alive(card)
+
+
+def history():
+    launch()
+    up()
+    tap('Strength')
+    tap('Open Workout Log')
+    # The last workout is six days back
+    for _ in range(6):
+        tap('Previous day', scroll=False)
+    tap(BENCH, exact=False)
+    tap('History', exact=False)
+    shot('04_history')
+    row = [x for x in nodes() if x[0] == 'reps'][0]
+    touch(row[2], row[3])
+    expect(all(shows(x, False) for x in ('Estimated 1RM', 'Total Volume', 'Edit Set', 'Copy Set')), 'tapping a set opens its details')
+    shot('05_set_details')
+    tap('Edit Set')
+    fill(0, '150')
+    fill(1, '5')
+    shot('06_edit_set')
+    tap('Save', scroll=False)
+    expect(sql(f"SELECT count(*) FROM SetEntry WHERE exercise='{BENCH}' AND weight=150 AND reps=5 AND done=1") == '1', 'an edited set is saved')
+    row = [x for x in nodes() if x[0] == 'reps'][0]
+    touch(row[2], row[3])
+    tap('Copy Set')
+    expect(sql(f"SELECT weight,reps,done FROM SetEntry WHERE date='{sh('date +%F').strip()}'") == '150.0|5|0', 'a copied set lands in today, not ticked yet')
+    tap('Graph', exact=False)
+    graph = find('Graph:', exact=False)
+    shot('07_graph')
+    if graph:
+        l, t, r, b = graph[5]
+        touch(l + (r - l) // 2, (t + b) // 2)
+        expect(shows('3 exercises, 9 sets', False), 'tapping the graph opens that day with every exercise')
+        shot('08_graph_day')
+        tap('Close', scroll=False)
+    else:
+        fail('no graph')
+    alive('history')
+
+
+def settings():
+    sh(f'am force-stop {PKG}')
+    launch()
+    tap('Settings')
+    tap('Target bedtime')
+    shot('09_time_picker')
+    tap('Save', scroll=False)
+    expect(shows('11:00 pm', False), 'the bedtime is saved')
+    tap('Bedtime reminder')
+    time.sleep(1)
+    if find('Allow'):
+        shot('10_notification_permission')
+        tap('Allow', scroll=False)
+    shot('11_bedtime_settings')
+    expect('BEDTIME' in sh(f'dumpsys alarm | grep {PKG}.BEDTIME'), 'the reminder is scheduled')
+    tap('Show Cardio Tracking')
+    shot('12_cardio_on')
+    back()
+    up()
+    tap('Steps')
+    expect(shows('Recent activities'), 'activities show once turned on')
+    shot('13_activities')
+    alive('settings')
+
+
+def reminder():
+    """Moves the clock to just before the reminder is due and waits for it."""
+    day = sh('date +%m%d').strip()
+    year = sh('date +%Y').strip()
+    sh(f'date {day}2229{year}.40')
+    sh('input keyevent 3')
+    time.sleep(45)
+    shade = sh('dumpsys notification --noredact')
+    expect('Bedtime in 30 min' in shade, 'the bedtime reminder arrives on time')
+    sh('cmd statusbar expand-notifications')
+    time.sleep(2)
+    shot('14_reminder')
+    sh('cmd statusbar collapse')
+    expect('BEDTIME' in sh(f'dumpsys alarm | grep {PKG}.BEDTIME'), "tomorrow's reminder is scheduled")
+    launch()
+    up()
+    shot('15_late_evening')
+
+
+if __name__ == '__main__':
+    boot()
+    print(adb('install', APK))
+    launch()
+    for part in (seed, dashboard, history, settings, reminder):
+        try:
+            part()
+        except Exception:
+            traceback.print_exc()
+            fail(f'{part.__name__} stopped early')
+    crashes = adb('logcat', '-d', '-s', 'AndroidRuntime:E')
+    if PKG in crashes:
+        fail('crash:\n' + crashes[-3000:])
+    print('\nPROBLEMS:' if problems else '\nEverything passed.', *problems, sep='\n- ')
+    sys.exit(1 if problems else 0)

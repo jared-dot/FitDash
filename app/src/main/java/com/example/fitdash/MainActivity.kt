@@ -43,6 +43,9 @@ class MainActivity : ComponentActivity() {
                 val live = remember(edits) { p.getBoolean("live", false) }
                 val name = remember(edits) { displayName(this) }
                 val key = remember(edits) { secrets(this).getString("gemini", null).orEmpty() }
+                val cardio = remember(edits) { p.getBoolean("cardio", false) }
+                // Keeps the bedtime reminder in step with the settings
+                LaunchedEffect(edits) { Bedtime.schedule(applicationContext) }
                 val mock = remember(edits) { p.getInt("mock", 0) }
                 var liveDay by remember { mutableStateOf(Day()) }
                 var note by remember { mutableStateOf<String?>(LOADING) }
@@ -52,7 +55,7 @@ class MainActivity : ComponentActivity() {
                 var syncedAt by remember { mutableLongStateOf(0L) }
                 var syncFailed by remember { mutableStateOf(false) }
                 // Reads on opening, on coming back to the app or the dashboard, on request, and every 2 minutes
-                LaunchedEffect(screen, resumes, live, syncs) {
+                LaunchedEffect(screen, resumes, live, syncs, cardio) {
                     if (!live) {
                         if (asked) { delay(500); asked = false; toast(this@MainActivity, "Mock data is on. Turn on live data in Settings.") }
                         return@LaunchedEffect
@@ -80,7 +83,7 @@ class MainActivity : ComponentActivity() {
                         delay(120_000)
                     }
                 }
-                val day = if (live) liveDay else samples[mock.mod(samples.size)]
+                val day = if (live) liveDay else samples[mock.mod(samples.size)].let { if (cardio) it else it.copy(activities = emptyList()) }
                 // The coach's label counts for the day it was made. After that the app's own score takes over.
                 val coached = insight?.takeIf { it.date == LocalDate.now().toString() && it.live == live }
                 val label = coached?.status ?: status(day, t, if (live) LocalTime.now().hour else 22)
@@ -96,10 +99,15 @@ class MainActivity : ComponentActivity() {
                     "log" -> LogScreen(dao, sets, t, home)
                     "body" -> BodyScreen(dao, body, t, changed, home)
                     "settings" -> SettingsScreen(dao, sets, body, t, resumes, changed, home)
-                    else -> DashboardScreen(name, sets, body, day, t, shown, insight, key.isNotBlank(), {
+                    else -> DashboardScreen(name, sets, body, day, t, shown, insight, key.isNotBlank(), cardio, {
                         if (live && problem == LOADING) "Health data is still loading. Try again in a moment."
-                        else { CoachJob.start(this, weekSummary(day, t, sets, LocalDate.now()), live); null }
-                    }, Sync(live, asked, syncedAt, syncFailed) { asked = true; syncs++ }, Go({ screen = "log" }, { screen = "body" }, { screen = "settings" }))
+                        else {
+                            val today = LocalDate.now()
+                            val now = LocalTime.now().let { it.hour * 60 + it.minute }
+                            CoachJob.start(this, weekSummary(day, t, sets, today, BodyStats(body, t, today), now), live)
+                            null
+                        }
+                    }, Sync(live, asked, syncedAt, syncFailed) { asked = true; syncs++ }, changed, Go({ screen = "log" }, { screen = "body" }, { screen = "settings" }))
                 }
             }
         }

@@ -30,6 +30,8 @@ class BodyStats(entries: List<BodyEntry>, t: Targets, today: LocalDate) {
     val average = weekAverage(weights, today)
     /** This week's average against the one four weeks earlier. */
     val change = weekAverage(weights, today.minusDays(28))?.let { old -> average?.let { it - old } }
+    /** This week's average against last week's. */
+    val weekChange = weekAverage(weights, today.minusDays(7))?.let { old -> average?.let { it - old } }
     val fatMass = if (weight != null && fat != null) weight.value * fat.value / 100 else null
     val progress: Float = t.goalWeight?.let { goal -> weights.firstOrNull()?.let { goalProgress(it.value, weight!!.value, goal) } } ?: 0f
 }

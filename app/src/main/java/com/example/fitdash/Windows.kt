@@ -29,7 +29,7 @@ import kotlin.math.ceil
 
 /*
  * The ring on each card shows progress. The bar inside it, the in-game "Workout window", shows what's left to act on:
- * rest or training days, time to walk, time to lights out, protein to fit in, and where today's weight sits.
+ * rest or training days, time to lights out, protein to fit in, and where today's weight sits.
  */
 
 /** `level` is 0 when all is well, 1 to hurry, 2 when it probably won't fit. */
@@ -60,36 +60,6 @@ fun weekStrip(sets: List<SetEntry>, goal: Int, today: LocalDate): WeekStrip {
 }
 
 fun duration(minutes: Int) = if (minutes < 60) "$minutes min" else hm(minutes)
-
-/** Time left to walk today. Steps reset at midnight, so a later bedtime doesn't add time. About 100 steps is a minute of walking. */
-fun stepGauge(steps: Int, goal: Int, wake: Int?, bed: Int?, now: Int): Gauge {
-    if (steps >= goal) return Gauge("Done", "Goal hit. Your streak is safe until tomorrow.", 1f)
-    val start = wake ?: (7 * 60)
-    val end = if (bed == null) 22 * 60 else if (bed > start) bed else 1440
-    val span = (end - start).coerceAtLeast(60)
-    val left = (end - now).coerceIn(0, span)
-    val toGo = goal - steps
-    val walk = ceil(toGo / 100.0).toInt()
-    val note = "%,d steps to go, about %s of walking".format(toGo, duration(walk))
-    val passed = 1f - left / span.toFloat()
-    return when {
-        left == 0 -> Gauge("Day's over", "$note.", 0f, 2)
-        walk > left -> Gauge("${duration(left)} left", "$note. That's more than the time left.", left / span.toFloat(), 2)
-        steps / goal.toFloat() < passed - 0.1f -> Gauge("${duration(left)} left", "$note. You're behind today's pace.", left / span.toFloat(), 1)
-        else -> Gauge("${duration(left)} left", "$note.", left / span.toFloat())
-    }
-}
-
-/** Counts down to the bedtime that fits the sleep goal before the usual wake time. */
-fun sleepGauge(goal: Int, wake: Int?, now: Int): Gauge {
-    if (wake == null) return Gauge("No data", "Needs a night of sleep data to learn your wake time.", 0f)
-    val possible = (wake - now + 1440) % 1440
-    if (possible in 1 until goal) return Gauge("Bed now", "That gets you ${hm(possible)} before your usual ${clock(wake)}.",
-        possible / goal.toFloat(), if (possible < goal - 90) 2 else 1)
-    val until = possible - goal + if (possible == 0) 1440 else 0
-    return Gauge("${duration(until)} left", "Lights out by ${clock((wake - goal + 1440) % 1440)} gets you ${hm(goal)} before your usual ${clock(wake)}.",
-        until / (1440 - goal).coerceAtLeast(1).toFloat(), if (until <= 60) 1 else 0)
-}
 
 fun proteinGauge(protein: Int, goal: Int, kcal: Int, kcalGoal: Int): Gauge {
     val toGo = goal - protein
@@ -140,7 +110,6 @@ fun rememberMinute(): Int {
 }
 
 fun tinted(accent: Color) = accent.copy(alpha = 0.2f).compositeOver(CardBg)
-private fun levelColor(level: Int, accent: Color) = if (level == 2) Red else if (level == 1) Orange else accent
 
 @Composable
 fun WindowBox(title: String, value: String, note: String, accent: Color, valueColor: Color = Color.White, icon: Ico = Ico.Hourglass, bar: @Composable () -> Unit) {

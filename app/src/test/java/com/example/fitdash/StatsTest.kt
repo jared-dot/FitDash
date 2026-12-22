@@ -164,27 +164,109 @@ class StatsTest {
         assertEquals("1 short", weekStrip(sets + set("2026-12-27", 100.0, 5), 3, LocalDate.parse("2026-12-27")).gauge.value)
     }
 
-    @Test fun `walk window`() {
-        // The screenshot: 588 of 6,500 steps at 12:17, usual bedtime 12:48 am, wake 8:16 am
-        val g = stepGauge(588, 6500, 8 * 60 + 16, 48, 12 * 60 + 17)
-        assertEquals("11h 43m left", g.value)
-        assertEquals("5,912 steps to go, about 1h of walking. You're behind today's pace.", g.note)
-        assertEquals(1, g.level)
-        assertEquals("Done", stepGauge(6500, 6500, null, null, 600).value)
-        assertEquals(2, stepGauge(0, 6500, 420, 23 * 60, 22 * 60 + 30).level)
-        assertEquals("Day's over", stepGauge(0, 6500, 420, 23 * 60, 23 * 60 + 30).value)
-        assertEquals(0, stepGauge(6000, 6500, null, null, 12 * 60).level)
+    @Test fun `steps are flagged only when well behind pace`() {
+        // 588 of 6,500 at 12:17 pm, up since 8:16 am
+        assertEquals(1, stepLevel(588, 6500, 8 * 60 + 16, null, 12 * 60 + 17))
+        assertEquals(0, stepLevel(2400, 6500, 8 * 60 + 16, null, 14 * 60))
+        assertEquals(0, stepLevel(6500, 6500, null, null, 23 * 60))
+        assertEquals(0, stepLevel(0, 6500, 420, 60, 30))
+        assertEquals(2, stepLevel(0, 6500, 420, 23 * 60, 22 * 60 + 30))
+        assertNull(stepsFlag(Day(), targets, 20 * 60))
+        assertEquals(Flag("Behind Pace", 1), stepsFlag(Day(steps = 588, stepDays = listOf(7000, 588)), targets, 14 * 60))
     }
 
-    @Test fun `bedtime window`() {
-        val wake = 8 * 60 + 16
-        assertEquals("11h 59m left", sleepGauge(480, wake, 12 * 60 + 17).value)
-        assertTrue("Lights out by 12:16 am gets you 8h before your usual 8:16 am" in sleepGauge(480, wake, 12 * 60 + 17).note)
-        assertEquals("Bed now", sleepGauge(480, wake, 2 * 60).value)
-        assertEquals("That gets you 6h 16m before your usual 8:16 am.", sleepGauge(480, wake, 2 * 60).note)
-        assertEquals("0 min left", sleepGauge(480, wake, 16).value)
-        assertEquals("16h left", sleepGauge(480, wake, wake).value)
-        assertEquals("No data", sleepGauge(480, null, 0).value)
+    @Test fun `missed workouts are flagged`() {
+        fun flag(vararg days: String, today: LocalDate = tuesday) = strengthFlag(days.map { set(it, 100.0, 5) }, 4, today)
+        assertNull(flag())
+        assertNull(flag("2026-12-21"))
+        assertNull(flag("2026-12-20"))
+        assertEquals(Flag("Workout Due", 1), flag("2026-12-19"))
+        assertEquals(Flag("Workout Overdue", 2), flag("2026-12-16"))
+        // Saturday with one done: three to go in two days
+        assertEquals(Flag("Off Pace", 1), flag("2026-12-25", today = LocalDate.parse("2026-12-26")))
+        assertNull(flag("2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", today = LocalDate.parse("2026-12-27")))
+    }
+
+    @Test fun `sleep, food and weight flags`() {
+        assertEquals(Flag("Low Sleep", 2), sleepFlag(Day(sleepMin = 350, sleepDays = listOf(480, 350)), targets))
+        assertEquals(Flag("High Sleep Debt", 2), sleepFlag(Day(sleepMin = 380, sleepDays = List(7) { 380 }), targets))
+        assertEquals(Flag("Sleep Debt", 1), sleepFlag(Day(sleepMin = 430, sleepDays = List(7) { 430 }), targets))
+        assertNull(sleepFlag(Day(sleepMin = 470, sleepDays = List(7) { 470 }), targets))
+        assertNull(sleepFlag(Day(), targets))
+        assertEquals(Flag("Over Target", 1), nutritionFlag(Day(kcal = 1750), targets, 600))
+        assertEquals(Flag("Over Target", 2), nutritionFlag(Day(kcal = 1900), targets, 600))
+        assertEquals(Flag("Low Protein", 1), nutritionFlag(Day(kcal = 1500, protein = 60), targets, 21 * 60))
+        assertNull(nutritionFlag(Day(kcal = 900, protein = 60), targets, 15 * 60))
+        assertNull(nutritionFlag(Day(), targets, 21 * 60))
+        fun body(then: Double, now: Double) = BodyStats(listOf(BodyEntry("2026-11-22", then, null, MANUAL), BodyEntry("2026-12-22", now, null, MANUAL)), targets, tuesday)
+        assertEquals(Flag("Off Trend", 1), weightFlag(body(170.0, 173.0), 165.0))
+        assertNull(weightFlag(body(176.0, 173.0), 165.0))
+        assertNull(weightFlag(body(170.0, 173.0), null))
+    }
+
+    @Test fun `bedtime window counts down to the target`() {
+        val bed = 23 * 60
+        val wake = 7 * 60
+        val noon = sleepGauge(480, bed, wake, 12 * 60 + 17)
+        assertEquals("10h 43m left", noon.value)
+        assertEquals("Lights out at 11:00 pm gives you 8h before 7:00 am.", noon.note)
+        assertEquals(0, noon.level)
+        assertEquals(1, sleepGauge(480, bed, wake, 22 * 60 + 30).level)
+        assertEquals("Now", sleepGauge(480, bed, wake, bed).value)
+        assertEquals("Bed now still gets you 7h 30m before 7:00 am.", sleepGauge(480, bed, wake, bed + 30).note)
+        assertEquals(2, sleepGauge(480, bed, wake, 60).level)
+        assertEquals("Lights out at 1:30 am gives you 5h 30m before 7:00 am, 2h 30m short of your 8h goal.", sleepGauge(480, 90, wake, 20 * 60).note)
+        assertEquals("Your target was 11:00 pm, 30 min ago.", sleepGauge(480, bed, null, bed + 30).note)
+        assertEquals("Not set", sleepGauge(480, null, wake, 0).value)
+    }
+
+    @Test fun `bedtime compared with the target`() {
+        assertEquals(85, bedtimeGap(25, 23 * 60)); assertEquals(-20, bedtimeGap(22 * 60 + 40, 23 * 60)); assertNull(bedtimeGap(null, 0))
+        assertEquals(26, bedtimeSpread(listOf(23 * 60, 23 * 60 + 40, 20))); assertNull(bedtimeSpread(listOf(1380)))
+        fun next(target: Int, time: String) = nextReminder(target, 30, java.time.LocalDateTime.parse(time)).toString()
+        assertEquals("2026-12-22T22:30", next(23 * 60, "2026-12-22T12:00"))
+        assertEquals("2026-12-23T22:30", next(23 * 60, "2026-12-22T22:30"))
+        assertEquals("2026-12-22T23:40", next(10, "2026-12-22T23:00"))
+    }
+
+    @Test fun `the same walk from two apps is listed once`() {
+        fun at(time: String) = java.time.LocalDateTime.parse("2026-12-21T$time")
+        val list = tidyActivities(listOf(Activity("Run", at("07:00"), 25), Activity("Walk", at("18:01"), 28), Activity("Walk", at("18:00"), 30), Activity("Walk", at("12:00"), 0)))
+        assertEquals(listOf("Walk" to 30, "Run" to 25), list.map { it.name to it.minutes })
+    }
+
+    @Test fun `the coach sees everything together`() {
+        val t = targets.copy(bedTarget = 23 * 60, goalWeight = 165.0, goalFat = 15.0, fatMultiplier = 1.6)
+        val body = BodyStats(listOf(BodyEntry("2026-12-12", 174.0, null, MANUAL), BodyEntry("2026-12-22", 172.0, 18.5, SYNCED)), t, tuesday)
+        val d = Day(steps = 588, sleepMin = 350, kcal = 900, protein = 40, stepDays = List(7) { 5000 } + 588, sleepDays = List(7) { 400 },
+            kcalDays = listOf(1700, 1650, 2100, 1200, 1700, 0, 1750, 900), proteinDays = List(7) { 98 } + 40, carbDays = List(7) { 180 } + 60, fatDays = List(7) { 57 } + 20,
+            bed = 25, beds = listOf(1380, 1420, 20), activities = listOf(Activity("Walk", java.time.LocalDateTime.parse("2026-12-20T18:00"), 34)))
+        val text = weekSummary(d, t, listOf(set("2026-12-16", 100.0, 5)), tuesday, body, 14 * 60)
+        for (line in listOf("alertsShownInApp: Workout Overdue, Behind Pace, Low Sleep", "timeNow: 2:00 pm",
+            "averageStepsLast7FullDays: 5000 (goal 6500)", "recentActivities: Walk 34 min on 2026-12-20",
+            "averageBedtime: 12:25 am, varies by about 26 min either side", "targetBedtime: 11:00 pm, average is 1h 25m later",
+            "calorieAdherence: 4 of 6 logged days within 10% of goal, 1 over, 1 under",
+            "protein: average 98 g of 128 g goal (30 g short), today so far 40 g", "carbs: average 180 g of 170 g goal (10 g over)", "fat: average 57 g of 57 g goal (0 g over)",
+            "weight: 172.0 lbs on 2026-12-22, goal 165 lbs", "weeklyTrend: ", "bodyFat: 29.6% on 2026-12-22, goal 15% (smart scale reading x 1.6, my own calibration)"))
+            assertTrue("$line\nmissing from\n$text", line in text)
+        assertFalse("WEIGHT" in weekSummary(d, t, emptyList(), tuesday))
+    }
+
+    @Test fun `coach bullets split into on track and fixes`() {
+        val i = Insight("Recovering", bullets(listOf("Steps are up."), listOf("Protein is 30 g short.\nEat.", "Bed by 11.")), "2026-12-22", true)
+        assertEquals(listOf("Steps are up."), i.good)
+        assertEquals(listOf("Protein is 30 g short. Eat.", "Bed by 11."), i.fixes)
+        assertNull(i.plain)
+        assertEquals("Older advice.", Insight("Healthy", "Older advice.", "2026-12-22", true).plain)
+    }
+
+    @Test fun `a copied set joins today as planned`() {
+        val old = set("2026-12-01", 145.0, 8, position = 3).copy(notes = "slow")
+        val alone = copyToToday(old, listOf(old), tuesday)
+        assertEquals(SetEntry(0, "2026-12-22", old.exercise, "Chest", 145.0, 8, "", 1, 0, false), alone)
+        val busy = listOf(old, set("2026-12-22", 100.0, 5, "Squat", position = 4), set("2026-12-22", 140.0, 5, position = 2, superset = 7))
+        assertEquals(2 to 7, copyToToday(old, busy, tuesday).let { it.position to it.superset })
+        assertEquals(5, copyToToday(old, busy.take(2), tuesday).position)
     }
 
     @Test fun `protein and weight windows`() {

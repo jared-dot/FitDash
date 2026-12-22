@@ -7,8 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -67,6 +65,9 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, body: List<BodyEntry>, t: 
                 Text("These are the workout defaults. Any exercise can have its own under its info button.", color = Muted, fontSize = 13.sp)
             }
 
+            SectionBar("Sleep & Bedtime")
+            Group { BedtimeSettings(t, changed) }
+
             SectionBar("Connected Apps & Launchers")
             Group { Connections(resumes, changed, back) }
             AppLaunchers()
@@ -82,8 +83,8 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, body: List<BodyEntry>, t: 
                 var key by remember { mutableStateOf(secrets(context).getString("gemini", null).orEmpty()) }
                 Entry(key, { key = it; secrets(context).edit().putString("gemini", it.trim()).apply(); changed() }, "Gemini API key (optional)",
                     keyboard = KeyboardType.Password, transformation = PasswordVisualTransformation())
-                Text("Get a free key at aistudio.google.com. It stays on this phone. Tapping Analyze My Week sends a summary of your " +
-                    "workouts, steps, sleep and nutrition to Google, which may use free-tier content to improve its products.", color = Muted, fontSize = 13.sp)
+                Text("Get a free key at aistudio.google.com. It stays on this phone. Tapping Analyze sends a summary of your " +
+                    "workouts, steps, sleep, nutrition, weight and body fat to Google, which may use free-tier content to improve its products.", color = Muted, fontSize = 13.sp)
             }
 
             SectionBar("Backup / CSV")
@@ -150,15 +151,13 @@ private fun ColumnScope.Connections(resumes: Int, changed: () -> Unit, back: () 
     LaunchedEffect(resumes) { granted = runCatching { Health.granted(context) }.getOrDefault(emptySet()) }
     val connect = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted = it; changed() }
     val available = Health.available(context)
-    val missing = Health.missing(granted.orEmpty())
+    var cardio by remember { mutableStateOf(p.getBoolean("cardio", false)) }
+    val wanted = remember(cardio) { Health.permissions(context) }
+    val missing = remember(cardio, granted) { Health.missing(context, granted.orEmpty()) }
 
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 14.dp)) {
-            Text(if (live) "Live data" else "Mock data", color = Color.White, fontSize = 16.sp)
-            Text(if (live) "From Health Connect. Checks for new data every 2 minutes, or pull down on the dashboard." else "Sample steps, sleep and nutrition", color = Muted, fontSize = 13.sp)
-        }
-        Switch(checked = live, onCheckedChange = { live = it; p.edit().putBoolean("live", it).apply(); changed() },
-            colors = SwitchDefaults.colors(checkedThumbColor = Bg, checkedTrackColor = Color.White, uncheckedThumbColor = Muted, uncheckedTrackColor = Bg, uncheckedBorderColor = Track))
+    ToggleRow(if (live) "Live data" else "Mock data",
+        if (live) "From Health Connect. Checks for new data every 2 minutes, or pull down on the dashboard." else "Sample steps, sleep and nutrition", live) {
+        live = it; p.edit().putBoolean("live", it).apply(); changed()
     }
     if (!live) QuietButton("Show next sample day", Modifier.fillMaxWidth()) {
         p.edit().putInt("mock", (p.getInt("mock", 0) + 1) % samples.size).apply()
@@ -170,13 +169,22 @@ private fun ColumnScope.Connections(resumes: Int, changed: () -> Unit, back: () 
         !available -> "Health Connect is unavailable. Install or update it." to Orange
         granted == null -> "Checking…" to Muted
         missing.isEmpty() -> "Connected" to Green
-        missing.size == Health.permissions.size -> "Disconnected" to Orange
+        missing.size == wanted.size -> "Disconnected" to Orange
         else -> "Connected, but not to ${missing.joinToString(" or ")}" to Gold
     }
     Text(label, color = color, fontSize = 15.sp)
     if (missing.isNotEmpty()) {
-        MainButton(if (missing.size == Health.permissions.size) "Connect Health Connect" else "Allow the rest", Modifier.fillMaxWidth(), enabled = available) { connect.launch(Health.permissions) }
+        MainButton(if (missing.size == wanted.size) "Connect Health Connect" else "Allow the rest", Modifier.fillMaxWidth(), enabled = available) { connect.launch(wanted) }
         Text("If no permission screen appears, open Health Connect with the button further down and allow FitDash there.", color = Muted, fontSize = 13.sp)
     }
+    Rule()
+    ToggleRow("Show Cardio Tracking", "Lists walks, runs and workouts your Fitbit detected inside the Steps card", cardio) { on ->
+        cardio = on
+        p.edit().putBoolean("cardio", on).apply()
+        changed()
+        // Asks right away, so turning it on is all there is to do
+        if (on && live && available && Health.missing(context, granted.orEmpty()).isNotEmpty()) connect.launch(Health.permissions(context))
+    }
+    Rule()
     Text("For Renpho weigh-ins, turn on Health Connect in the Renpho app. You can also type them in under Weight.", color = Muted, fontSize = 13.sp)
 }

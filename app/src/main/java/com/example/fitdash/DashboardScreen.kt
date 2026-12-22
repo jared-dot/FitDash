@@ -47,7 +47,7 @@ fun ago(then: Long, now: Long): String {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d: Day, t: Targets, status: Pair<String, Color>,
-    insight: Insight?, hasKey: Boolean, analyze: () -> String?, sync: Sync, go: Go) {
+    insight: Insight?, hasKey: Boolean, cardio: Boolean, analyze: () -> String?, sync: Sync, changed: () -> Unit, go: Go) {
     val context = LocalContext.current
     val today = LocalDate.now()
     var open by rememberSaveable { mutableIntStateOf(0) }
@@ -55,6 +55,7 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
     val b = remember(body, t, today) { BodyStats(body, t, today) }
     val minute = rememberMinute()
     val resting = RestTimer.running || RestTimer.paused
+    var bedtime by remember { mutableStateOf(false) }
     fun toggle(i: Int) { open = if (open == i) -1 else i }
 
     val pull = rememberPullToRefreshState()
@@ -82,14 +83,14 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
             Spacer(Modifier.width(6.dp))
             Avatar(name, 52.dp, Modifier.semantics { contentDescription = "Settings" }.clickable(onClick = go.settings))
         }
-        CoachCard(insight, hasKey, trainingFacts(sets, t.gym, today), analyze, go.settings) { question, withBody ->
-            chatPrompt(question, d, t, sets, if (withBody) b else null, today, sync.live)
+        CoachCard(insight, hasKey, trainingFacts(sets, t.gym, today), today, analyze, go.settings) { question, withBody ->
+            chatPrompt(question, d, t, sets, if (withBody) b else null, today, sync.live, minute)
         }
 
         SectionBar("Fitness")
         StatCard("Strength", "${s.weekSessions}/${t.gym} workouts this week",
             if (s.ranked) "${s.rank} • Level ${s.level}/4" else "No rank yet",
-            Pink, s.progress, Glyph.Heart, open == 0, { toggle(0) }, go.log, always = { if (resting) WorkoutWindow(Modifier.padding(top = 14.dp)) }) {
+            Pink, s.progress, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, open == 0, { toggle(0) }, go.log, always = { if (resting) WorkoutWindow(Modifier.padding(top = 14.dp)) }) {
             if (!resting) WeekWindow(remember(sets, t, today) { weekStrip(sets, t.gym, today) })
             Text(s.pr, color = Color.White, fontSize = 14.sp)
             if (!s.ranked) Text("Your rank comes from barbell bench, incline bench, squat, deadlift and overhead press. Log one to get it.", color = Muted, fontSize = 13.sp)
@@ -101,24 +102,32 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
         val hit = d.steps >= t.steps
         val streak = if (d.stepStreak == 0) "No streak" else "${d.stepStreak}-day streak"
         StatCard("Steps", "%,d / %,d".format(d.steps, t.steps), if (hit) "$streak, goal hit today" else "$streak, today in progress",
-            Teal, 4f * d.steps / t.steps, Glyph.Bolt, open == 1, { toggle(1) }) {
-            GaugeWindow("Walk window", stepGauge(d.steps, t.steps, d.wake, d.bed, minute), Teal)
+            Teal, 4f * d.steps / t.steps, Glyph.Bolt, stepsFlag(d, t, minute), open == 1, { toggle(1) }) {
             WeekDots(d.stepDays.takeLast(7), t.steps)
+            if (!hit) Fact("Left today", "%,d".format(t.steps - d.steps) + ", about ${duration(((t.steps - d.steps) / 100).coerceAtLeast(1))} of walking")
             Fact("7-day average", d.avgSteps?.let { "%,d".format(it) } ?: "No data")
             Fact("Current streak", days(d.stepStreak) + if (d.stepStreak == 0) "" else if (hit) ", through today" else ", through yesterday")
             Fact("Best streak, last 30 days", days(d.bestStepStreak))
+            if (cardio) Activities(d.activities, today)
             QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
         }
         StatCard("Sleep", (if (d.sleepMin > 0) hm(d.sleepMin) else "No sleep recorded") + (d.sleepScore?.let { " • Score $it" } ?: ""),
             if (d.sleepStreak == 0) "No streak" else "${d.sleepStreak}-day streak",
-            Violet, 4f * d.sleepMin / t.sleepMin, Glyph.Eye, open == 2, { toggle(2) }) {
-            GaugeWindow("Bedtime window", sleepGauge(t.sleepMin, d.wake, minute), Violet)
+            Violet, 4f * d.sleepMin / t.sleepMin, Glyph.Eye, sleepFlag(d, t), open == 2, { toggle(2) }) {
+            GaugeWindow("Bedtime window", sleepGauge(t.sleepMin, t.bedTarget, t.wakeTarget, minute), Violet)
+            QuietButton(if (t.bedTarget == null) "Set bedtime" else "Bedtime and reminder", Modifier.fillMaxWidth(), icon = Ico.Clock) { bedtime = true }
             if (d.nights.isEmpty()) Fact("Last 7 nights", "No data")
             else {
                 val balance = sleepBalance(d, t.sleepMin)
                 Fact(if (balance < 0) "Weekly sleep debt" else "Weekly sleep surplus", hm(balance), if (balance < 0) Orange else Green)
                 Fact("Nights recorded", "${d.nights.size} of 7")
-                Fact("Average bedtime", d.bed?.let { clock(it) } ?: "No data")
+                val late = bedtimeGap(d.bed, t.bedTarget)
+                Fact("Average bedtime", (d.bed?.let { clock(it) } ?: "No data") + when {
+                    late == null -> ""
+                    late > 10 -> ", ${duration(late)} late"
+                    late < -10 -> ", ${duration(-late)} early"
+                    else -> ", on target"
+                }, if (late != null && late > 30) Orange else Color.White)
                 Fact("Average wake time", d.wake?.let { clock(it) } ?: "No data")
             }
             QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
@@ -129,7 +138,7 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
         val kcalColor = if (ratio > 1.1f) Red else if (ratio > 1f) Orange else Gold
         val room = t.kcal - d.kcal
         StatCard("Nutrition", "%,d / %,d kcal".format(d.kcal, t.kcal), if (d.logStreak == 0) "No logging streak" else "${d.logStreak}-day logging streak",
-            kcalColor, 4f * ratio, Glyph.Flame, open == 3, { toggle(3) }) {
+            Gold, 4f * ratio, Glyph.Flame, nutritionFlag(d, t, minute), open == 3, { toggle(3) }) {
             GaugeWindow("Protein window", proteinGauge(d.protein, t.protein, d.kcal, t.kcal), Gold)
             Macro("Carbs", d.carbs, t.carbs, Teal)
             Macro("Fat", d.fat, t.fat, Violet)
@@ -144,7 +153,7 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
         }
         val fatLine = b.fat?.let { "%.1f%% body fat".format(it.value) + if (b.rawFat?.source != DEXA && t.fatMultiplier != 1.0) " (×${fmt(t.fatMultiplier)})" else "" }
         StatCard("Weight", b.weight?.let { "%.1f lbs".format(it.value) + (t.goalWeight?.let { g -> " / ${fmt(g)} lbs" } ?: "") } ?: "No weigh-ins yet",
-            fatLine ?: "No body fat yet", Blue, 4f * b.progress, Glyph.Scale, open == 4, { toggle(4) }, go.body) {
+            fatLine ?: "No body fat yet", Blue, 4f * b.progress, Glyph.Scale, weightFlag(b, t.goalWeight), open == 4, { toggle(4) }, go.body) {
             WeightWindow(remember(b) { weightRange(b.weights, today) }, b.change, goalPace(b.average ?: b.weight?.value, b.change, t.goalWeight))
             Fact("7-day average", b.average?.let { "%.1f lbs".format(it) } ?: "No data")
             if (b.weight != null && t.goalWeight != null) Fact("To goal", signed(t.goalWeight - b.weight.value, "lbs"))
@@ -156,6 +165,26 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
         SectionBar("Quick launch")
         AppLaunchers()
     }
+    }
+    if (bedtime) Panel("Bedtime", { bedtime = false }) { BedtimeSettings(t, changed) }
+}
+
+/** Walks, runs and workouts other apps recorded, newest first. */
+@Composable
+private fun Activities(all: List<Activity>, today: LocalDate) {
+    Rule()
+    Text("Recent activities", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+    if (all.isEmpty()) Text("Nothing in the last 14 days. Allow activities under Connected Apps in Settings if you haven't yet.", color = Muted, fontSize = 13.sp)
+    all.take(5).forEach { a ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(width = 3.dp, height = 30.dp).background(Teal, CircleShape))
+            Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                Text(a.name, color = Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val day = a.start.toLocalDate()
+                Text("${dayTitle(day)}, ${clock(a.start.hour * 60 + a.start.minute)}", color = Muted, fontSize = 13.sp)
+            }
+            Text(duration(a.minutes), color = Teal, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        }
     }
 }
 
@@ -173,30 +202,70 @@ fun AppLaunchers() {
 
 private fun days(n: Int) = if (n == 1) "1 day" else "$n days"
 
+/** One line until it's opened: the label, an Analyze button and a chevron. */
 @Composable
-private fun CoachCard(insight: Insight?, hasKey: Boolean, facts: String, analyze: () -> String?, openSettings: () -> Unit, prompt: (String, Boolean) -> String) {
+private fun CoachCard(insight: Insight?, hasKey: Boolean, facts: String, today: LocalDate, analyze: () -> String?, openSettings: () -> Unit, prompt: (String, Boolean) -> String) {
     val busy = CoachJob.busy
+    var open by rememberSaveable { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     val error = problem ?: CoachJob.error
     var copying by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().card().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        if (insight != null) {
-            Text(insight.text, color = Color.White, fontSize = 15.sp, lineHeight = 22.sp)
-            val day = runCatching { dayTitle(LocalDate.parse(insight.date)) }.getOrDefault(insight.date)
-            Text("AI Coach, $day" + if (insight.live) "" else " (from mock data)", color = Muted, fontSize = 13.sp)
-        } else Text(if (hasKey) "Get a quick read on your week." else "Optional: add a free Gemini API key in Settings to use the AI Coach.", color = Muted, fontSize = 14.sp)
-        Text(facts, color = Color(0xFFD5DAE3), fontSize = 13.sp)
-        error?.let { Text(it, color = Orange, fontSize = 14.sp) }
-        if (busy) Text("You can leave this screen. It keeps going.", color = Muted, fontSize = 13.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MainButton(if (busy) "Analyzing…" else "Analyze My Week", Modifier.weight(1f), enabled = !busy) {
-                if (!hasKey) openSettings()
-                else problem = analyze()
+    Column(Modifier.fillMaxWidth().card(open)) {
+        Row(Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Collapse" else "Expand") { open = !open }.heightIn(min = 58.dp).padding(start = 16.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("AI Coach", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            val current = insight?.takeIf { it.date == today.toString() }
+            val (label, color) = when {
+                busy -> "Analyzing…" to Muted
+                error != null -> "Didn't finish" to Orange
+                current != null -> current.status to statusColor(current.status)
+                insight != null -> "${insight.status}, ${runCatching { dayTitle(LocalDate.parse(insight.date)) }.getOrDefault(insight.date)}" to Muted
+                else -> "Not run yet" to Muted
             }
-            QuietButton("Copy prompt", icon = Ico.Copy) { copying = true }
+            Text(label, Modifier.weight(1f).padding(horizontal = 10.dp), color = color, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Analyze", Modifier.clip(SmallShape).background(if (busy) Track else Pink).clickable(enabled = !busy) {
+                open = true
+                problem = null
+                if (hasKey) problem = analyze()
+            }.padding(horizontal = 13.dp, vertical = 8.dp), color = if (busy) Muted else Bg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(8.dp))
+            Icon24(if (open) Ico.Up else Ico.Down, if (open) "Collapse coach" else "Expand coach", Muted, 22.dp)
+        }
+        AnimatedVisibility(open) {
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                Rule()
+                error?.let { Text(it, color = Orange, fontSize = 14.sp) }
+                if (busy) Text("Reading your week. You can leave this screen, and it keeps going.", color = Muted, fontSize = 14.sp)
+                if (insight != null) {
+                    insight.plain?.let { Text(it, color = Color.White, fontSize = 15.sp, lineHeight = 22.sp) }
+                    Bullets("On track", insight.good, Ico.Check, Green)
+                    Bullets("Fix this", insight.fixes, Ico.Alert, Orange)
+                    if (!insight.live) Text("Steps, sleep and food were mock data.", color = Muted, fontSize = 13.sp)
+                } else if (!busy) Text(if (hasKey) "Tap Analyze for a read on your training, steps, sleep, food and weight together."
+                    else "Add a free Gemini API key in Settings to use the coach. Copy prompt works without one.", color = Muted, fontSize = 14.sp)
+                Text(facts, color = Muted, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!hasKey) MainButton("Add key", Modifier.weight(1f), onClick = openSettings)
+                    QuietButton("Copy prompt", Modifier.weight(1f), icon = Ico.Copy) { copying = true }
+                }
+            }
         }
     }
     if (copying) CopyPromptPanel(prompt) { copying = false }
+}
+
+@Composable
+private fun Bullets(title: String, lines: List<String>, icon: Ico, color: Color) {
+    if (lines.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        lines.forEach { line ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.padding(top = 2.dp)) { Icon24(icon, null, color, 17.dp) }
+                Text(line, Modifier.weight(1f), color = Color.White, fontSize = 15.sp, lineHeight = 21.sp)
+            }
+        }
+    }
 }
 
 /** Packs a question and the current data into text for any AI chat. */
@@ -250,22 +319,24 @@ private fun Macro(label: String, grams: Int, goal: Int, color: Color) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StatCard(
-    title: String, line1: String, line2: String, accent: Color, progress: Float, glyph: Glyph,
+    title: String, line1: String, line2: String, accent: Color, progress: Float, glyph: Glyph, flag: Flag?,
     selected: Boolean, onTap: () -> Unit, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {},
     detail: @Composable ColumnScope.() -> Unit
 ) {
-    Column(Modifier.fillMaxWidth().card(selected).combinedClickable(onClick = onTap, onDoubleClick = onDoubleTap).padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, color = accent, fontSize = 19.sp, fontWeight = FontWeight.Medium)
-                Text(line1, color = Color.White, fontSize = 15.sp)
+    Column(Modifier.fillMaxWidth().card(selected).combinedClickable(onClick = onTap, onDoubleClick = onDoubleTap).padding(horizontal = 18.dp, vertical = 20.dp)) {
+        Row(Modifier.heightIn(min = 96.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, color = accent, fontSize = 21.sp, fontWeight = FontWeight.Medium)
+                if (flag != null) Callout(flag)
+                Text(line1, color = Color.White, fontSize = 16.sp)
                 Text(line2, color = Muted, fontSize = 14.sp)
             }
-            SegmentedRing(progress, accent, glyph, title)
+            // The title keeps the card's own color, and the ring carries the warning
+            SegmentedRing(progress, if (flag == null) accent else levelColor(flag.level, accent), glyph, title, alert = flag != null)
         }
         always()
         AnimatedVisibility(selected) {
-            Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(11.dp), content = detail)
+            Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = detail)
         }
     }
 }

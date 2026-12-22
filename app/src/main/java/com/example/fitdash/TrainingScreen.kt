@@ -48,8 +48,8 @@ fun TrainingScreen(dao: SetDao, all: List<SetEntry>, lift: Lift, details: Exerci
         WorkoutWindow(Modifier.padding(top = 12.dp))
         when (tab) {
             0 -> TrackTab(dao, all, mine, lift, date.toString(), won, saved.increment ?: t.increment, rest, slots, open)
-            1 -> HistoryTab(mine, won)
-            else -> GraphTab(mine, Metric.entries.firstOrNull { it.name == saved.graph } ?: Metric.E1rm)
+            1 -> HistoryTab(dao, all, mine, won, saved.increment ?: t.increment)
+            else -> GraphTab(all, won, mine, Metric.entries.firstOrNull { it.name == saved.graph } ?: Metric.E1rm)
         }
     }
     when (panel) {
@@ -185,7 +185,11 @@ fun SetLine(set: SetEntry, pr: Boolean, number: Int? = null, onComment: (() -> U
 }
 
 @Composable
-private fun HistoryTab(mine: List<SetEntry>, won: Set<Long>) {
+private fun HistoryTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, won: Set<Long>, increment: Double) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var chosen by remember { mutableStateOf<SetEntry?>(null) }
+    var editing by remember { mutableStateOf<SetEntry?>(null) }
     val days = remember(mine) { mine.filter { it.done }.groupBy { it.date }.toList().sortedByDescending { it.first } }
     if (days.isEmpty()) { Text("No history for this exercise yet.", Modifier.padding(vertical = 24.dp), color = Muted); return }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -194,7 +198,78 @@ private fun HistoryTab(mine: List<SetEntry>, won: Set<Long>) {
                 Text(dayTitle(LocalDate.parse(date)), color = Pink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                 Text("%,d lbs volume, %d reps".format(volume(sets).toLong(), sets.sumOf { it.reps }), color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(4.dp))
-                sets.sortedBy { it.id }.forEachIndexed { i, set -> SetLine(set, set.id in won, i + 1) }
+                sets.sortedBy { it.id }.forEachIndexed { i, set ->
+                    Box(Modifier.clip(SmallShape).clickable(onClickLabel = "Set details") { chosen = set }.heightIn(min = 44.dp), contentAlignment = Alignment.CenterStart) {
+                        SetLine(set, set.id in won, i + 1)
+                    }
+                }
+            }
+        }
+    }
+    chosen?.let { set ->
+        SetPanel(set, set.id in won, { chosen = null }, { chosen = null; editing = set }) {
+            chosen = null
+            scope.launch { dao.insert(listOf(copyToToday(set, all, LocalDate.now()))) }
+            toast(context, "Copied to today. Tick it off when it's done.")
+        }
+    }
+    editing?.let { set -> EditSetPanel(set, increment, { editing = null }) { scope.launch { dao.update(it) } } }
+}
+
+/** A planned copy at the end of today's workout, or next to today's other sets of the same exercise. */
+fun copyToToday(set: SetEntry, all: List<SetEntry>, today: LocalDate): SetEntry {
+    val day = all.filter { it.date == today.toString() }
+    val same = day.firstOrNull { it.exercise == set.exercise }
+    return set.copy(id = 0, date = today.toString(), notes = "", done = false,
+        position = same?.position ?: ((day.maxOfOrNull { it.position } ?: 0) + 1), superset = same?.superset ?: 0)
+}
+
+@Composable
+private fun SetPanel(set: SetEntry, pr: Boolean, close: () -> Unit, edit: () -> Unit, copy: () -> Unit) {
+    Panel(dayTitle(LocalDate.parse(set.date)), close, listOf("Edit Set" to edit, "Copy Set" to copy)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("${fmt(set.weight)} lbs × ${set.reps}", Modifier.weight(1f), color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.SemiBold)
+            if (pr) Icon24(Ico.Trophy, "Personal record", Gold, 26.dp)
+        }
+        Rule()
+        Fact("Estimated 1RM", "%.1f lbs".format(set.e1rm))
+        Fact("Total Volume", "%,.0f lbs".format(set.weight * set.reps))
+        if (set.notes.isNotBlank()) Text(set.notes, color = Muted, fontSize = 15.sp)
+    }
+}
+
+@Composable
+private fun EditSetPanel(set: SetEntry, increment: Double, close: () -> Unit, save: (SetEntry) -> Unit) {
+    var weight by remember { mutableStateOf(fmt(set.weight)) }
+    var reps by remember { mutableStateOf("${set.reps}") }
+    var notes by remember { mutableStateOf(set.notes) }
+    val w = weight.replace(',', '.').toDoubleOrNull()?.takeIf { it >= 0 }
+    val r = reps.toIntOrNull()?.takeIf { it > 0 }
+    Panel("Edit Set", close, listOf("Cancel" to close, "Save" to if (w == null || r == null) null else ({
+        save(set.copy(weight = w, reps = r, notes = notes.trim()))
+        close()
+    }))) {
+        Text("${plainName(set.exercise)}, ${dayTitle(LocalDate.parse(set.date))}", color = Muted, fontSize = 14.sp)
+        Stepper("Weight (lbs)", weight, { weight = it }, KeyboardType.Decimal) { up -> weight = fmt(((w ?: 0.0) + if (up) increment else -increment).coerceAtLeast(0.0)) }
+        Stepper("Reps", reps, { reps = it }, KeyboardType.Number) { up -> reps = "${((r ?: 0) + if (up) 1 else -1).coerceAtLeast(1)}" }
+        Entry(notes, { notes = it }, "Comment", singleLine = false)
+    }
+}
+
+private val fullDate = java.time.format.DateTimeFormatter.ofPattern("EEEE, MMM d yyyy")
+
+/** Everything done on one day, opened from a point on the graph. */
+@Composable
+fun DayPanel(date: LocalDate, all: List<SetEntry>, won: Set<Long>, close: () -> Unit) {
+    val day = all.filter { it.date == date.toString() && it.done }
+    Panel(date.format(fullDate), close) {
+        val exercises = sessions(day)
+        Text("${exercises.size} ${if (exercises.size == 1) "exercise" else "exercises"}, ${day.size} sets, %,.0f lbs volume".format(volume(day)), color = Muted, fontSize = 14.sp)
+        exercises.forEach { s ->
+            Column {
+                Text(s.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Box(Modifier.padding(top = 5.dp, bottom = 2.dp).fillMaxWidth().height(2.dp).background(groupColor(categoryOf(s.sets.first().category, s.name))))
+                s.sets.forEachIndexed { i, set -> SetLine(set, set.id in won, i + 1) }
             }
         }
     }

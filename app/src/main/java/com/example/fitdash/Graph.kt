@@ -44,7 +44,7 @@ private val shortDate = DateTimeFormatter.ofPattern("d MMM")
 private val longDate = DateTimeFormatter.ofPattern("d MMM yyyy")
 
 @Composable
-fun GraphTab(mine: List<SetEntry>, defaultMetric: Metric) {
+fun GraphTab(all: List<SetEntry>, won: Set<Long>, mine: List<SetEntry>, defaultMetric: Metric) {
     val p = prefs(LocalContext.current)
     val today = LocalDate.now()
     var metric by rememberSaveable { mutableStateOf(defaultMetric) }
@@ -57,6 +57,7 @@ fun GraphTab(mine: List<SetEntry>, defaultMetric: Metric) {
     var zero by remember { mutableStateOf(p.getBoolean("graph_zero", true)) }
     val points = remember(mine, metric, range, reps) { inRange(series(mine, metric, reps), range, today) }
     var picked by remember(points) { mutableIntStateOf(points.lastIndex) }
+    var opened by remember { mutableStateOf<LocalDate?>(null) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -83,7 +84,7 @@ fun GraphTab(mine: List<SetEntry>, defaultMetric: Metric) {
                 if (metric.needsReps) " or a different rep count." else ".", Modifier.padding(vertical = 24.dp), color = Muted)
         else {
             Box(Modifier.card().padding(10.dp)) {
-                LineChart(points, picked, { picked = it }, Pink, showPoints = dots, showTrend = trend, fromZero = zero,
+                LineChart(points, picked, { picked = it; opened = points[it].date }, Pink, showPoints = dots, showTrend = trend, fromZero = zero,
                     label = "${metric.label}, ${points.size} workouts")
             }
             val point = points[picked.coerceIn(0, points.lastIndex)]
@@ -95,9 +96,10 @@ fun GraphTab(mine: List<SetEntry>, defaultMetric: Metric) {
                 }
                 Text(mine.filter { it.done && it.date == point.date.toString() }.joinToString { "${fmt(it.weight)} × ${it.reps}" }, color = Muted, fontSize = 14.sp)
             }
-            if (points.size > 1) Text("Tap a point on the graph for details", Modifier.fillMaxWidth(), color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
+            Text("Tap a point to see that day's full workout", Modifier.fillMaxWidth(), color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
         }
     }
+    opened?.let { DayPanel(it, all, won) { opened = null } }
 }
 
 /** Dates run to scale, so gaps between workouts show as gaps. */

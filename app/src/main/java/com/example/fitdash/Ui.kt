@@ -94,8 +94,8 @@ fun Modifier.card(active: Boolean = false): Modifier =
     clip(CardShape).background(CardBg).border(if (active) 2.dp else 1.dp, if (active) Color.White else Line, CardShape)
 
 enum class Ico {
-    Left, Right, Down, Calendar, Plus, More, Trophy, Star, StarOutline, Comment, Clock, Info, Pencil, Check, Close, Drag,
-    Hourglass, Launch, Trash, Link, Refresh, Copy
+    Left, Right, Down, Up, Calendar, Plus, More, Trophy, Star, StarOutline, Comment, Clock, Info, Pencil, Check, Close, Drag,
+    Hourglass, Launch, Trash, Link, Refresh, Copy, Alert
 }
 
 /** Small line icons drawn in code, on a 24 x 24 grid. */
@@ -115,6 +115,7 @@ fun Icon24(icon: Ico, label: String?, tint: Color = Color.White, size: Dp = 24.d
             Ico.Left -> stroke(15f, 5f, 8f, 12f, 15f, 19f)
             Ico.Right -> stroke(9f, 5f, 16f, 12f, 9f, 19f)
             Ico.Down -> stroke(6f, 9f, 12f, 15f, 18f, 9f)
+            Ico.Up -> stroke(6f, 15f, 12f, 9f, 18f, 15f)
             Ico.Check -> stroke(5f, 12.5f, 10f, 17.5f, 19.5f, 7f)
             Ico.Close -> { stroke(6f, 6f, 18f, 18f); stroke(18f, 6f, 6f, 18f) }
             Ico.Plus -> { stroke(12f, 5f, 12f, 19f); stroke(5f, 12f, 19f, 12f) }
@@ -145,6 +146,10 @@ fun Icon24(icon: Ico, label: String?, tint: Color = Color.White, size: Dp = 24.d
                 stroke(7.5f, 4f, 7.5f, 7f, 16.5f, 17f, 16.5f, 20f); stroke(16.5f, 4f, 16.5f, 7f, 7.5f, 17f, 7.5f, 20f)
             }
             Ico.Launch -> { stroke(13f, 5f, 19f, 5f, 19f, 11f); stroke(19f, 5f, 11f, 13f); stroke(9f, 6f, 5f, 6f, 5f, 19f, 18f, 19f, 18f, 15f) }
+            Ico.Alert -> {
+                stroke(12f, 3.5f, 21.5f, 20f, 2.5f, 20f, close = true)
+                stroke(12f, 10f, 12f, 14f); drawCircle(tint, 1.3f * u, at(12f, 17f))
+            }
             Ico.Refresh -> {
                 // Runs clockwise from the right and ends in an arrowhead at the top
                 drawArc(tint, -25f, 290f, false, at(4.5f, 5.5f), Size(15f * u, 15f * u), style = line)
@@ -325,6 +330,19 @@ fun CheckRow(label: String, on: Boolean, detail: String? = null, change: (Boolea
             Text(label, color = Color.White, fontSize = 16.sp)
             if (detail != null) Text(detail, color = Muted, fontSize = 13.sp)
         }
+    }
+}
+
+/** Label and detail with a switch. */
+@Composable
+fun ToggleRow(label: String, detail: String, on: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(SmallShape).clickable(enabled = enabled, role = Role.Switch) { change(!on) }, verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 14.dp)) {
+            Text(label, color = if (enabled) Color.White else Muted, fontSize = 16.sp)
+            Text(detail, color = Muted, fontSize = 13.sp)
+        }
+        Switch(checked = on, onCheckedChange = change, enabled = enabled, colors = SwitchDefaults.colors(checkedThumbColor = Bg, checkedTrackColor = Color.White,
+            uncheckedThumbColor = Muted, uncheckedTrackColor = Bg, uncheckedBorderColor = Track, disabledUncheckedThumbColor = Track, disabledUncheckedTrackColor = Bg, disabledUncheckedBorderColor = Track))
     }
 }
 
