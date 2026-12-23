@@ -94,11 +94,11 @@ fun DrawScope.ring(progress: Float, color: Color, glyph: Glyph, mark: Mark?, ink
         } else {
             drawCircle(lerp(Bg, color, 0.2f), r, c)
             val pen = Stroke(r * 0.15f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            fun line(vararg points: Offset) = drawPath(Path().apply { moveTo(points[0].x, points[0].y); points.drop(1).forEach { lineTo(it.x, it.y) } }, color, style = pen)
+            fun line(points: List<Offset>) = drawPath(Path().apply { moveTo(points[0].x, points[0].y); points.drop(1).forEach { lineTo(it.x, it.y) } }, color, style = pen)
             // The clock's face is the badge itself
             drawCircle(color, r * 0.92f, c, style = Stroke(r * 0.13f))
-            if (mark == Mark.CLOCK) line(at(0f, -0.46f), at(0f, 0f), at(0.32f, 0.2f))
-            else { line(at(-0.48f, 0.28f), at(-0.14f, -0.08f), at(0.1f, 0.16f), at(0.46f, -0.26f)); line(at(0.16f, -0.28f), at(0.46f, -0.26f), at(0.46f, 0.04f)) }
+            if (mark == Mark.CLOCK) line(listOf(at(0f, -0.46f), at(0f, 0f), at(0.32f, 0.2f)))
+            else { line(listOf(at(-0.48f, 0.28f), at(-0.14f, -0.08f), at(0.1f, 0.16f), at(0.46f, -0.26f))); line(listOf(at(0.16f, -0.28f), at(0.46f, -0.26f), at(0.46f, 0.04f))) }
         }
     }
 }
