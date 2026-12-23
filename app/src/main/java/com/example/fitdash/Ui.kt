@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -47,6 +48,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -301,8 +303,11 @@ fun MenuItem(label: String, selected: Boolean = false, color: Color = Color.Whit
 @Composable
 fun Panel(title: String, close: () -> Unit, buttons: List<Pair<String, (() -> Unit)?>> = listOf("Close" to close),
     content: @Composable ColumnScope.() -> Unit) {
-    Dialog(onDismissRequest = close) {
-        Column(Modifier.fillMaxWidth().imePadding().clip(CardShape).background(Raised).border(1.dp, Line, CardShape)) {
+    // The window covers the screen so the panel can make room for the keyboard. Otherwise its buttons end up behind it.
+    Dialog(close, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Box(Modifier.fillMaxSize().pointerInput(close) { detectTapGestures { close() } }.systemBarsPadding().imePadding().padding(horizontal = 24.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
+        // Taps on the panel itself stay here
+        Column(Modifier.widthIn(max = 460.dp).fillMaxWidth().pointerInput(Unit) { detectTapGestures { } }.clip(CardShape).background(Raised).border(1.dp, Line, CardShape)) {
             Text(title, Modifier.padding(horizontal = 18.dp, vertical = 16.dp), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             Box(Modifier.fillMaxWidth().height(2.dp).background(Color.White))
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(18.dp),
@@ -318,6 +323,7 @@ fun Panel(title: String, close: () -> Unit, buttons: List<Pair<String, (() -> Un
                     }
                 }
             }
+        }
         }
     }
 }

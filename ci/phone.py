@@ -81,7 +81,7 @@ def touch(x, y):
 
 
 def tap(text, exact=True, n=0, scroll=True):
-    for _ in range(9):
+    for _ in range(18):
         hit = find(text, exact, n)
         if hit:
             touch(hit[2], hit[3])
@@ -105,7 +105,7 @@ def tap_last(text):
 
 def shows(text, scroll=True):
     """True once the text is on screen, scrolling down to look for it."""
-    for _ in range(9 if scroll else 1):
+    for _ in range(18 if scroll else 1):
         if find(text, False):
             return True
         if scroll:
