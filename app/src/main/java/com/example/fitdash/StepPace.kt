@@ -27,7 +27,6 @@ data class ActiveWindow(val from: Int = 7 * 60, val to: Int = 22 * 60) {
     private val span get() = (end - from).coerceAtLeast(60)
     /** How much of it has gone by, from 0 to 1. */
     fun progress(now: Int): Double = ((now - from) / span.toDouble()).coerceIn(0.0, 1.0)
-    fun minutesLeft(now: Int): Int = (from + span - now).coerceIn(0, span)
 }
 
 /** Judges steps against how much of the active day has gone by, instead of against the whole goal from the morning on. */
@@ -58,8 +57,7 @@ object StepPaceEvaluator {
 fun stepsFlag(d: Day, t: Targets, now: Int): Flag? {
     if (d.steps == 0 && d.stepDays.none { it > 0 }) return null
     return when (StepPaceEvaluator.evaluate(d.steps, t.steps, now, t.activeDay, strict = !t.smartPace)) {
-        // Red once walking the rest, at about 100 steps a minute, no longer fits
-        StepPace.BEHIND_PACE -> Flag("Behind Pace", if ((t.steps - d.steps) / 100.0 > t.activeDay.minutesLeft(now)) 2 else 1)
+        StepPace.BEHIND_PACE -> Flag("Behind Pace", 1)
         StepPace.LATE_WINDOW -> Flag("Day Almost Over", 0, calm = true)
         else -> null
     }

@@ -11,24 +11,26 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 enum class Glyph { Heart, Bolt, Eye, Flame, Scale }
 
-/** progress counts filled segments, out of `segments`. `alert` tints the icon and adds a "!" badge. */
+/** progress counts filled segments, out of `segments`. `mark` tints the icon and adds a badge. */
 @Composable
-fun SegmentedRing(progress: Float, color: Color, glyph: Glyph, label: String, alert: Boolean = false, segments: Int = 4) {
+fun SegmentedRing(progress: Float, color: Color, glyph: Glyph, label: String, mark: Mark? = null, segments: Int = 4) {
     Canvas(Modifier.size(88.dp).semantics {
         contentDescription = "$label, ${"%.1f".format(progress)} of $segments segments"
-    }) { ring(progress, color, glyph, alert, if (alert) color else Color.White, Track, CardBg, segments) }
+    }) { ring(progress, color, glyph, mark, if (mark != null) color else Color.White, Track, CardBg, segments) }
 }
 
 /** Shared by the dashboard and the widgets. `around` is what shows between the badge and the ring, or null to cut it out. */
-fun DrawScope.ring(progress: Float, color: Color, glyph: Glyph, alert: Boolean, ink: Color, track: Color, around: Color?, segments: Int = 4) {
+fun DrawScope.ring(progress: Float, color: Color, glyph: Glyph, mark: Mark?, ink: Color, track: Color, around: Color?, segments: Int = 4) {
     val w = size.width * 0.092f
     val arc = Size(size.width - w, size.height - w)
     val origin = Offset(w / 2, w / 2)
@@ -79,13 +81,24 @@ fun DrawScope.ring(progress: Float, color: Color, glyph: Glyph, alert: Boolean, 
             drawCircle(ink, x(4f), center)
         }
     }
-    // The attention badge sits on the ring's top right
-    if (alert) {
+    // The badge sits on the ring's top right. An alarm is solid with a "!", and a heads-up is a quiet outline.
+    if (mark != null) {
         val r = size.width * 0.135f
         val c = Offset(size.width - r, r)
         if (around != null) drawCircle(around, r * 1.22f, c) else drawCircle(Color.Black, r * 1.22f, c, blendMode = BlendMode.Clear)
-        drawCircle(color, r, c)
-        drawLine(Bg, Offset(c.x, c.y - r * 0.55f), Offset(c.x, c.y + r * 0.08f), r * 0.3f, StrokeCap.Round)
-        drawCircle(Bg, r * 0.17f, Offset(c.x, c.y + r * 0.52f))
+        fun at(dx: Float, dy: Float) = Offset(c.x + r * dx, c.y + r * dy)
+        if (mark == Mark.ALARM) {
+            drawCircle(color, r, c)
+            drawLine(Bg, at(0f, -0.55f), at(0f, 0.08f), r * 0.3f, StrokeCap.Round)
+            drawCircle(Bg, r * 0.17f, at(0f, 0.52f))
+        } else {
+            drawCircle(lerp(Bg, color, 0.2f), r, c)
+            val pen = Stroke(r * 0.15f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            fun line(vararg points: Offset) = drawPath(Path().apply { moveTo(points[0].x, points[0].y); points.drop(1).forEach { lineTo(it.x, it.y) } }, color, style = pen)
+            // The clock's face is the badge itself
+            drawCircle(color, r * 0.92f, c, style = Stroke(r * 0.13f))
+            if (mark == Mark.CLOCK) line(at(0f, -0.46f), at(0f, 0f), at(0.32f, 0.2f))
+            else { line(at(-0.48f, 0.28f), at(-0.14f, -0.08f), at(0.1f, 0.16f), at(0.46f, -0.26f)); line(at(0.16f, -0.28f), at(0.46f, -0.26f), at(0.46f, 0.04f)) }
+        }
     }
 }

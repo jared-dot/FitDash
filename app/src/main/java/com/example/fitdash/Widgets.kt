@@ -195,7 +195,7 @@ object Widgets {
             val room = this.size.width * .075f
             inset(room) {
                 glow(s.progress, color)
-                ring(s.progress, color, glyphs[kind], s.flag != null, if (s.flag != null) color else ink, ink.copy(alpha = if (dark) .16f else .13f), null)
+                ring(s.progress, color, glyphs[kind], s.flag?.mark, if (s.flag != null) color else ink, ink.copy(alpha = if (dark) .16f else .13f), null)
             }
         }
 

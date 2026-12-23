@@ -17,6 +17,12 @@ import kotlin.math.ceil
 /** A short callout for a card that needs attention. `level` 1 is a nudge, 2 is a warning. A `calm` one only says how things are, with no mark on the ring. */
 data class Flag(val label: String, val level: Int, val calm: Boolean = false)
 
+/** What the badge on a ring shows. Only red ones look like an alarm. Orange is a heads-up: a clock for what's still to do, or a trend line for a direction. */
+enum class Mark { ALARM, CLOCK, TREND }
+
+private val directions = setOf("Off Trend", "Over Target", "Sleep Debt")
+val Flag.mark: Mark? get() = if (calm) null else if (level >= 2) Mark.ALARM else if (label in directions) Mark.TREND else Mark.CLOCK
+
 fun levelColor(level: Int, accent: Color) = if (level >= 2) Red else if (level == 1) Orange else accent
 
 /** Compares days since the last workout with the gap the weekly goal allows. Four a week means one every two days. */
@@ -68,7 +74,7 @@ fun Callout(flag: Flag) {
     val color = if (flag.calm) Blue else levelColor(flag.level, Orange)
     Row(Modifier.background(color.copy(alpha = 0.16f), RoundedCornerShape(6.dp)).padding(start = 6.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        Icon24(if (flag.calm) Ico.Clock else Ico.Alert, null, color, 15.dp)
+        Icon24(when (flag.mark) { Mark.ALARM -> Ico.Alert; Mark.TREND -> Ico.Trend; else -> Ico.Clock }, null, color, 15.dp)
         Text(flag.label, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }

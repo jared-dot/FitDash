@@ -42,7 +42,7 @@ class StepPaceTest {
         assertEquals(StepPace.BEHIND_PACE, pace(1000, at(20, 47))); assertEquals(StepPace.LATE_WINDOW, pace(1000, at(20, 48))); assertEquals(StepPace.LATE_WINDOW, pace(1000, at(23, 59)))
         assertEquals("close enough isn't worth a word", StepPace.ON_TRACK, pace(5000, at(21, 30))); assertEquals(StepPace.BEHIND_PACE, pace(1000, at(21, 30), strict = true))
         stepsFlag(day(1000), targets, at(21, 30))!!.let { assertEquals("Day Almost Over", it.label); assertTrue("no ! for this one", it.calm) }
-        assertEquals("5,500 steps don't fit into half an hour", Flag("Behind Pace", 2), stepsFlag(day(1000), targets.copy(smartPace = false), at(21, 30)))
+        assertEquals("a heads-up even then, not an alarm", Flag("Behind Pace", 1), stepsFlag(day(1000), targets.copy(smartPace = false), at(21, 30)))
         // Widgets have no room for a calm note, so they show the card as usual
         assertNull(widgetStats(emptyList(), day(1000), targets, java.time.LocalDate.of(2026, 12, 23), at(21, 30))[1].flag)
     }
@@ -52,7 +52,14 @@ class StepPaceTest {
         assertEquals(StepPace.EARLY_DAY, pace(0, at(17), window = nights)); assertEquals(StepPace.BEHIND_PACE, pace(0, at(19), window = nights))
         // Past midnight, the day's steps end at midnight. A window that makes no sense still can't break anything.
         assertEquals(1.0, ActiveWindow(at(10), at(2)).progress(1440), 0.0); assertEquals(0.5, ActiveWindow(at(10), at(2)).progress(at(17)), 1e-9)
-        assertEquals(0.0, ActiveWindow(at(10), at(2)).progress(at(1)), 0.0); assertEquals(1.0, ActiveWindow(at(9), at(9, 10)).progress(at(10)), 0.0); assertEquals(0, ActiveWindow().minutesLeft(at(23)))
+        assertEquals(0.0, ActiveWindow(at(10), at(2)).progress(at(1)), 0.0); assertEquals(1.0, ActiveWindow(at(9), at(9, 10)).progress(at(10)), 0.0)
+    }
+
+    @Test fun `only red flags get the exclamation mark`() {
+        for (red in listOf(Flag("Workout Overdue", 2), Flag("Low Sleep", 2), Flag("High Sleep Debt", 2), Flag("Over Target", 2))) assertEquals(red.label, Mark.ALARM, red.mark)
+        for (due in listOf(Flag("Behind Pace", 1), Flag("Workout Due", 1), Flag("Off Pace", 1), Flag("Low Protein", 1))) assertEquals(due.label, Mark.CLOCK, due.mark)
+        for (way in listOf(Flag("Off Trend", 1), Flag("Sleep Debt", 1), Flag("Over Target", 1))) assertEquals(way.label, Mark.TREND, way.mark)
+        assertNull(Flag("Day Almost Over", 0, calm = true).mark)
     }
 
     @Test fun `no steps on record is no reason to warn`() { assertNull(stepsFlag(Day(), targets, at(20))) }
