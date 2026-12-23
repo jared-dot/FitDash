@@ -119,7 +119,7 @@ def widgets():
     shot('14_widget_settings')
     for name in ('4-in-1', 'Steps', 'Nutrition'):
         if name != '4-in-1':
-            tap(name)
+            tap_last(name)
         time.sleep(1.5)
         if name == '4-in-1':
             shot('15_add_widget')

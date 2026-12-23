@@ -87,6 +87,15 @@ def tap(text, exact=True, n=0, scroll=True):
     return False
 
 
+def tap_last(text):
+    """For a button whose label also appears higher up."""
+    hits = [x for x in nodes() if text in (x[0], x[1])]
+    if not hits:
+        return fail(f'no "{text}" to tap')
+    touch(hits[-1][2], hits[-1][3])
+    return True
+
+
 def shows(text, scroll=True):
     """True once the text is on screen, scrolling down to look for it."""
     for _ in range(9 if scroll else 1):

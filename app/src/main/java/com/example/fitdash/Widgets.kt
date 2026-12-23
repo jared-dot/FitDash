@@ -16,6 +16,7 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.TextAppearanceSpan
 import android.util.SizeF
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.ui.geometry.CornerRadius
@@ -175,6 +176,9 @@ object Widgets {
             setImageViewBitmap(R.id.rim, picture((size.width * scale).toInt(), (size.height * scale).toInt(), density) { glassRim(dark, radius) })
         }
 
+        /** The dashboard's callout, cut to what fits next to an icon that already says which metric it is. */
+        fun brief(flag: Flag) = flag.label.removePrefix("Workout ").removePrefix("High ")
+
         /** `wide` includes room for the glow. */
         fun ringPicture(kind: Int, s: Stat, wide: Float) = picture((wide * scale).toInt(), (wide * scale).toInt(), density) {
             val color = hue(kind, s.flag)
@@ -246,7 +250,7 @@ object Widgets {
                         setImageViewBitmap(R.id.ring, ringPicture(kind, s, ring))
                         text(R.id.title, if (full) s.title else "", tone(accents[kind]))
                         text(R.id.value, s.value, ink)
-                        text(R.id.note, if (!full) "" else s.flag?.label ?: s.goal.ifEmpty { s.notes.first() }, if (s.flag != null) hue(kind, s.flag) else soft)
+                        text(R.id.note, if (!full) "" else s.flag?.let { brief(it) } ?: s.goal.ifEmpty { s.notes.first() }, if (s.flag != null) hue(kind, s.flag) else soft)
                         opens(kind, s)
                     })
                 }
@@ -262,23 +266,28 @@ object Widgets {
                     val inner = size.height - 26
                     val notes = s.notes.drop(if (s.badge) 1 else 0).take(if (inner >= 124 * font) 2 else 1)
                     val below = 32 * font + (if (s.bar == null) 0 else 13) + notes.size * 16 * font
-                    val ring = minOf(inner - below, size.width * .48f).coerceIn(40f, 120f)
+                    val ring = minOf(inner - below, size.width * .43f).coerceIn(40f, 120f)
                     setImageViewBitmap(R.id.ring, ringPicture(kind, s, ring))
                     text(R.id.title, s.title, tone(accents[kind]))
-                    text(R.id.flag, s.flag?.label.orEmpty(), color)
+                    text(R.id.flag, s.flag?.let { brief(it) }.orEmpty(), color)
                     text(R.id.badge, if (s.badge) s.notes.first() else "", ink)
                     setInt(R.id.badge, "setBackgroundResource", if (dark) R.drawable.glass_badge else R.drawable.glass_badge_light)
-                    text(R.id.value, amount(s, if (s.goal.isEmpty()) "" else " ${s.goal}"), ink)
+                    text(R.id.value, amount(s, if (s.goal.isEmpty()) "" else if (kind == 3 && size.width < 180) s.short else " ${s.goal}"), ink)
                     text(R.id.note, notes.firstOrNull().orEmpty(), soft)
                     text(R.id.note2, notes.getOrNull(1).orEmpty(), soft)
                 } else {
                     val inner = size.height - 16
-                    val ring = minOf(inner, size.width * .38f).coerceIn(34f, 80f)
+                    val narrow = size.width < 185
+                    val ring = minOf(inner, size.width * if (narrow) .31f else .36f).coerceIn(34f, 80f)
                     val bar = s.bar != null && inner >= 40 * font + 8
                     setImageViewBitmap(R.id.ring, ringPicture(kind, s, ring))
                     text(R.id.title, if (inner >= 55 * font + (if (bar) 8 else 0)) s.title else "", tone(accents[kind]))
                     text(R.id.value, amount(s, if (kind == 0) " ${s.goal}" else s.short), ink)
-                    val note = s.flag?.label ?: if (kind == 0) s.notes.joinToString(", ") { if (it == s.notes[0]) it else it.replaceFirstChar { ch -> ch.lowercase() } } else s.notes.first()
+                    setTextViewTextSize(R.id.value, TypedValue.COMPLEX_UNIT_SP, if (narrow) 15f else 17f)
+                    // Strength's last and next day share the space the other cards use for a bar
+                    val two = kind == 0 && s.flag == null && inner >= 70 * font
+                    setInt(R.id.note, "setMaxLines", if (two) 2 else 1)
+                    val note = s.flag?.let { brief(it) } ?: if (two) s.notes.joinToString("\n") else if (kind == 0) s.notes.last() else s.notes.first()
                     text(R.id.note, if (inner >= 38 * font) note else "", if (s.flag != null) color else soft)
                     if (!bar) setViewVisibility(R.id.bar, View.GONE)
                 }
