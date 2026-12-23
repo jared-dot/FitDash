@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <include layout="@layout/widget_glass" />
+    <LinearLayout android:id="@+id/tap" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal"
+        android:gravity="center_vertical" android:paddingHorizontal="10dp" android:paddingVertical="6dp">
+        <ImageView android:id="@+id/ring" android:layout_width="wrap_content" android:layout_height="wrap_content" android:importantForAccessibility="no" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="8dp">
+            <TextView android:id="@+id/title" style="@style/WidgetLine" android:textSize="12sp" />
+            <TextView android:id="@+id/value" style="@style/WidgetLine" android:textSize="17sp" android:textStyle="bold" />
+            <ImageView android:id="@+id/bar" android:layout_width="match_parent" android:layout_height="5dp" android:layout_marginTop="4dp" android:layout_marginBottom="1dp"
+                android:scaleType="fitXY" android:importantForAccessibility="no" />
+            <TextView android:id="@+id/note" style="@style/WidgetLine" android:textSize="11sp" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

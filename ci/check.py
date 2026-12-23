@@ -108,6 +108,41 @@ def settings():
     alive('settings')
 
 
+def widgets():
+    launch()
+    up()
+    tap('Settings')
+    tap('Add 4-in-1 widget')
+    shot('14_widget_settings')
+    for name in ('4-in-1', 'Steps', 'Nutrition'):
+        if name != '4-in-1':
+            tap(name)
+        time.sleep(1.5)
+        if name == '4-in-1':
+            shot('15_add_widget')
+        expect(tap('Add to home screen', scroll=False), f'the launcher offers to add {name}')
+        time.sleep(1.5)
+        launch()
+    sh('input keyevent 3')
+    time.sleep(2)
+    # New widgets can land on the second page
+    if not find('Strength, ', exact=False):
+        sh('input swipe 900 1200 150 1200 200')
+        time.sleep(1.5)
+    shot('16_home_screen')
+    expect(shows('Workout Due', False) or shows('workouts', False), 'the widget shows the numbers')
+    sleep = find('Sleep, ', exact=False)
+    if sleep:
+        touch(sleep[2], sleep[3])
+        time.sleep(3)
+        expect(shows('Bedtime window', False), 'tapping Sleep on the widget opens the Sleep card')
+        shot('17_opened_from_widget')
+    else:
+        fail('no Sleep on the widget')
+    expect('WidgetWorker' in sh(f'dumpsys jobscheduler {PKG}') or f'{PKG}/' in sh(f'dumpsys jobscheduler | grep {PKG}/'), 'the half-hourly refresh is scheduled')
+    alive('widgets')
+
+
 def reminder():
     """Moves the clock to just before the reminder is due and waits for it."""
     day = sh('date +%m%d').strip()
@@ -119,19 +154,19 @@ def reminder():
     expect('Bedtime in 30 min' in shade, 'the bedtime reminder arrives on time')
     sh('cmd statusbar expand-notifications')
     time.sleep(2)
-    shot('14_reminder')
+    shot('18_reminder')
     sh('cmd statusbar collapse')
     expect('BEDTIME' in sh(f'dumpsys alarm | grep {PKG}.BEDTIME'), "tomorrow's reminder is scheduled")
     launch()
     up()
-    shot('15_late_evening')
+    shot('19_late_evening')
 
 
 if __name__ == '__main__':
     boot()
     print(adb('install', APK))
     launch()
-    for part in (seed, dashboard, history, settings, reminder):
+    for part in (seed, dashboard, history, settings, widgets, reminder):
         try:
             part()
         except Exception:

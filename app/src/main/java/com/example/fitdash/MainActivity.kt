@@ -1,5 +1,6 @@
 package com.example.fitdash
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -20,12 +21,18 @@ private const val LOADING = "Loading health data"
 class MainActivity : ComponentActivity() {
     private var resumes by mutableIntStateOf(0)
     override fun onResume() { super.onResume(); RestTimer.tick(); CoachJob.onOpen(this); resumes++ }
-    override fun onStop() { super.onStop(); CoachJob.onLeave() }
+    override fun onStop() { super.onStop(); CoachJob.onLeave(); Widgets.refresh(this) }
+    /** The card a widget asked for, until the dashboard has shown it. */
+    private var wantedCard by mutableStateOf<Int?>(null)
+    private fun readCard(intent: Intent?) { wantedCard = intent?.getIntExtra(Widgets.CARD, -1)?.takeIf { it >= 0 } }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); readCard(intent) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         RestTimer.init(this)
+        if (savedInstanceState == null) readCard(intent)
+        Widgets.schedule(this)
         val dao = database(applicationContext).sets()
         val allSets = dao.all()
         val allBody = dao.body()
@@ -64,9 +71,11 @@ class MainActivity : ComponentActivity() {
                         try {
                             if (Health.granted(applicationContext).isEmpty()) {
                                 liveDay = Day(); note = "Connect Health Connect in Settings"
+                                HealthCache.clear(applicationContext)
                             } else {
                                 liveDay = Health.read(applicationContext, t)
                                 note = null
+                                HealthCache.save(applicationContext, liveDay)
                                 val fresh = bodyUpdates(Health.readBody(applicationContext), dao.bodySnapshot())
                                 if (fresh.isNotEmpty()) dao.saveBody(fresh)
                                 syncedAt = System.currentTimeMillis()
@@ -93,6 +102,10 @@ class MainActivity : ComponentActivity() {
                     problem != null -> problem to statusColor("")
                     else -> label to statusColor(label)
                 }
+                // Workouts, settings and synced data all end up on the widgets
+                LaunchedEffect(sets, body, edits, liveDay, syncedAt) { Widgets.refresh(applicationContext) }
+                val card = wantedCard
+                LaunchedEffect(card) { if (card != null) screen = "home" }
                 val home = { screen = "home" }
                 if (screen != "home") BackHandler { screen = "home" }
                 when (screen) {
@@ -107,7 +120,7 @@ class MainActivity : ComponentActivity() {
                             CoachJob.start(this, weekSummary(day, t, sets, today, BodyStats(body, t, today), now), live)
                             null
                         }
-                    }, Sync(live, asked, syncedAt, syncFailed) { asked = true; syncs++ }, changed, Go({ screen = "log" }, { screen = "body" }, { screen = "settings" }))
+                    }, Sync(live, asked, syncedAt, syncFailed) { asked = true; syncs++ }, changed, card, { wantedCard = null }, Go({ screen = "log" }, { screen = "body" }, { screen = "settings" }))
                 }
             }
         }

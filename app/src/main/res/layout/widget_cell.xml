@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/tap" android:layout_width="0dp" android:layout_height="match_parent"
+    android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:paddingHorizontal="2dp">
+    <ImageView android:id="@+id/ring" android:layout_width="wrap_content" android:layout_height="wrap_content" android:importantForAccessibility="no" />
+    <TextView android:id="@+id/title" style="@style/WidgetLine" android:gravity="center" android:textSize="12sp" />
+    <TextView android:id="@+id/value" style="@style/WidgetLine" android:gravity="center" android:textSize="16sp" android:textStyle="bold" />
+    <TextView android:id="@+id/note" style="@style/WidgetLine" android:gravity="center" android:textSize="11sp" />
+</LinearLayout>

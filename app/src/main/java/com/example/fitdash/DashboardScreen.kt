@@ -9,6 +9,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
+import kotlinx.coroutines.delay
 
 /** Where the dashboard can take you. */
 class Go(val log: () -> Unit, val body: () -> Unit, val settings: () -> Unit)
@@ -47,7 +50,7 @@ fun ago(then: Long, now: Long): String {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d: Day, t: Targets, status: Pair<String, Color>,
-    insight: Insight?, hasKey: Boolean, cardio: Boolean, analyze: () -> String?, sync: Sync, changed: () -> Unit, go: Go) {
+    insight: Insight?, hasKey: Boolean, cardio: Boolean, analyze: () -> String?, sync: Sync, changed: () -> Unit, jump: Int?, landed: () -> Unit, go: Go) {
     val context = LocalContext.current
     val today = LocalDate.now()
     var open by rememberSaveable { mutableIntStateOf(0) }
@@ -57,6 +60,15 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
     val resting = RestTimer.running || RestTimer.paused
     var bedtime by remember { mutableStateOf(false) }
     fun toggle(i: Int) { open = if (open == i) -1 else i }
+    val spots = remember { List(5) { BringIntoViewRequester() } }
+    LaunchedEffect(jump) {
+        if (jump == null) return@LaunchedEffect
+        open = jump
+        // Once the card has finished opening, so all of it can be scrolled to
+        delay(450)
+        spots.getOrNull(jump)?.bringIntoView()
+        landed()
+    }
 
     val pull = rememberPullToRefreshState()
     PullToRefreshBox(isRefreshing = sync.busy, onRefresh = sync.now, state = pull, modifier = Modifier.fillMaxSize().background(Bg).systemBarsPadding(),
@@ -90,7 +102,7 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
         SectionBar("Fitness")
         StatCard("Strength", "${s.weekSessions}/${t.gym} workouts this week",
             if (s.ranked) "${s.rank} • Level ${s.level}/4" else "No rank yet",
-            Pink, s.progress, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, open == 0, { toggle(0) }, go.log, always = { if (resting) WorkoutWindow(Modifier.padding(top = 14.dp)) }) {
+            Pink, s.progress, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, open == 0, spots[0], { toggle(0) }, go.log, always = { if (resting) WorkoutWindow(Modifier.padding(top = 14.dp)) }) {
             if (!resting) WeekWindow(remember(sets, t, today) { weekStrip(sets, t.gym, today) })
             Text(s.pr, color = Color.White, fontSize = 14.sp)
             if (!s.ranked) Text("Your rank comes from barbell bench, incline bench, squat, deadlift and overhead press. Log one to get it.", color = Muted, fontSize = 13.sp)
@@ -102,7 +114,7 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
         val hit = d.steps >= t.steps
         val streak = if (d.stepStreak == 0) "No streak" else "${d.stepStreak}-day streak"
         StatCard("Steps", "%,d / %,d".format(d.steps, t.steps), if (hit) "$streak, goal hit today" else "$streak, today in progress",
-            Teal, 4f * d.steps / t.steps, Glyph.Bolt, stepsFlag(d, t, minute), open == 1, { toggle(1) }) {
+            Teal, 4f * d.steps / t.steps, Glyph.Bolt, stepsFlag(d, t, minute), open == 1, spots[1], { toggle(1) }) {
             WeekDots(d.stepDays.takeLast(7), t.steps)
             if (!hit) Fact("Left today", "%,d".format(t.steps - d.steps) + ", about ${duration(((t.steps - d.steps) / 100).coerceAtLeast(1))} of walking")
             Fact("7-day average", d.avgSteps?.let { "%,d".format(it) } ?: "No data")
@@ -113,7 +125,7 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
         }
         StatCard("Sleep", (if (d.sleepMin > 0) hm(d.sleepMin) else "No sleep recorded") + (d.sleepScore?.let { " • Score $it" } ?: ""),
             if (d.sleepStreak == 0) "No streak" else "${d.sleepStreak}-day streak",
-            Violet, 4f * d.sleepMin / t.sleepMin, Glyph.Eye, sleepFlag(d, t), open == 2, { toggle(2) }) {
+            Violet, 4f * d.sleepMin / t.sleepMin, Glyph.Eye, sleepFlag(d, t), open == 2, spots[2], { toggle(2) }) {
             GaugeWindow("Bedtime window", sleepGauge(t.sleepMin, t.bedTarget, t.wakeTarget, minute), Violet)
             QuietButton(if (t.bedTarget == null) "Set bedtime" else "Bedtime and reminder", Modifier.fillMaxWidth(), icon = Ico.Clock) { bedtime = true }
             if (d.nights.isEmpty()) Fact("Last 7 nights", "No data")
@@ -138,7 +150,7 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
         val kcalColor = if (ratio > 1.1f) Red else if (ratio > 1f) Orange else Gold
         val room = t.kcal - d.kcal
         StatCard("Nutrition", "%,d / %,d kcal".format(d.kcal, t.kcal), if (d.logStreak == 0) "No logging streak" else "${d.logStreak}-day logging streak",
-            Gold, 4f * ratio, Glyph.Flame, nutritionFlag(d, t, minute), open == 3, { toggle(3) }) {
+            Gold, 4f * ratio, Glyph.Flame, nutritionFlag(d, t, minute), open == 3, spots[3], { toggle(3) }) {
             GaugeWindow("Protein window", proteinGauge(d.protein, t.protein, d.kcal, t.kcal), Gold)
             Macro("Carbs", d.carbs, t.carbs, Teal)
             Macro("Fat", d.fat, t.fat, Violet)
@@ -153,7 +165,7 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
         }
         val fatLine = b.fat?.let { "%.1f%% body fat".format(it.value) + if (b.rawFat?.source != DEXA && t.fatMultiplier != 1.0) " (×${fmt(t.fatMultiplier)})" else "" }
         StatCard("Weight", b.weight?.let { "%.1f lbs".format(it.value) + (t.goalWeight?.let { g -> " / ${fmt(g)} lbs" } ?: "") } ?: "No weigh-ins yet",
-            fatLine ?: "No body fat yet", Blue, 4f * b.progress, Glyph.Scale, weightFlag(b, t.goalWeight), open == 4, { toggle(4) }, go.body) {
+            fatLine ?: "No body fat yet", Blue, 4f * b.progress, Glyph.Scale, weightFlag(b, t.goalWeight), open == 4, spots[4], { toggle(4) }, go.body) {
             WeightWindow(remember(b) { weightRange(b.weights, today) }, b.change, goalPace(b.average ?: b.weight?.value, b.change, t.goalWeight))
             Fact("7-day average", b.average?.let { "%.1f lbs".format(it) } ?: "No data")
             if (b.weight != null && t.goalWeight != null) Fact("To goal", signed(t.goalWeight - b.weight.value, "lbs"))
@@ -320,10 +332,10 @@ private fun Macro(label: String, grams: Int, goal: Int, color: Color) {
 @Composable
 private fun StatCard(
     title: String, line1: String, line2: String, accent: Color, progress: Float, glyph: Glyph, flag: Flag?,
-    selected: Boolean, onTap: () -> Unit, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {},
+    selected: Boolean, spot: BringIntoViewRequester, onTap: () -> Unit, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {},
     detail: @Composable ColumnScope.() -> Unit
 ) {
-    Column(Modifier.fillMaxWidth().card(selected).combinedClickable(onClick = onTap, onDoubleClick = onDoubleTap).padding(horizontal = 18.dp, vertical = 20.dp)) {
+    Column(Modifier.bringIntoViewRequester(spot).fillMaxWidth().card(selected).combinedClickable(onClick = onTap, onDoubleClick = onDoubleTap).padding(horizontal = 18.dp, vertical = 20.dp)) {
         Row(Modifier.heightIn(min = 96.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, color = accent, fontSize = 21.sp, fontWeight = FontWeight.Medium)

@@ -269,6 +269,38 @@ class StatsTest {
         assertEquals(5, copyToToday(old, busy.take(2), tuesday).position)
     }
 
+    @Test fun `widgets show today or ask for a sync`() {
+        val d = Day(steps = 5912, stepStreak = 3, stepDays = listOf(7000, 7000, 7000, 5912), sleepMin = 385, sleepDays = List(7) { 385 }, kcal = 1420, protein = 100)
+        val t = targets.copy(bedTarget = 23 * 60)
+        val (strength, steps, sleep, food) = widgetStats(listOf(set("2026-12-21", 100.0, 5)), d, t, tuesday, 18 * 60, 14 * 60 + 10)
+        assertEquals(Stat("Strength", "1/4", "workouts", "", listOf("Last: yesterday", "Next: tomorrow"), 1f), strength)
+        assertEquals(listOf("3-day streak", "As of 2:10 pm"), steps.notes)
+        assertEquals("5,912 / 6,500", steps.value + steps.short); assertTrue(steps.badge); assertNull(steps.flag); assertEquals(.91f, steps.bar!!, .01f)
+        assertEquals(listOf("11h 5m weekly debt", "Bed at 11:00 pm"), sleep.notes); assertEquals("High Sleep Debt", sleep.flag!!.label)
+        assertEquals("1,420 of 1,700 kcal", food.value + " " + food.goal); assertEquals("Protein 100 / 128 g", food.notes[0]); assertEquals(.78f, food.bar!!, .01f)
+        val waiting = widgetStats(emptyList(), null, t, tuesday, 600)
+        assertEquals(listOf("0/4", "–", "–", "–"), waiting.map { it.value })
+        assertEquals("No workouts yet", waiting[0].notes[0]); assertEquals("Open to sync", waiting[1].notes[0])
+    }
+
+    @Test fun `next workout follows the weekly goal`() {
+        fun next(vararg days: String, today: String = "2026-12-22") = nextWorkout(days.map { set(it, 100.0, 5) }, 4, LocalDate.parse(today)).toString()
+        assertEquals("2026-12-22", next())
+        assertEquals("2026-12-23", next("2026-12-21"))
+        assertEquals("2026-12-24", next("2026-12-22"))
+        assertEquals("2026-12-22", next("2026-12-16"))
+        // Saturday with three to go: no more rest days
+        assertEquals("2026-12-26", next("2026-12-25", today = "2026-12-26"))
+        assertEquals("2026-12-28", next("2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", today = "2026-12-25"))
+    }
+
+    @Test fun `the health cache survives a round trip`() {
+        val d = Day(steps = 588, stepStreak = 1, sleepMin = 385, sleepScore = null, kcal = 420, protein = 31, carbs = 42, fat = 10, stepDays = listOf(1, 0, 588), sleepDays = listOf(385), bed = 5, wake = null)
+        assertEquals(d, unpackDay(packDay(d)))
+        assertEquals(Day(), unpackDay(packDay(Day())))
+        assertNull(unpackDay("nonsense"))
+    }
+
     @Test fun `protein and weight windows`() {
         assertEquals("100 of 128 g. 280 kcal left to fit it in.", proteinGauge(100, 128, 1420, 1700).note)
         assertEquals(1, proteinGauge(20, 128, 1420, 1700).level)

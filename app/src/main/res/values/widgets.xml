@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_all">Dashboard</string>
+    <string name="widget_all_about">Strength, steps, sleep and nutrition on one piece of glass</string>
+    <string name="widget_strength">Strength</string>
+    <string name="widget_strength_about">Workouts this week, and your last and next day</string>
+    <string name="widget_steps">Steps</string>
+    <string name="widget_steps_about">Today\'s steps, goal and streak</string>
+    <string name="widget_sleep">Sleep</string>
+    <string name="widget_sleep_about">Last night, sleep debt and bedtime</string>
+    <string name="widget_nutrition">Nutrition</string>
+    <string name="widget_nutrition_about">Calories and protein so far today</string>
+    <style name="WidgetShadow">
+        <item name="android:shadowColor">#80000000</item>
+        <item name="android:shadowDy">1</item>
+        <item name="android:shadowRadius">3</item>
+    </style>
+    <style name="WidgetLine">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:layout_marginTop">2dp</item>
+    </style>
+</resources>

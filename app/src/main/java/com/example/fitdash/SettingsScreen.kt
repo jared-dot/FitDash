@@ -72,6 +72,9 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, body: List<BodyEntry>, t: 
             Group { Connections(resumes, changed, back) }
             AppLaunchers()
 
+            SectionBar("Home Screen Widgets")
+            Group { WidgetSettings(resumes) }
+
             SectionBar("Renpho / DEXA Calibration")
             Group {
                 TwoSettings("goal_weight", "Goal weight (lbs)", "None", changed, "goal_fat", "Goal body fat (%)", "None")

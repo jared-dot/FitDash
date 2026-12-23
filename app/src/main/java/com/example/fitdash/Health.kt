@@ -2,6 +2,7 @@ package com.example.fitdash
 
 import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.aggregate.AggregateMetric
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.BodyFatRecord
@@ -28,6 +29,13 @@ object Health {
     private val fatPerm = HealthPermission.getReadPermission(BodyFatRecord::class)
     private val names = mapOf(stepsPerm to "steps", sleepPerm to "sleep", foodPerm to "nutrition", weightPerm to "weight", fatPerm to "body fat")
     private val activityPerm = HealthPermission.getReadPermission(ExerciseSessionRecord::class)
+    const val BACKGROUND = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
+    /** Whether this phone's Health Connect can share data with apps that aren't open. */
+    fun backgroundOffered(c: Context): Boolean = available(c) && runCatching {
+        HealthConnectClient.getOrCreate(c).features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) ==
+            HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+    }.getOrDefault(false)
+    suspend fun inBackground(c: Context): Boolean = available(c) && BACKGROUND in granted(c)
     /** Activities are only asked for once cardio tracking is on. */
     private fun wanted(c: Context) = if (prefs(c).getBoolean("cardio", false)) names + (activityPerm to "activities") else names
     fun permissions(c: Context): Set<String> = wanted(c).keys

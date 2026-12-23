@@ -59,7 +59,7 @@ suspend fun restoreBackup(c: Context, text: String): String {
     val edit = prefs(c).edit()
     for (k in settings.keys()) when (val v = settings.get(k)) {
         is Boolean -> edit.putBoolean(k, v)
-        is Int -> if (k in setOf("rest_total", "rest_volume", "mock", "bed_target", "wake_target", "bed_lead", "coach_version")) edit.putInt(k, v) else edit.putLong(k, v.toLong())
+        is Int -> if (k in setOf("rest_total", "rest_volume", "mock", "bed_target", "wake_target", "bed_lead", "coach_version", "glass_style", "glass_opacity")) edit.putInt(k, v) else edit.putLong(k, v.toLong())
         is Long -> edit.putLong(k, v)
         is String -> edit.putString(k, v)
     }
