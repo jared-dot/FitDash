@@ -55,7 +55,7 @@ def diary():
     time.sleep(1)
     shot('24_paste_error')
     # The prompt itself was on the clipboard, and its empty form isn't an answer
-    expect(shows('has no name', False) and find('Copy Repair Prompt'), 'the prompt was copied, and an unusable answer is explained')
+    expect(shows('the prompt itself', False) and find('Copy Repair Prompt'), 'the prompt was copied, and an unusable answer is explained')
     fresh()
     tap('Nutrition')
     tap('Open Food Diary')

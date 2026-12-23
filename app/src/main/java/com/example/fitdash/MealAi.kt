@@ -136,6 +136,7 @@ fun jsonIn(text: String): String {
 fun readMeal(text: String): MealReading = readMealObject(mealObject(text))
 
 fun mealObject(text: String): JSONObject {
+    if ("meat|veg|sauce|other" in text) throw MealProblem("That's the prompt itself. Send it to your AI app with the photo, then copy the answer.")
     // Some chat apps turn straight quotes into curly ones when copying
     val body = jsonIn(if ('"' in text) text else text.replace('“', '"').replace('”', '"'))
     return try { JSONObject(body) } catch (e: Exception) { throw MealProblem("The JSON has a mistake in it, such as a missing comma or quote.") }

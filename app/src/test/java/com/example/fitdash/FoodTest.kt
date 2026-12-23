@@ -270,7 +270,7 @@ class FoodTest {
     @Test fun `an answer that can't be used says why and never makes numbers up`() {
         fun why(text: String) = try { readMeal(text); null } catch (e: MealProblem) { e.message!! }
         val item = """{"name":"Rice","category":"other","grams":150,"calories":195,"protein":4,"carbs":42,"fat":0.4}"""
-        for ((text, part) in listOf("" to "nothing here", "I can't see a photo." to "no JSON", good.dropLast(30) to "stops partway", """{"items":[{"name":"Rice" "grams":1}]}""" to "mistake", """{"food":[]}""" to "\"items\"",
+        for ((text, part) in listOf("" to "nothing here", "I can't see a photo." to "no JSON", MealPromptBuilder.build(MealWeights(), Meal.Lunch) to "the prompt itself", good.dropLast(30) to "stops partway", """{"items":[{"name":"Rice" "grams":1}]}""" to "mistake", """{"food":[]}""" to "\"items\"",
             """{"assumptions":"The photo is too dark.","items":[]}""" to "too dark", """{"items":[${item.replace("Rice", "")}]}""" to "no name", """{"items":[${item.replace("\"calories\":195,", "")}]}""" to "Rice has no calories",
             """{"items":[${item.replace("4,", "null,")}]}""" to "no protein", """{"items":[${item.replace("150", "\"about a cup\"")}]}""" to "isn't a usable number", """{"items":[${item.replace("195", "-5")}]}""" to "isn't a usable number",
             """{"items":[${item.replace("150", "0")}]}""" to "no weight", """{"items":[${item.replace("195", "0")}]}""" to "no calories", """{"items":["Rice"]}""" to "Item 1"))
