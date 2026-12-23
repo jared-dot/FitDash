@@ -30,12 +30,17 @@ enum class DraftStatus { PENDING, PARSED, LOGGED }
 @Entity
 data class MealDraft(
     @PrimaryKey(autoGenerate = true) val id: Long = 0, val date: String, val meal: Meal, val photo: String? = null,
-    val meatGrams: Double? = null, val vegGrams: Double? = null, val sauceGrams: Double? = null, val note: String = "",
+    val meatGrams: Double? = null, val vegGrams: Double? = null, val sauceGrams: Double? = null,
+    /** A MealReference as JSON, and whether the meal went on a scale or is measured against that. */
+    val reference: String? = null, val basis: WeightBasis? = null, val note: String = "",
     val status: DraftStatus = DraftStatus.PENDING, val answer: String? = null, val source: FoodSource? = null, val error: String? = null,
     val createdAt: Long, val loggedAt: Long? = null
 ) {
-    val weights get() = MealWeights(meatGrams, vegGrams, sauceGrams, note)
+    val weights get() = MealWeights(meatGrams, vegGrams, sauceGrams, note, MealReference.read(reference))
 }
+
+fun draftOf(date: String, meal: Meal, photo: String?, w: MealWeights, now: Long) = MealDraft(date = date, meal = meal, photo = photo, meatGrams = w.meat, vegGrams = w.veg, sauceGrams = w.sauce,
+    reference = w.reference?.json(), basis = w.basis, note = w.note.trim(), createdAt = now)
 
 // ---- From PENDING to PARSED to LOGGED ----
 
@@ -59,9 +64,11 @@ fun MealDraft.edited(items: List<MealItem>): MealDraft {
 
 /** New details. An estimate that's there already is scaled to the new weights. */
 fun MealDraft.described(date: String, meal: Meal, w: MealWeights): MealDraft {
-    val next = copy(date = date, meal = meal, meatGrams = w.meat, vegGrams = w.veg, sauceGrams = w.sauce, note = w.note)
+    val next = copy(date = date, meal = meal, meatGrams = w.meat, vegGrams = w.veg, sauceGrams = w.sauce, reference = w.reference?.json(), basis = w.basis, note = w.note)
     val old = reading() ?: return next
-    return if (w.known == weights.known) next else next.copy(answer = holdToScale(old, w).let { mealJson(it.items, it.assumptions) })
+    // The same weights leave your corrections alone
+    val items = if (w.known == weights.known) withBasis(old.items, w) else holdToScale(old, w).items
+    return next.copy(answer = mealJson(items, old.assumptions))
 }
 
 fun MealDraft.failed(why: String): MealDraft = if (status == DraftStatus.PENDING) copy(error = why) else this
@@ -77,8 +84,13 @@ fun MealDraft.logged(now: Long): MealDraft {
 /** Diary entries on the draft's own date, whenever it's confirmed. They keep the time the meal was captured. */
 fun draftEntries(d: MealDraft, items: List<MealItem>, meal: Meal = d.meal): List<FoodLogEntry> = mealEntries(items, d.source ?: FoodSource.PASTE, d.date, meal, d.createdAt)
 
-/** "150 g meat, 80 g vegetables" */
-fun MealDraft.weighed(): String = listOfNotNull(meatGrams?.let { "${fmt(it)} g meat" }, vegGrams?.let { "${fmt(it)} g vegetables" }, sauceGrams?.let { "${fmt(it)} g soup or sauce" }).joinToString(", ")
+/** "150 g meat, 1.5 palms of vegetables, measured against my hand" */
+fun MealDraft.measured(): String {
+    val r = MealReference.read(reference)
+    fun part(p: MealPart, g: Double?, name: String) = g?.let { "${fmt(it)} g $name" } ?: r?.portions?.get(p)?.let { "$name: ${it.trim()}" }
+    return (listOfNotNull(part(MealPart.MEAT, meatGrams, "meat"), part(MealPart.VEG, vegGrams, "vegetables"), part(MealPart.SAUCE, sauceGrams, "soup or sauce")) +
+        listOfNotNull(r?.takeIf { it.anchors.isNotEmpty() }?.let { "measured against ${it.names()}" })).joinToString(", ").replaceFirstChar { it.uppercase() }
+}
 
 // ---- Several at once ----
 
@@ -96,10 +108,11 @@ fun batchPrompt(drafts: List<MealDraft>): String = buildString {
         append(MealPromptBuilder.weighed(d.weights, d.photo != null))
     }
     appendLine()
-    append(MealPromptBuilder.rules(photo = true, eachAssumes = false))
+    val assumes = drafts.any { it.reference != null }
+    append(MealPromptBuilder.rules(photo = true, eachAssumes = assumes))
     appendLine()
     appendLine("Return ONLY valid JSON in exactly this form, with one entry per meal, each with the id I gave it, and no other text:")
-    append("""{"meals":[{"id":${drafts.first().id},"assumptions":"...","items":[${MealPromptBuilder.item(false)}]}]}""")
+    append("""{"meals":[{"id":${drafts.first().id},"assumptions":"...","items":[${MealPromptBuilder.item(assumes)}]}]}""")
 }
 
 /** Estimates by draft id, and what was wrong with the others. */

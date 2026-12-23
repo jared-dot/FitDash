@@ -85,14 +85,18 @@ data class FoodLogEntry(
     val foodId: Long? = null, val recipeId: Long? = null, val amount: Double, val unit: FoodUnit, val amountText: String, val grams: Double? = null,
     val kcal: Double, val protein: Double, val carbs: Double, val fat: Double, val note: String = "", val at: Long = 0,
     /** The import it came with, or 0 for what you logged here. Imported entries are never written to Health Connect. */
-    val run: Long = 0
+    val run: Long = 0,
+    /** For AI meals: whether the weight came from a scale or was measured against a hand or an object, and how sure the AI was. */
+    val basis: WeightBasis? = null, val confidence: Confidence? = null
 ) {
     val macros get() = Macros(kcal, protein, carbs, fat)
 }
 
 /** A dish made of several foods. Its totals are worked out from the ingredients. */
 @Entity
-data class SavedRecipe(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String, val servings: Double = 1.0, val lastUsed: Long = 0, val uses: Int = 0)
+data class SavedRecipe(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String, val servings: Double = 1.0, val lastUsed: Long = 0, val uses: Int = 0,
+    /** Set when one of its amounts was estimated without a scale, so logging it again still says so. */
+    val basis: WeightBasis? = null)
 
 @Entity
 data class RecipeIngredient(
@@ -157,13 +161,14 @@ interface FoodDao {
     suspend fun logFood(food: FoodItem, amount: Double, unit: FoodUnit, date: String, meal: Meal, now: Long) {
         if (food.source == FoodSource.RECIPE) {
             val id = food.sourceId.toLongOrNull()
-            log(listOf(entryOf(food, amount, unit, date, meal, now).copy(foodId = null, recipeId = id)))
+            log(listOf(entryOf(food, amount, unit, date, meal, now).copy(foodId = null, recipeId = id, basis = id?.let { recipeBasis(it) })))
             if (id != null) usedRecipe(id, now)
         } else {
             val saved = keep(food.copy(lastUsed = now, uses = food.uses + 1, lastAmount = amount, lastUnit = unit))
             log(listOf(entryOf(saved, amount, unit, date, meal, now)))
         }
     }
+    @Query("SELECT basis FROM SavedRecipe WHERE id = :id") suspend fun recipeBasis(id: Long): WeightBasis?
     @Query("UPDATE SavedRecipe SET lastUsed = :now, uses = uses + 1 WHERE id = :id") suspend fun usedRecipe(id: Long, now: Long)
 
     /** A reviewed meal, and its recipe if it's worth keeping. Both are saved, or neither is. */
@@ -268,8 +273,8 @@ val foodTables = listOf(
         "`note` TEXT NOT NULL, `lastUsed` INTEGER NOT NULL, `uses` INTEGER NOT NULL, `lastAmount` REAL, `lastUnit` TEXT)",
     "CREATE TABLE IF NOT EXISTS `FoodLogEntry` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `date` TEXT NOT NULL, `meal` TEXT NOT NULL, `name` TEXT NOT NULL, `brand` TEXT NOT NULL, `source` TEXT NOT NULL, " +
         "`foodId` INTEGER, `recipeId` INTEGER, `amount` REAL NOT NULL, `unit` TEXT NOT NULL, `amountText` TEXT NOT NULL, `grams` REAL, `kcal` REAL NOT NULL, `protein` REAL NOT NULL, `carbs` REAL NOT NULL, " +
-        "`fat` REAL NOT NULL, `note` TEXT NOT NULL, `at` INTEGER NOT NULL, `run` INTEGER NOT NULL)",
-    "CREATE TABLE IF NOT EXISTS `SavedRecipe` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `servings` REAL NOT NULL, `lastUsed` INTEGER NOT NULL, `uses` INTEGER NOT NULL)",
+        "`fat` REAL NOT NULL, `note` TEXT NOT NULL, `at` INTEGER NOT NULL, `run` INTEGER NOT NULL, `basis` TEXT, `confidence` TEXT)",
+    "CREATE TABLE IF NOT EXISTS `SavedRecipe` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `servings` REAL NOT NULL, `lastUsed` INTEGER NOT NULL, `uses` INTEGER NOT NULL, `basis` TEXT)",
     "CREATE TABLE IF NOT EXISTS `RecipeIngredient` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `recipeId` INTEGER NOT NULL, `position` INTEGER NOT NULL, `foodId` INTEGER, `name` TEXT NOT NULL, " +
         "`amountText` TEXT NOT NULL, `grams` REAL, `kcal` REAL NOT NULL, `protein` REAL NOT NULL, `carbs` REAL NOT NULL, `fat` REAL NOT NULL)")
 

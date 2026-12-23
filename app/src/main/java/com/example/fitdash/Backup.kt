@@ -34,7 +34,7 @@ suspend fun writeBackup(c: Context): String {
     }
     val settings = JSONObject()
     prefs(c).all.filterKeys { it !in skipped }.forEach { (k, v) -> settings.put(k, v) }
-    return JSONObject().put("app", "FitDash").put("version", 3).put("tables", tables).put("settings", settings).toString()
+    return JSONObject().put("app", "FitDash").put("version", 3).put("tables", tables).put("settings", settings).put("portions", Portions.now(c).json()).toString()
 }
 
 /** Replaces everything in the app with the backup. Either all of it is restored or none of it. */
@@ -71,5 +71,6 @@ suspend fun restoreBackup(c: Context, text: String): String {
         is String -> edit.putString(k, v)
     }
     edit.apply()
+    file.optJSONObject("portions")?.let { Portions.save(c, portionReferences(it)) }
     return "Restored $sets sets, your routines and your settings"
 }

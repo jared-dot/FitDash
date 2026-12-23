@@ -41,7 +41,7 @@ private fun draftImage(photo: String?, sample: Int): ImageBitmap? {
 @Composable
 private fun DraftPill(d: MealDraft) = if (d.id in DraftQueue.working) Badge("Estimating…", Violet) else if (d.status == DraftStatus.PARSED) Badge("Ready to check", Green) else if (d.error != null) Badge("Try again", Orange) else Badge("Pending AI", Gold)
 
-private fun describe(d: MealDraft) = listOf(d.weighed(), d.note).filter { it.isNotBlank() }.joinToString(". ").ifEmpty { if (d.photo != null) "Photo only, nothing weighed" else "" }
+private fun describe(d: MealDraft) = listOf(d.measured(), d.note).filter { it.isNotBlank() }.joinToString(". ").ifEmpty { if (d.photo != null) "Photo only, nothing weighed" else "" }
 
 /** A draft in its meal in the diary. The outline and pill set it apart from what's been logged, and it has no calories. */
 @Composable
@@ -55,7 +55,7 @@ fun DraftRow(d: MealDraft, title: String = "Meal to estimate", tap: () -> Unit) 
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, color = Color.White, fontSize = 15.sp)
             describe(d).let { if (it.isNotEmpty()) Text(it, color = Muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-            DraftPill(d)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { DraftPill(d); if (d.basis == WeightBasis.REFERENCE_ESTIMATE) BasisBadge(d.basis) }
         }
         Icon24(Ico.Right, null, Muted, 18.dp)
     }
@@ -143,7 +143,7 @@ fun DraftScreen(dao: FoodDao, d: MealDraft, hasKey: Boolean, back: () -> Unit) {
     if (reviewing && reading != null) {
         // Fixed while it's open, so saving changes on the way out doesn't start it over
         val shown = remember { reading }
-        ReviewMeal(shown, d.source ?: FoodSource.PASTE, d.meal, "Confirm & Log to", { items -> scope.launch { dao.changeDraft(d.id) { it.edited(items) }; reviewing = false } }) { items, to, recipe ->
+        ReviewMeal(shown, d.source ?: FoodSource.PASTE, d.meal, "Confirm & Log to", MealReference.read(d.reference), { items -> scope.launch { dao.changeDraft(d.id) { it.edited(items) }; reviewing = false } }) { items, to, recipe ->
             if (dao.logDraft(d.id, items, to, recipe, System.currentTimeMillis())) DraftPhotos.drop(context, d.photo)
             back()
         }
@@ -164,7 +164,7 @@ fun DraftScreen(dao: FoodDao, d: MealDraft, hasKey: Boolean, back: () -> Unit) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.fillMaxWidth().glassCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (image != null) Image(image, "Your meal", Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
-                Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { DraftPill(d) }; QuietButton("Edit Details") { editing = true } }
+                Row(verticalAlignment = Alignment.CenterVertically) { Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) { DraftPill(d); BasisBadge(d.basis) }; QuietButton("Edit Details") { editing = true } }
                 describe(d).let { if (it.isNotEmpty()) Text(it, color = Color.White, fontSize = 15.sp) }
             }
             if (d.status == DraftStatus.PARSED) Column(Modifier.fillMaxWidth().glassCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

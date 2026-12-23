@@ -153,7 +153,7 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, hasKey: Boolean, bac
                 val mine = entries.filter { it.meal == m }
                 MealCard(m, mine, here.filter { it.meal == m }, { open(it, false) }, { editing = it }, { meal = m; page = FoodPage.Add },
                     { scope.launch { copyFrom(dao.entriesOf(before, m), m, "$m the day before") } }, { copying = m },
-                    { scope.launch { dao.saveRecipe(SavedRecipe(name = mine.sortedByDescending { it.kcal }.take(2).joinToString(" and ") { it.name }), mine.map { e ->
+                    { scope.launch { dao.saveRecipe(SavedRecipe(name = mine.sortedByDescending { it.kcal }.take(2).joinToString(" and ") { it.name }, basis = WeightBasis.REFERENCE_ESTIMATE.takeIf { b -> mine.any { it.basis == b } }), mine.map { e ->
                         RecipeIngredient(recipeId = 0, position = 0, foodId = e.foodId, name = e.name, amountText = e.amountText, grams = e.grams, kcal = e.kcal, protein = e.protein, carbs = e.carbs, fat = e.fat) })
                         toast(context, "Saved to Recipes") } })
             }
@@ -165,7 +165,7 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, hasKey: Boolean, bac
     }
     editing?.let { e ->
         FoodSheet(foodOf(e), e.amount to e.unit, e.meal, "Save", { editing = null }, delete = { scope.launch { dao.deleteEntries(listOf(e)) } }) { a, u, m ->
-            scope.launch { dao.updateEntry(entryOf(foodOf(e), a, u, e.date, m ?: e.meal, e.at).copy(id = e.id, foodId = e.foodId, recipeId = e.recipeId, run = e.run)) }
+            scope.launch { dao.updateEntry(entryOf(foodOf(e), a, u, e.date, m ?: e.meal, e.at).copy(id = e.id, foodId = e.foodId, recipeId = e.recipeId, run = e.run, basis = e.basis, confidence = e.confidence)) }
         }
     }
     copying?.let { m -> CopyMealPanel(dao, iso, m, { copying = null }) { copyFrom(it, m, "That meal") } }
@@ -232,7 +232,14 @@ private fun MealCard(meal: Meal, entries: List<FoodLogEntry>, drafts: List<MealD
                 Column(Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(e.name, color = Color.White, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(listOf(e.amountText, e.brand).filter { it.isNotBlank() }.joinToString(", "), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (e.source in setOf(FoodSource.GEMINI, FoodSource.PHOTO, FoodSource.PASTE)) Badge(e.source.label, sourceColor(e.source))
+                    val ai = e.source in setOf(FoodSource.GEMINI, FoodSource.PHOTO, FoodSource.PASTE)
+                    val byReference = e.basis == WeightBasis.REFERENCE_ESTIMATE
+                    if (ai || byReference) Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (ai) Badge(e.source.label, sourceColor(e.source))
+                        if (byReference) BasisBadge(e.basis)
+                        // A weighed part leaves little to doubt
+                        if (byReference && e.confidence != null) ConfidenceBadge(e.confidence)
+                    }
                 }
                 Text(kcalText(e.kcal), color = Color.White, fontSize = 15.sp)
             }

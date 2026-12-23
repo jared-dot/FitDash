@@ -32,34 +32,39 @@ enum class MealPart(val key: String, val label: String, val said: String) {
     MEAT("meat", "Cooked meat", "cooked meat"), VEG("veg", "Vegetables", "vegetables"), SAUCE("sauce", "Soup / sauce", "soup or sauce"), OTHER("other", "Other", "other food")
 }
 
-/** What went on the scale, each on its own. Anything not weighed is left out. */
-data class MealWeights(val meat: Double? = null, val veg: Double? = null, val sauce: Double? = null, val note: String = "") {
+/** What went on the scale, each on its own. Anything not weighed is left out. `reference` is what to measure the rest by. */
+data class MealWeights(val meat: Double? = null, val veg: Double? = null, val sauce: Double? = null, val note: String = "", val reference: MealReference? = null) {
     val known: Map<MealPart, Double> get() = listOf(MealPart.MEAT to meat, MealPart.VEG to veg, MealPart.SAUCE to sauce).mapNotNull { (p, g) -> g?.takeIf { it > 0 }?.let { p to it } }.toMap()
+    /** How the meal was measured as a whole. One reference is enough to make it an estimate, even if something else was weighed. */
+    val basis: WeightBasis? get() = if (reference != null) WeightBasis.REFERENCE_ESTIMATE else if (known.isNotEmpty()) WeightBasis.SCALE_GRAMS else null
 }
 
 object MealPromptBuilder {
     /** The rules, and the exact JSON to answer with. `meal` is null when the app already knows it. `eachAssumes` asks for assumptions per item. */
     fun build(weights: MealWeights, meal: Meal?, eachAssumes: Boolean = false, photo: Boolean = true): String = buildString {
+        // Each food says how its size was read when there was no scale to settle it
+        val assumes = eachAssumes || weights.reference != null
         appendLine(if (photo) "Look at the attached photo of my meal and estimate its nutrition." else "I have no photo of this meal. Estimate its nutrition from what I weighed and my note.")
         appendLine()
         append(weighed(weights, photo))
         appendLine()
-        append(rules(photo, eachAssumes))
+        append(rules(photo, assumes))
         appendLine()
         appendLine("Return ONLY valid JSON in exactly this form, with no other text:")
-        append("{" + (if (meal != null) """"meal":"${meal.name}",""" else "") + """"assumptions":"...","items":[${item(eachAssumes)}]}""")
+        append("{" + (if (meal != null) """"meal":"${meal.name}",""" else "") + """"assumptions":"...","items":[${item(assumes)}]}""")
     }
 
     /** What went on the scale and what didn't, and the note. */
     fun weighed(weights: MealWeights, photo: Boolean): String = buildString {
-        if (weights.known.isEmpty()) appendLine("I didn't weigh anything, so judge every weight ${if (photo) "from the photo" else "from my note"}.")
+        if (weights.known.isEmpty()) { if (weights.reference == null) appendLine("I didn't weigh anything, so judge every weight ${if (photo) "from the photo" else "from my note"}.") }
         else {
             appendLine("I weighed these parts on a kitchen scale, cooked${if (photo) ", as they are in the photo" else ""}:")
             weights.known.forEach { (part, g) -> appendLine("- ${part.said.replaceFirstChar { it.uppercase() }}: ${fmt(g)} g") }
             appendLine("These weights are exact. Use them instead of judging by eye, even if the photo looks different. If a part has several items, split its weight between them so they add up to exactly that number.")
             val rest = MealPart.entries.filter { it != MealPart.OTHER && it !in weights.known }
-            if (rest.isNotEmpty() && photo) appendLine("I didn't weigh any ${rest.joinToString(" or ") { it.said }}. If you see some, judge its weight from the photo and set its confidence to low or medium.")
+            if (rest.isNotEmpty() && photo && weights.reference == null) appendLine("I didn't weigh any ${rest.joinToString(" or ") { it.said }}. If you see some, judge its weight from the photo and set its confidence to low or medium.")
         }
+        weights.reference?.let { append(referencePrompt(it, weights.known.keys, photo)) }
         if (weights.note.isNotBlank()) appendLine("My note, which counts over what you see: ${weights.note.trim().replace(Regex("\\s+"), " ")}")
     }
 
@@ -96,8 +101,10 @@ fun mealSchema(): JSONObject {
 
 enum class Confidence { High, Medium, Low }
 
-/** One food in a photographed meal. `guessed` means its weight was judged by eye. */
-data class MealItem(val key: Int, val name: String, val part: MealPart, val grams: Double, val macros: Macros, val confidence: Confidence, val assumptions: String = "", val guessed: Boolean = true) {
+/** One food in a photographed meal. `basis` says how its weight came about, and `typed` marks a row you added yourself. */
+data class MealItem(val key: Int, val name: String, val part: MealPart, val grams: Double, val macros: Macros, val confidence: Confidence, val assumptions: String = "", val basis: WeightBasis? = null, val typed: Boolean = false) {
+    /** Judged by eye, with neither a scale nor a reference. */
+    val guessed get() = basis == null && !typed
     /** Everything follows the weight in proportion. */
     fun withGrams(g: Double): MealItem = if (g <= 0) this else if (grams <= 0) copy(grams = g) else copy(grams = g, macros = macros * (g / grams))
     /** The calories and the macros tell different stories. */
@@ -154,8 +161,8 @@ fun readMealObject(o: JSONObject): MealReading {
         if (grams <= 0) throw MealProblem("$name has no weight.")
         if (macros.kcal == 0.0 && macros.fromMacros > 20) throw MealProblem("$name has macros but no calories.")
         MealItem(i, name, partOf(x.optString("category")), grams, macros, when (x.optString("confidence").lowercase()) { "high" -> Confidence.High; "low" -> Confidence.Low; else -> Confidence.Medium }, x.optString("assumptions").trim().take(160),
-            // Only this app writes "weighed", for meals waiting to be checked
-            guessed = !x.optBoolean("weighed"))
+            // Only this app writes these two, for meals waiting to be checked
+            basis = WeightBasis.entries.firstOrNull { it.name == x.optString("basis") }, typed = x.optBoolean("typed"))
     }
     return MealReading(items, Meal.entries.firstOrNull { it.name.equals(o.optString("meal").trim(), ignoreCase = true) || it.name.dropLast(1).equals(o.optString("meal").trim(), ignoreCase = true) }, said)
 }
@@ -173,9 +180,16 @@ fun holdToScale(reading: MealReading, weights: MealWeights): MealReading {
     val items = reading.items.map { item ->
         val weighed = weights.known[item.part] ?: return@map item
         val sum = sums.getValue(item.part)
-        (if (abs(sum - weighed) < 0.5) item else item.withGrams(item.grams * weighed / sum)).copy(guessed = false)
+        if (abs(sum - weighed) < 0.5) item else item.withGrams(item.grams * weighed / sum)
     }
-    return reading.copy(items = items, warnings = reading.warnings + missingParts(items, weights))
+    return reading.copy(items = withBasis(items, weights), warnings = reading.warnings + missingParts(items, weights))
+}
+
+/** Marks how each weight came about. Nothing that wasn't on a scale is ever more than medium confidence, whatever the AI says. */
+fun withBasis(items: List<MealItem>, weights: MealWeights): List<MealItem> = items.map { x ->
+    if (x.typed) x else if (x.part in weights.known) x.copy(basis = WeightBasis.SCALE_GRAMS)
+    else if (weights.reference != null) x.copy(basis = WeightBasis.REFERENCE_ESTIMATE, confidence = if (x.confidence == Confidence.High) Confidence.Medium else x.confidence)
+    else x.copy(basis = null)
 }
 
 fun missingParts(items: List<MealItem>, weights: MealWeights): List<String> =
@@ -184,14 +198,15 @@ fun missingParts(items: List<MealItem>, weights: MealWeights): List<String> =
 /** The items in the same form an answer comes in, so a meal can be put aside and read again. */
 fun mealJson(items: List<MealItem>, assumptions: String): String = JSONObject().put("assumptions", assumptions).put("items", JSONArray(items.map { x ->
     JSONObject().put("name", x.name).put("category", x.part.key).put("grams", x.grams).put("calories", x.macros.kcal).put("protein", x.macros.protein).put("carbs", x.macros.carbs).put("fat", x.macros.fat)
-        .put("confidence", x.confidence.name.lowercase()).put("assumptions", x.assumptions).put("weighed", !x.guessed) })).toString()
+        .put("confidence", x.confidence.name.lowercase()).put("assumptions", x.assumptions).put("basis", x.basis?.name).put("typed", x.typed) })).toString()
 
 fun mealTotal(items: List<MealItem>): Macros = items.map { it.macros }.total()
 
 /** The reviewed items as diary entries, with what was assumed kept as a note. */
 fun mealEntries(items: List<MealItem>, source: FoodSource, date: String, meal: Meal, now: Long): List<FoodLogEntry> = items.map { x ->
     FoodLogEntry(date = date, meal = meal, name = x.name, source = source, amount = tenth(x.grams), unit = FoodUnit.GRAM, amountText = "${fmt(tenth(x.grams))} g", grams = x.grams,
-        kcal = x.macros.kcal, protein = x.macros.protein, carbs = x.macros.carbs, fat = x.macros.fat, note = x.assumptions, at = now) }
+        kcal = x.macros.kcal, protein = x.macros.protein, carbs = x.macros.carbs, fat = x.macros.fat, note = x.assumptions, at = now,
+        basis = x.basis, confidence = x.confidence.takeIf { !x.typed }) }
 
 fun mealIngredients(items: List<MealItem>): List<RecipeIngredient> = items.mapIndexed { i, x ->
     RecipeIngredient(recipeId = 0, position = i, name = x.name, amountText = "${fmt(tenth(x.grams))} g", grams = x.grams, kcal = x.macros.kcal, protein = x.macros.protein, carbs = x.macros.carbs, fat = x.macros.fat) }
@@ -200,6 +215,12 @@ fun mealIngredients(items: List<MealItem>): List<RecipeIngredient> = items.mapIn
 fun mealName(items: List<MealItem>): String = items.sortedByDescending { it.macros.kcal }.take(3).map { it.name }.let { n -> if (n.size < 2) n.joinToString() else n.dropLast(1).joinToString(", ") + " and " + n.last() }.take(80)
 
 // ---- The photo ----
+
+/**
+ * The turn, clockwise in degrees, and then the mirroring that put a picture the right way up, from the orientation its camera noted. The turn is made in
+ * the pixels themselves and the note is dropped, so no screen or AI can show the picture sideways.
+ */
+fun upright(orientation: Int): Pair<Int, Boolean> = when (orientation) { 2 -> 0 to true; 3 -> 180 to false; 4 -> 180 to true; 5 -> 90 to true; 6 -> 90 to false; 7 -> 270 to true; 8 -> 270 to false; else -> 0 to false }
 
 /** The picture being scanned, kept small and without its location or other details. Gone once the meal is logged. */
 object MealPhoto {
@@ -214,9 +235,9 @@ object MealPhoto {
         var sample = 1
         while (maxOf(size.outWidth, size.outHeight) / (sample * 2) >= 1280) sample *= 2
         val image = open().use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) } ?: throw IOException("not a picture")
-        val turn = open().use { when (ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) { ExifInterface.ORIENTATION_ROTATE_90 -> 90f; ExifInterface.ORIENTATION_ROTATE_180 -> 180f; ExifInterface.ORIENTATION_ROTATE_270 -> 270f; else -> 0f } }
+        val (turn, mirror) = open().use { upright(ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) }
         val scale = minOf(1f, 1280f / maxOf(image.width, image.height))
-        val ready = Bitmap.createBitmap(image, 0, 0, image.width, image.height, Matrix().apply { postRotate(turn); postScale(scale, scale) }, true)
+        val ready = Bitmap.createBitmap(image, 0, 0, image.width, image.height, Matrix().apply { postRotate(turn.toFloat()); postScale(if (mirror) -scale else scale, scale) }, true)
         file(c).outputStream().use { ready.compress(Bitmap.CompressFormat.JPEG, 82, it) }
         camera(c).delete()
     }

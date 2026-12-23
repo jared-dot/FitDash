@@ -110,6 +110,9 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                     "workouts, steps, sleep, nutrition, body profile and DEXA results to Google. When a new exercise isn't recognized, its name is sent once with your other exercise names, to match and clean it up. Google may use free-tier content to improve its products.", color = Muted, fontSize = 13.sp)
             }
 
+            SectionBar("Portion References")
+            Group { PortionSettings() }
+
             SectionBar("API Keys & Food Sources")
             Group { FoodSourceSettings(remember(secretEdits) { !secrets(context).getString("gemini", null).isNullOrBlank() }) { secretEdits++; changed() } }
 

@@ -11,8 +11,11 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.TakePicture
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -25,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -37,26 +41,66 @@ import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** The scale fields both ways of logging share. They're kept as typed, so rotating the phone or opening the camera doesn't lose them. */
-class WeightFields(val meat: MutableState<String>, val veg: MutableState<String>, val sauce: MutableState<String>, val note: MutableState<String>) {
-    private fun grams(s: MutableState<String>) = number(s.value)?.takeIf { it > 0 && it <= 10_000 }
-    val weights get() = MealWeights(grams(meat), grams(veg), grams(sauce), note.value)
-    val wrong get() = listOf(meat, veg, sauce).any { it.value.isNotBlank() && grams(it) == null && number(it.value) != 0.0 }
+/** How the size of a meal is known. */
+enum class SizeMode(val label: String) { SCALE("Scale (g)"), REFERENCE("Hand / Object"), BOTH("Both") }
+
+/** The fields every way of capturing a meal shares. They're kept as typed, so rotating the phone or opening the camera doesn't lose them. */
+class WeightFields(val meat: MutableState<String>, val veg: MutableState<String>, val sauce: MutableState<String>, val note: MutableState<String>, val mode: MutableState<SizeMode>,
+    private val picked: MutableState<String?>, val other: MutableState<String>, val portions: Map<MealPart, MutableState<String>>, private val sizes: Map<Anchor, String>, private val mine: State<PortionReferences>) {
+    private fun grams(s: MutableState<String>) = if (mode.value == SizeMode.REFERENCE) null else number(s.value)?.takeIf { it > 0 && it <= 10_000 }
+    /** Starts with your usual object, or your hand. */
+    val anchors: List<Anchor> get() = picked.value?.let { p -> Anchor.entries.filter { it.name in p.split(",") } } ?: listOf(mine.value.anchor ?: Anchor.HAND)
+    fun toggle(a: Anchor) { picked.value = (if (a in anchors) anchors - a else anchors + a).joinToString(",") { it.name } }
+    /** What a draft was captured with stays, and anything else is from Settings. */
+    fun size(a: Anchor): String = if (a == Anchor.OTHER) other.value.trim().ifEmpty { sizes[a] ?: mine.value.sizeOf(a) } else sizes[a] ?: mine.value.sizeOf(a)
+    private val reference get() = if (mode.value == SizeMode.SCALE) null else MealReference(anchors.associateWith { size(it) }, portions.filterValues { it.value.isNotBlank() }.mapValues { it.value.value.trim() }).takeIf { !it.isEmpty }
+    val weights get() = MealWeights(grams(meat), grams(veg), grams(sauce), note.value, reference)
+    val wrong get() = mode.value != SizeMode.REFERENCE && listOf(meat, veg, sauce).any { it.value.isNotBlank() && grams(it) == null && number(it.value) != 0.0 }
+    /** There's something to estimate from even without a photo. */
+    val said get() = weights.known.isNotEmpty() || note.value.isNotBlank() || weights.reference?.portions?.isNotEmpty() == true
 }
 
 @Composable
 fun rememberWeights(from: MealWeights = MealWeights()): WeightFields {
+    val context = LocalContext.current
+    val mine = remember { Portions.flow(context) }.collectAsState(PortionReferences())
+    val r = from.reference
     fun text(g: Double?) = g?.let { fmt(it) }.orEmpty()
-    return WeightFields(rememberSaveable { mutableStateOf(text(from.meat)) }, rememberSaveable { mutableStateOf(text(from.veg)) }, rememberSaveable { mutableStateOf(text(from.sauce)) }, rememberSaveable { mutableStateOf(from.note) })
+    return WeightFields(rememberSaveable { mutableStateOf(text(from.meat)) }, rememberSaveable { mutableStateOf(text(from.veg)) }, rememberSaveable { mutableStateOf(text(from.sauce)) }, rememberSaveable { mutableStateOf(from.note) },
+        rememberSaveable { mutableStateOf(if (r == null) SizeMode.SCALE else if (from.known.isEmpty()) SizeMode.REFERENCE else SizeMode.BOTH) },
+        rememberSaveable { mutableStateOf(r?.anchors?.keys?.joinToString(",") { it.name }) }, rememberSaveable { mutableStateOf(r?.anchors?.get(Anchor.OTHER).orEmpty()) },
+        listOf(MealPart.MEAT, MealPart.VEG, MealPart.SAUCE).associateWith { p -> rememberSaveable { mutableStateOf(r?.portions?.get(p).orEmpty()) } }, r?.anchors.orEmpty(), mine)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Weights(w: WeightFields) {
-    Text("Weigh each part on its own if you can. Leave blank what you didn't weigh.", color = Muted, fontSize = 13.sp)
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Entry(w.meat.value, { w.meat.value = it }, "Cooked Meat (g)", Modifier.weight(1f), KeyboardType.Decimal); Entry(w.veg.value, { w.veg.value = it }, "Vegetables (g)", Modifier.weight(1f), KeyboardType.Decimal)
+    val mode = w.mode.value
+    Segments(SizeMode.entries.map { it.label }, mode.ordinal, compact = true) { w.mode.value = SizeMode.entries[it] }
+    if (mode != SizeMode.REFERENCE) {
+        Text("Weigh each part on its own if you can. Leave blank what you didn't weigh.", color = Muted, fontSize = 13.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Entry(w.meat.value, { w.meat.value = it }, "Cooked Meat (g)", Modifier.weight(1f), KeyboardType.Decimal); Entry(w.veg.value, { w.veg.value = it }, "Vegetables (g)", Modifier.weight(1f), KeyboardType.Decimal)
+        }
+        Entry(w.sauce.value, { w.sauce.value = it }, "Soup / Sauce (g)", keyboard = KeyboardType.Decimal)
     }
-    Entry(w.sauce.value, { w.sauce.value = it }, "Soup / Sauce (g)", keyboard = KeyboardType.Decimal)
+    if (mode != SizeMode.SCALE) {
+        Text("What's next to the food in the photo?", color = Color.White, fontSize = 15.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Anchor.entries.forEach { a ->
+                val on = a in w.anchors
+                Text(a.label, Modifier.clip(SmallShape).background(if (on) Color.White else CardBg).border(1.dp, Line, SmallShape).toggleable(on, role = Role.Checkbox) { w.toggle(a) }.padding(horizontal = 13.dp, vertical = 11.dp),
+                    color = if (on) Bg else Color.White, fontSize = 14.sp)
+            }
+        }
+        if (Anchor.OTHER in w.anchors) Entry(w.other.value, { w.other.value = it }, "What it is and its size", placeholder = "Blue bowl, 15 cm across")
+        w.anchors.filter { it != Anchor.OTHER }.forEach { a -> w.size(a).let { s ->
+            if (s.isNotEmpty()) Text("${a.label}: $s", color = Muted, fontSize = 13.sp)
+            else if (a == Anchor.HAND) Text("Add your hand's size in Settings under Portion References for a better estimate.", color = Muted, fontSize = 13.sp)
+        } }
+        Text(if (mode == SizeMode.BOTH) "How much of what you didn't weigh, if you want to say" else "How much, if you want to say", color = Color.White, fontSize = 15.sp)
+        w.portions.forEach { (part, text) -> Entry(text.value, { text.value = it }, when (part) { MealPart.MEAT -> "Meat, such as 1 palm"; MealPart.VEG -> "Vegetables, such as 1 fist"; else -> "Soup or sauce, such as 2 thumbs" }) }
+    }
     Entry(w.note.value, { w.note.value = it }, "Optional Note", placeholder = "Fat trimmed, soy and vinegar base, no rice")
     if (w.wrong) Text("Weights should be plain numbers in grams.", color = Red, fontSize = 13.sp)
 }
@@ -82,7 +126,7 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, hasKey: Boolean, past
     val choose = { gallery.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
 
     MealScan.reading?.let { r ->
-        ReviewMeal(r, FoodSource.PHOTO, slot, "Log to", { MealScan.clear() }) { items, to, recipe -> dao.logMeal(mealEntries(items, FoodSource.PHOTO, date, to, System.currentTimeMillis()), recipe, mealIngredients(items)); leave() }
+        ReviewMeal(r, FoodSource.PHOTO, slot, "Log to", fields.weights.reference, { MealScan.clear() }) { items, to, recipe -> dao.logMeal(mealEntries(items, FoodSource.PHOTO, date, to, System.currentTimeMillis()), recipe, mealIngredients(items)); leave() }
         return
     }
     BackHandler(onBack = leave)
@@ -107,12 +151,11 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, hasKey: Boolean, past
         // Stays above the keyboard, outside the part that scrolls
         Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             MealScan.error?.let { Text(it, color = Orange, fontSize = 14.sp) }
-            val something = image != null || fields.weights.known.isNotEmpty() || fields.note.value.isNotBlank()
+            val something = image != null || fields.said
             val draft = {
                 saving = true
                 scope.launch {
-                    val w = fields.weights
-                    dao.addDraft(MealDraft(date = date, meal = slot, photo = DraftPhotos.keep(context), meatGrams = w.meat, vegGrams = w.veg, sauceGrams = w.sauce, note = w.note.trim(), createdAt = System.currentTimeMillis()))
+                    dao.addDraft(draftOf(date, slot, DraftPhotos.keep(context), fields.weights, System.currentTimeMillis()))
                     MealScan.clear(); MealPhoto.clear(context)
                     toast(context, "Saved to the Pending Queue")
                     drafted()
@@ -144,7 +187,7 @@ fun PasteMealScreen(dao: FoodDao, date: String, meal: Meal, back: () -> Unit) {
         try { reading = holdToScale(readMeal(text), fields.weights) } catch (e: MealProblem) { problem = e.message }
     }
     reading?.let { r ->
-        ReviewMeal(r, FoodSource.PASTE, r.meal ?: slot, "Log to", { reading = null }) { items, to, recipe -> dao.logMeal(mealEntries(items, FoodSource.PASTE, date, to, System.currentTimeMillis()), recipe, mealIngredients(items)); back() }
+        ReviewMeal(r, FoodSource.PASTE, r.meal ?: slot, "Log to", fields.weights.reference, { reading = null }) { items, to, recipe -> dao.logMeal(mealEntries(items, FoodSource.PASTE, date, to, System.currentTimeMillis()), recipe, mealIngredients(items)); back() }
         return
     }
     BackHandler(onBack = back)
@@ -187,7 +230,7 @@ fun AnswerBox(answer: String, change: (String) -> Unit, problem: String?, setPro
 
 /** What the AI found, to check and correct. Nothing is logged until the button at the bottom, which starts with `action`. */
 @Composable
-fun ReviewMeal(reading: MealReading, source: FoodSource, meal: Meal, action: String, back: (List<MealItem>) -> Unit, save: suspend (List<MealItem>, Meal, SavedRecipe?) -> Unit) {
+fun ReviewMeal(reading: MealReading, source: FoodSource, meal: Meal, action: String, reference: MealReference?, back: (List<MealItem>) -> Unit, save: suspend (List<MealItem>, Meal, SavedRecipe?) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val items = remember(reading) { reading.items.toMutableStateList() }
@@ -200,12 +243,18 @@ fun ReviewMeal(reading: MealReading, source: FoodSource, meal: Meal, action: Str
     val total = mealTotal(items)
     Column(Modifier.fillMaxSize().glassBackdrop().systemBarsPadding().imePadding().padding(horizontal = 14.dp)) {
         TopBar("Review Meal", leave) { Badge(source.label, sourceColor(source)); Spacer(Modifier.width(6.dp)) }
+        // Above the scrolling part, so it's still there when you reach the button
+        val byReference = items.count { it.basis == WeightBasis.REFERENCE_ESTIMATE }
+        if (byReference > 0) Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(SmallShape).background(Gold.copy(alpha = 0.12f)).border(1.dp, Gold.copy(alpha = 0.6f), SmallShape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("Estimate (no scale)", color = Gold, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text((if (byReference == items.size) "These weights were" else "$byReference of ${items.size} weights were") + " judged from ${reference?.names() ?: "a reference"}, not weighed. Check the grams before you log.", color = Color.White, fontSize = 13.sp)
+        }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (reading.assumptions.isNotBlank()) Text("Assumed: ${reading.assumptions}", color = Violet, fontSize = 14.sp)
             reading.warnings.forEach { Text(it, color = Orange, fontSize = 14.sp) }
             Text("These are AI estimates. Changing the grams scales the rest of that food with it.", color = Muted, fontSize = 13.sp)
             items.forEachIndexed { i, item -> key(item.key) { ItemCard(item, { items[i] = it }) { items.removeAt(i) } } }
-            QuietButton("Add a Row", Modifier.fillMaxWidth(), icon = Ico.Plus) { items.add(MealItem((items.maxOfOrNull { it.key } ?: 0) + 1, "", MealPart.OTHER, 100.0, Macros(), Confidence.High, guessed = false)) }
+            QuietButton("Add a Row", Modifier.fillMaxWidth(), icon = Ico.Plus) { items.add(MealItem((items.maxOfOrNull { it.key } ?: 0) + 1, "", MealPart.OTHER, 100.0, Macros(), Confidence.High, typed = true)) }
             CheckRow("Save as Recipe", keep, "Log this dish again later with one tap") { keep = it }
             if (keep) Entry(name, { name = it }, "Recipe name")
         }
@@ -223,7 +272,7 @@ fun ReviewMeal(reading: MealReading, source: FoodSource, meal: Meal, action: Str
                     val list = items.map { it.copy(name = it.name.trim()) }
                     // Logging a draft closes this screen before everything is tidied up
                     withContext(NonCancellable) {
-                        save(list, slot, if (keep) SavedRecipe(name = name.trim()) else null)
+                        save(list, slot, if (keep) SavedRecipe(name = name.trim(), basis = WeightBasis.REFERENCE_ESTIMATE.takeIf { b -> list.any { it.basis == b } }) else null)
                         toast(context, "Logged ${list.size} ${if (list.size == 1) "food" else "foods"} to $slot" + if (keep) " and saved the recipe" else "")
                     }
                 }
@@ -232,14 +281,23 @@ fun ReviewMeal(reading: MealReading, source: FoodSource, meal: Meal, action: Str
     }
 }
 
+/** How a weight came about, for AI meals. */
+@Composable
+fun BasisBadge(basis: WeightBasis?) { when (basis) { WeightBasis.REFERENCE_ESTIMATE -> Badge("Ref Est.", Gold); WeightBasis.SCALE_GRAMS -> Badge("On the scale", Green); null -> {} } }
+
+@Composable
+fun ConfidenceBadge(c: Confidence) = Badge("$c confidence", when (c) { Confidence.High -> Green; Confidence.Medium -> Gold; Confidence.Low -> Orange })
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ItemCard(item: MealItem, change: (MealItem) -> Unit, remove: () -> Unit) {
     Column(Modifier.fillMaxWidth().glassCard().padding(start = 12.dp, top = 6.dp, bottom = 12.dp, end = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Badge(item.part.label, Teal)
+            FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (!item.typed) Badge(item.part.label, Teal)
+                BasisBadge(item.basis)
                 if (item.guessed) Badge("Weight by eye", Gold)
-                Badge("${item.confidence} confidence", when (item.confidence) { Confidence.High -> Green; Confidence.Medium -> Gold; Confidence.Low -> Orange })
+                if (!item.typed) ConfidenceBadge(item.confidence)
             }
             IconBtn(Ico.Trash, "Delete ${item.name}", Muted, onClick = remove)
         }
