@@ -146,10 +146,10 @@ private fun ScanPanel(old: BodyScan?, before: BodyScan?, usualWeight: Double?, c
         }
         if (date > today) Text("That date is in the future.", color = Orange, fontSize = 13.sp)
         Entry(fat, { fat = it }, "Body fat (%)", keyboard = KeyboardType.Decimal)
+        if (before != null && scan != null) Text("Since ${LocalDate.parse(before.date).format(scanDate)}: ${scanChange(before, scan)}", color = Teal, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         Entry(weight, { weight = it }, "Weight (lbs), optional", keyboard = KeyboardType.Decimal, placeholder = usualWeight?.let { fmt(it) })
         Entry(lean, { lean = it }, "Lean mass (lbs), optional", keyboard = KeyboardType.Decimal, placeholder = scan?.copy(lean = null)?.leanMass?.let { "%.1f".format(it) })
         Entry(notes, { notes = it }, "Notes, optional", singleLine = false)
-        if (before != null && scan != null) Text("Since ${LocalDate.parse(before.date).format(scanDate)}: ${scanChange(before, scan)}", color = Teal, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         Text("Copy these from the report. They're kept exactly as you enter them, and scale readings never change them.", color = Muted, fontSize = 13.sp)
     }
 }

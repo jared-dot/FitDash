@@ -145,7 +145,8 @@ def history():
     expect(shows('Tap a point on the graph', False), 'no point is selected at first')
     if graph:
         l, t, r, b = graph[5]
-        touch(l + (r - l) // 2, (t + b) // 2)
+        # The newest point, which is the long day
+        touch(r - 45, (t + b) // 2)
         expect(not shows('exercises,', False) and shows(' reps)', False), 'tapping a point only selects it')
         shot('07b_point_selected')
         tap(' reps)', exact=False, scroll=False)
