@@ -35,7 +35,7 @@ private class Cut(val at: Int, val open: String)
 
 /**
  * Copies one JSON value into strict JSON, from its first bracket to the one that closes it. Strings are followed closely, so brackets, commas and
- * quotes inside them don't count. With `loose` it also takes single quotes, names without quotes, and missing commas.
+ * quotes inside them don't count. With `loose` it also takes names without quotes and missing commas.
  */
 private class JsonCopy(private val s: String, private val from: Int, private val loose: Boolean) {
     private val out = StringBuilder()
@@ -56,7 +56,7 @@ private class JsonCopy(private val s: String, private val from: Int, private val
         while (i < s.length) {
             val c = s[i]
             when {
-                c in DOUBLE || (loose && c in SINGLE) -> { separate(); if (!string(c)) return false }
+                c in DOUBLE || c in SINGLE -> { separate(); if (!string(c)) return false }
                 c == '{' || c == '[' -> { separate(); out.append(c); open.append(c); i++ }
                 c == '}' || c == ']' -> {
                     val k = out.indexOfLast { !it.isWhitespace() }
@@ -125,7 +125,7 @@ private class JsonCopy(private val s: String, private val from: Int, private val
 private fun begins(s: String, i: Int, loose: Boolean): Boolean {
     if (s[i] != '{' && s[i] != '[') return false
     val n = s.drop(i + 1).firstOrNull { !it.isWhitespace() }
-    return if (s[i] == '{') n != null && (n in DOUBLE || n == '}' || (loose && (n in SINGLE || n.isLetter()))) else n == '{' || n == ']'
+    return if (s[i] == '{') n != null && (n in DOUBLE || n in SINGLE || n == '}' || (loose && n.isLetter())) else n == '{' || n == ']'
 }
 
 private fun blocksIn(s: String, loose: Boolean): Blocks {

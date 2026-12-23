@@ -26,7 +26,7 @@ class CaptureTest {
             "curly quotes" to curly, "curly quotes in prose and fences" to "“Here you go”\n```json\n$curly\n```", "low quotes" to answer.replace("\"name\"", "„name“"),
             "byte order mark" to "\uFEFF$answer", "zero width characters" to answer.replace(",", ",\u200B").replace("{", "{\u2060"), "hard spaces" to answer.replace(":", ":\u00A0"),
             "trailing commas" to answer.replace("}]", "},\n]").replace("]}", "],}"), "Windows line ends" to answer.replace(",", ",\r\n"),
-            "escaped twice" to answer.replace("\"", "\\\""), "HTML entities" to answer.replace("\"", "&quot;"), "comments" to answer.replace("\"items\"", "// the foods\n/* two */ \"items\""),
+            "single quotes" to answer.replace("\"", "'"), "escaped twice" to answer.replace("\"", "\\\""), "HTML entities" to answer.replace("\"", "&quot;"), "comments" to answer.replace("\"items\"", "// the foods\n/* two */ \"items\""),
             "Markdown escapes" to answer.replace("no rice", "no\\_rice \\*at all\\*"), "a line break in a text" to answer.replace("Braised pork, no", "Braised\npork, no"),
             "wrapped in a list" to "[$answer]", "only the list" to answer.substring(answer.indexOf("[{"), answer.lastIndexOf("]") + 1), "one more object around it" to "{\"result\":$answer}", "as one meal of several" to "{\"meals\":[$answer]}",
             "corrected at the end" to answer.replace("Pork Adobo", "Beef") + "\nSorry, that's pork:\n" + answer, "together with the prompt" to MealPromptBuilder.build(MealWeights(150.0), Meal.Lunch) + "\n\n" + answer))
@@ -39,14 +39,14 @@ class CaptureTest {
 
     @Test fun `what can't be read is explained and never guessed`() {
         for ((text, part) in listOf("" to "nothing here", "\u200B \n" to "nothing here", "I can't see a photo {sorry}." to "no JSON", answer.dropLast(40) to "stops partway", "```json\n" + answer.take(120) + "\n```" to "stops partway",
-            answer.replace("\"grams\":120", "\"grams\" 120") to "mistake", "{\"foods\":3}" to "no \"items\"", MealPromptBuilder.build(MealWeights(), Meal.Lunch) to "prompt itself", answer.replace("282", "null") to "no calories"))
+            answer.replace("\"grams\":120", "\"grams\" 120") to "no grams", answer.replace("120,", "120 ") to "mistake", "{\"foods\":3}" to "no \"items\"", MealPromptBuilder.build(MealWeights(), Meal.Lunch) to "prompt itself", answer.replace("282", "null") to "no calories"))
             assertTrue("$part <- ${why { readMeal(text) }}", part in why { readMeal(text) })
     }
 
     @Test fun `Sanitize and Retry repairs what it can`() {
         val single = answer.replace("\"", "'"); val bare = answer.replace(Regex("\"(\\w+)\":"), "$1:"); val gaps = answer.replace("},{", "} {").replace("\"high\"", "\"high\"").replace("120,", "120 ")
         for ((what, text) in mapOf("single quotes" to single, "names without quotes" to bare, "missing commas" to gaps, "Python" to answer.replace("\"meal\":\"Lunch\"", "\"meal\":None,\"done\":True"), "already fine" to answer)) {
-            if (what == "single quotes" || what == "missing commas") assertTrue(what, why { readMeal(text) }.isNotEmpty())
+            if (what == "missing commas") assertTrue(what, why { readMeal(text) }.isNotEmpty())
             val clean = sanitizeMeal(text); assertEquals(what, both, names(clean)); assertEquals(what, 282.0, readMeal(clean).items[0].macros.kcal, 0.0); assertFalse(readMeal(clean).cutOff)
             // Repairing the result again changes nothing
             assertEquals(readMeal(clean), readMeal(sanitizeMeal(clean)))
@@ -63,7 +63,7 @@ class CaptureTest {
 
     @Test fun `the inspector shows what was really pasted`() {
         val text = "\uFEFF“Hi”\u200B```json\n{}\n```"
-        assertEquals("19 characters, 2 of them invisible, 2 curly quotes, Markdown fences", rawFacts(text)); assertEquals("⟨U+FEFF⟩“Hi”⟨U+200B⟩```json\n{}\n```", rawMarked(text))
+        assertEquals("20 characters, 2 of them invisible, 2 curly quotes, Markdown fences", rawFacts(text)); assertEquals("⟨U+FEFF⟩“Hi”⟨U+200B⟩```json\n{}\n```", rawMarked(text))
         assertEquals("a b", rawPreview("a\n\n b")); assertTrue(rawPreview("x".repeat(500) + "end").let { it.length < 180 && it.endsWith("end") && " … " in it })
     }
 
