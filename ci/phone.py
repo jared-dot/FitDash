@@ -159,13 +159,19 @@ def fill_in_below(label, text):
 
 
 def type_in(label, text):
-    """For long text with quotes and brackets, such as JSON. It goes in one piece, because letters get lost between pieces. It mustn't contain an apostrophe."""
+    """For long text with quotes and brackets, such as JSON. It mustn't contain an apostrophe."""
     spot = find(label)
     if not spot:
         return fail(f'no field called "{label}"')
     touch(spot[2], spot[3])
     sh("input text '" + text.replace(' ', '%s') + "'")
-    time.sleep(2)
+    # A slow emulator is still typing when the command returns, and closing the keyboard would cut it off
+    for _ in range(30):
+        if any(text in x[0] for x in nodes() if 'EditText' in x[4]):
+            break
+        time.sleep(2)
+    else:
+        fail(f'"{label}" took only part of the text')
     back()
 
 
