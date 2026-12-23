@@ -165,8 +165,7 @@ fun holdToScale(reading: MealReading, weights: MealWeights): MealReading {
 /** Marks how each weight came about. Nothing that wasn't on a scale is ever more than medium confidence, whatever the AI says. */
 fun withBasis(items: List<MealItem>, weights: MealWeights): List<MealItem> = items.map { x ->
     if (x.typed) x else if (x.part in weights.known) x.copy(basis = WeightBasis.SCALE_GRAMS)
-    else if (weights.reference != null) x.copy(basis = WeightBasis.REFERENCE_ESTIMATE, confidence = if (x.confidence == Confidence.High) Confidence.Medium else x.confidence)
-    else x.copy(basis = null)
+    else x.copy(basis = WeightBasis.REFERENCE_ESTIMATE.takeIf { weights.reference != null }, confidence = if (x.confidence == Confidence.High) Confidence.Medium else x.confidence)
 }
 
 fun missingParts(items: List<MealItem>, weights: MealWeights): List<String> =

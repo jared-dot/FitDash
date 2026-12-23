@@ -163,21 +163,14 @@ def fill_in_below(label, text):
 
 
 def type_in(label, text):
-    """For long text with quotes and brackets, such as JSON. It mustn't contain an apostrophe."""
-    for pause in (0.4, 0.8, 1.6):
-        spot = find(label)
-        if not spot:
-            return fail(f'no field called "{label}"')
-        touch(spot[2], spot[3])
-        sh('input keycombination 113 29; input keyevent 67')
-        # Typed quickly, long text loses letters, so it's read back and typed again more slowly if it did
-        for i in range(0, len(text), 50):
-            sh("input text '" + text[i:i + 50].replace(' ', '%s') + "'")
-            time.sleep(pause)
-        back()
-        if any(x[0] == text for x in nodes()):
-            return
-    fail(f'typing into "{label}" lost letters')
+    """For long text with quotes and brackets, such as JSON. It goes in one piece, because letters get lost between pieces. It mustn't contain an apostrophe."""
+    spot = find(label)
+    if not spot:
+        return fail(f'no field called "{label}"')
+    touch(spot[2], spot[3])
+    sh("input text '" + text.replace(' ', '%s') + "'")
+    time.sleep(2)
+    back()
 
 
 def back():

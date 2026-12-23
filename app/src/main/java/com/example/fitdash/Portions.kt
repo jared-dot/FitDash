@@ -4,11 +4,9 @@ import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -48,8 +46,8 @@ data class PortionReferences(val palm: String = "", val fist: String = "", val t
  */
 data class MealReference(val anchors: Map<Anchor, String> = emptyMap(), val portions: Map<MealPart, String> = emptyMap()) {
     val isEmpty get() = anchors.isEmpty() && portions.isEmpty()
-    /** "My hand and a bank card" */
-    fun names(): String = anchors.map { (a, size) -> if (a == Anchor.OTHER && size.isNotBlank()) size.substringBefore(',').trim() else a.said }.ifEmpty { listOf("the portions you described") }
+    /** "your hand and a bank card" */
+    fun names(): String = anchors.map { (a, size) -> if (a == Anchor.OTHER && size.isNotBlank()) size.substringBefore(',').trim() else a.said.replace("my ", "your ") }.ifEmpty { listOf("the portions you described") }
         .let { if (it.size == 1) it[0] else it.dropLast(1).joinToString(", ") + " and " + it.last() }
 
     fun json(): String = JSONObject().put("anchors", JSONArray(anchors.map { (a, size) -> JSONObject().put("kind", a.name).put("size", size) }))
@@ -104,13 +102,12 @@ fun PortionReferences.json(): JSONObject = JSONObject().put("palm", palm).put("f
 fun portionReferences(o: JSONObject): PortionReferences = PortionReferences(o.optString("palm"), o.optString("fist"), o.optString("thumb"), Anchor.entries.firstOrNull { it.name == o.optString("anchor") }, o.optString("size"))
 
 @Composable
-fun PortionSettings() {
+fun PortionSettings(restored: Int) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val stored by remember { Portions.flow(context) }.collectAsState(null)
     var mine by remember { mutableStateOf<PortionReferences?>(null) }
-    // Follows what's stored until you start typing, and again after a backup is restored
-    LaunchedEffect(stored) { if (stored != null) mine = mine?.takeIf { it == stored } ?: stored }
+    // Read once, and again when a backup brings other ones. Following the store all the time would put older text back while you're typing.
+    LaunchedEffect(restored) { mine = Portions.now(context) }
     val r = mine ?: return
     fun save(next: PortionReferences) { mine = next; scope.launch { Portions.save(context, next) } }
     Text("For meals you can't weigh. Put your hand or an object next to the food, and the AI measures against it. Everything here is optional.", color = Muted, fontSize = 13.sp)

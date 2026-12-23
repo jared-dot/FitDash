@@ -21,7 +21,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
-import org.json.JSONObject
 
 /** PENDING is waiting for an estimate, PARSED has one to check, and LOGGED is in the diary. Only LOGGED meals count towards a day. */
 enum class DraftStatus { PENDING, PARSED, LOGGED }

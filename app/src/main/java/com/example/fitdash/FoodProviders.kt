@@ -77,7 +77,7 @@ fun offFood(o: JSONObject): FoodItem? {
         .let { b -> if (b.any { it.isUpperCase() }) b else b.replace('-', ' ').split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } } }
     val code = o.optString("code").takeIf { it.isNotBlank() }
     return FoodItem(name = calm(name), brand = brand, barcode = code, source = FoodSource.OFF, sourceId = code.orEmpty(), kcal = kcal, protein = protein, carbs = carbs, fat = fat,
-        servingGrams = o.number("serving_quantity")?.takeIf { it in 0.5..3000.0 }, servingText = o.optString("serving_size").takeIf { it != "null" }.orEmpty().trim(),
+        servingGrams = o.number("serving_quantity")?.takeIf { it in 0.5..3000.0 }, servingText = o.optString("serving_size").takeIf { it != "null" }.orEmpty().trim().replace(Regex("(\\d)\\.0+(?=\\D|$)"), "$1"),
         ml = "ml" in listOf(o.optString("serving_quantity_unit"), o.optString("product_quantity_unit")).map { it.lowercase() })
 }
 

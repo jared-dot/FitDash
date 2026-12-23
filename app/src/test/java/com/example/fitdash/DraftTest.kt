@@ -134,7 +134,7 @@ class ReferenceTest {
         assertEquals(listOf(WeightBasis.REFERENCE_ESTIMATE, null, "Restaurant", DraftStatus.PENDING), listOf(d.basis, d.meatGrams, d.note, d.status))
         assertEquals(card, MealReference.read(d.reference)); assertEquals(card, d.weights.reference)
         assertEquals("palm: 9 cm wide; thumb: 6 cm long", card.anchors[Anchor.HAND]); assertEquals("85.6 × 54 mm", card.anchors[Anchor.CARD])
-        assertEquals("Meat: 1.5 palms, soup or sauce: about 2 thumbs, oily, measured against my hand and a bank card", d.measured())
+        assertEquals("Meat: 1.5 palms, soup or sauce: about 2 thumbs, oily, measured against your hand and a bank card", d.measured())
         // The scale and a reference are told apart, and a mix isn't called weighed
         assertEquals(WeightBasis.SCALE_GRAMS, draftOf("2026-12-23", Meal.Lunch, null, MealWeights(meat = 150.0), 5).basis); assertNull(draftOf("2026-12-23", Meal.Lunch, "a.jpg", MealWeights(), 5).basis)
         assertEquals(WeightBasis.REFERENCE_ESTIMATE, MealWeights(meat = 150.0, reference = card).basis)

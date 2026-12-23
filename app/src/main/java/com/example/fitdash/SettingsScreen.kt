@@ -28,6 +28,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var secretEdits by remember { mutableIntStateOf(0) }
+    var restored by remember { mutableIntStateOf(0) }
     val p = prefs(context)
     Column(Modifier.fillMaxSize().background(Bg).systemBarsPadding().imePadding().padding(horizontal = 14.dp)) {
         TopBar("Settings", back, "Back to dashboard", "Changes save as you make them")
@@ -111,7 +112,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
             }
 
             SectionBar("Portion References")
-            Group { PortionSettings() }
+            Group { PortionSettings(restored) }
 
             SectionBar("API Keys & Food Sources")
             Group { FoodSourceSettings(remember(secretEdits) { !secrets(context).getString("gemini", null).isNullOrBlank() }) { secretEdits++; changed() } }
@@ -122,7 +123,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                 val importCsv = rememberCsvImport(dao)
                 val exportCsv = rememberCsvExport(sets)
                 val backup = rememberSaveFile("application/json", "FitDash_Backup.json", "Backup saved") { writeBackup(context) }
-                val restore = rememberOpen { text -> restoreBackup(context, text).also { changed() } }
+                val restore = rememberOpen { text -> restoreBackup(context, text).also { restored++; changed() } }
                 Text("Full backup", color = Color.White, fontSize = 16.sp)
                 Text("Workouts, routines, exercise notes, food diary, recipes, imported activities, weigh-ins, DEXA scans, your profile, portion references and settings. Your API keys and photos aren't included.", color = Muted, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

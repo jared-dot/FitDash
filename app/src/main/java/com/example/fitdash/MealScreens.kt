@@ -14,6 +14,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -232,8 +235,10 @@ fun AnswerBox(answer: String, change: (String) -> Unit, problem: String?, setPro
         val text = clipboardText(context)
         if (text.isBlank()) setProblem("The clipboard is empty. Copy the AI's answer first.") else { change(text); read(text) }
     }
-    // Above the box, because a long answer would push it off the screen
-    if (problem != null) {
+    // Above the box, because a long answer would push it off the screen, and scrolled to, because it can still be below the fold
+    val spot = remember { BringIntoViewRequester() }
+    LaunchedEffect(problem) { if (problem != null) { delay(120); spot.bringIntoView() } }
+    if (problem != null) Column(Modifier.bringIntoViewRequester(spot), verticalArrangement = Arrangement.spacedBy(11.dp)) {
         Text(problem, color = Red, fontSize = 14.sp)
         if (answer.isNotBlank()) {
             Column(Modifier.fillMaxWidth().clip(SmallShape).background(Bg).border(1.dp, Line, SmallShape).clickable(onClickLabel = "Show all of it") { inspecting = true }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
