@@ -69,21 +69,27 @@ class MainActivity : ComponentActivity() {
                 var syncedAt by remember { mutableLongStateOf(0L) }
                 var syncFailed by remember { mutableStateOf(false) }
                 // Reads on opening, on coming back to the app or the dashboard, on request, and every 2 minutes
+                var bodySync by remember { mutableStateOf<BodySync?>(null) }
                 LaunchedEffect(screen, resumes, live, syncs, cardio) {
                     if (!live) {
                         if (asked) { delay(500); asked = false; toast(this@MainActivity, "Mock data is on. Turn on live data in Settings.") }
                         return@LaunchedEffect
                     }
+                    var opened = false
                     while (true) {
                         try {
                             if (Health.granted(applicationContext).isEmpty()) {
                                 liveDay = Day(); note = "Connect Health Connect in Settings"
                                 HealthCache.clear(applicationContext)
+                                bodySync = null
                             } else {
-                                liveDay = Health.read(applicationContext, t)
+                                // Always asks Health Connect again. A pull or the refresh button also drops what's remembered of older days
+                                liveDay = Health.sync(applicationContext, if (asked) "Refresh" else if (opened) "Timer" else "Opened", fresh = asked)
+                                opened = true
                                 note = null
-                                HealthCache.save(applicationContext, liveDay)
-                                val fresh = bodyUpdates(Health.readBody(applicationContext), dao.bodySnapshot())
+                                val (readings, found) = Health.readBody(applicationContext)
+                                bodySync = found
+                                val fresh = bodyUpdates(readings, dao.bodySnapshot())
                                 if (fresh.isNotEmpty()) dao.saveBody(fresh)
                                 syncedAt = System.currentTimeMillis()
                             }
@@ -117,9 +123,9 @@ class MainActivity : ComponentActivity() {
                 if (screen != "home") BackHandler { screen = "home" }
                 when (screen) {
                     "log" -> LogScreen(dao, sets, t, home)
-                    "body" -> BodyScreen(dao, raw, me, t, changed, home)
+                    "body" -> BodyScreen(dao, raw, me, bodySync.takeIf { live }, t, changed, home)
                     "settings" -> SettingsScreen(dao, sets, raw, me, t, resumes, changed, home)
-                    else -> DashboardScreen(dao, name, sets, body, me, day, t, shown, insights, key.isNotBlank(), cardio, { mode ->
+                    else -> DashboardScreen(dao, name, sets, body, me, bodySync.takeIf { live }, day, t, shown, insights, key.isNotBlank(), cardio, { mode ->
                         if (live && problem == LOADING) "Health data is still loading. Try again in a moment."
                         else {
                             val today = LocalDate.now()

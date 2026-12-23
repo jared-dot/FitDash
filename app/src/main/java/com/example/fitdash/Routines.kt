@@ -286,7 +286,7 @@ private fun ColumnScope.RoutineDays(dao: SetDao, scope: CoroutineScope, book: Bo
                     val i = plans.indexOfFirst { it.id == plan.id }.coerceAtLeast(0)
                     val (first, last) = edges(groups, i)
                     Column(Modifier.bracket(plan.superset, first, last)) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp)
+                        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(SmallShape)
                             .clickable { if (editing) start(Task.Options(plan)) else logOne(plan) }
                             .padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f).padding(vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {

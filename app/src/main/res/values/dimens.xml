@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Before Android 12 there's no system value to follow -->
-    <dimen name="glass_radius">22dp</dimen>
+    <!-- One radius per widget size, shared by the veil, the gloss, the rim and the clipping. Change tools/glass_rim.py with these. -->
+    <dimen name="glass_large">28dp</dimen>
+    <dimen name="glass_medium">24dp</dimen>
+    <dimen name="glass_small">20dp</dimen>
 </resources>

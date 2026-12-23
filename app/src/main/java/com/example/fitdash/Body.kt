@@ -47,8 +47,16 @@ fun signed(value: Double, unit: String) = (if (value > 0.049) "+" else if (value
 fun calibrationNote(entry: BodyEntry?, t: Targets): String? =
     if (entry?.fat == null || entry.source == DEXA || !t.calibrated) null else "Scale reading ${calibration(entry.fat, t)}"
 
+/** When the newest synced readings were taken and by which app, or why body fat is missing. */
 @Composable
-fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, t: Targets, changed: () -> Unit, back: () -> Unit) {
+fun BodySyncLines(s: BodySync, today: LocalDate) {
+    s.weight?.let { Fact("Weight synced", readingText(it)) }
+    s.fat?.let { Fact("Body fat synced", readingText(it)) }
+    fatNote(s, today)?.let { Text(it, color = if (s.fatAllowed) Gold else Orange, fontSize = 13.sp) }
+}
+
+@Composable
+fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t: Targets, changed: () -> Unit, back: () -> Unit) {
     BackHandler { back() }
     val scope = rememberCoroutineScope()
     val today = LocalDate.now()
@@ -88,6 +96,7 @@ fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, t: Targets, changed: (
                 }
             }
             Column(Modifier.card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                bodySync?.let { BodySyncLines(it, today); Rule() }
                 Fact("7-day average", stats.average?.let { "%.1f lbs".format(it) } ?: "No data")
                 Fact("Change over 4 weeks", stats.change?.let { signed(it, "lbs") } ?: "Not enough data")
                 if (stats.weight != null && t.goalWeight != null) Fact("To goal", signed(t.goalWeight - stats.weight.value, "lbs"))

@@ -54,7 +54,7 @@ object HealthCache {
     private fun store(c: Context) = c.getSharedPreferences("health_cache", Context.MODE_PRIVATE)
 
     fun save(c: Context, d: Day, at: Long = System.currentTimeMillis()) = store(c).edit().putString("day", packDay(d)).putLong("at", at).apply()
-    fun clear(c: Context) = store(c).edit().clear().apply()
+    fun clear(c: Context) = store(c).edit().remove("day").remove("at").apply()
 
     /** The cached day and when it was read, if that was today. */
     fun load(c: Context, today: LocalDate): Pair<Day, LocalDateTime>? {

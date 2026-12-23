@@ -140,7 +140,7 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
         else Column(Modifier.card()) {
             today.forEachIndexed { i, set ->
                 if (i > 0) Rule()
-                Box(Modifier.fillMaxWidth().background(if (set.id == selectedId) PinkDeep else Color.Transparent)
+                Box(Modifier.fillMaxWidth().padding(3.dp).clip(SmallShape).background(if (set.id == selectedId) PinkDeep else Color.Transparent)
                     .clickable(onClickLabel = "Select set to edit") {
                         if (selectedId == set.id) selectedId = null
                         else { selectedId = set.id; weight = fmt(set.weight); reps = "${set.reps}" }
@@ -178,7 +178,7 @@ fun SetLine(set: SetEntry, pr: Boolean, number: Int? = null, onComment: (() -> U
             Text("lbs", Modifier.width(34.dp).padding(start = 5.dp), color = Muted, fontSize = 13.sp)
             Text("${set.reps}", Modifier.width(42.dp), color = color, fontSize = 17.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End)
             Text("reps", Modifier.width(42.dp).padding(start = 5.dp), color = Muted, fontSize = 13.sp)
-            if (onTick != null) Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = if (set.done) "Mark not done" else "Mark done", role = Role.Checkbox, onClick = onTick),
+            if (onTick != null) Box(Modifier.size(48.dp).padding(3.dp).clip(SmallShape).clickable(onClickLabel = if (set.done) "Mark not done" else "Mark done", role = Role.Checkbox, onClick = onTick),
                 contentAlignment = Alignment.Center) { Tick(set.done) }
         }
         if (set.notes.isNotBlank()) Text(set.notes, Modifier.padding(start = if (onComment != null) 12.dp else 0.dp, bottom = 8.dp), color = Muted, fontSize = 13.sp)

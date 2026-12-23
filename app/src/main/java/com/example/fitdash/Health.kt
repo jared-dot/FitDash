@@ -1,9 +1,9 @@
 package com.example.fitdash
 
 import android.content.Context
+import android.os.RemoteException
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.HealthConnectFeatures
-import androidx.health.connect.client.aggregate.AggregateMetric
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.BodyFatRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
@@ -12,14 +12,18 @@ import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
+import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
+import java.io.IOException
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.Period
 import java.time.ZoneId
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 object Health {
     private val stepsPerm = HealthPermission.getReadPermission(StepsRecord::class)
@@ -54,64 +58,164 @@ object Health {
         Duration.between(r.startTime, r.endTime).toMinutes() -
             r.stages.filter { it.stage in awake }.sumOf { Duration.between(it.startTime, it.endTime).toMinutes() }
 
-    suspend fun read(c: Context, t: Targets): Day {
-        val client = HealthConnectClient.getOrCreate(c)
-        val have = client.permissionController.getGrantedPermissions()
-        val today = LocalDate.now()
-        // Health Connect rejects reads older than 30 days
-        val from = today.minusDays(29)
-        val zone = ZoneId.systemDefault()
-        // Runs to midnight tonight, so an entry that covers the whole day is counted in full
-        val tomorrow = today.plusDays(1).atStartOfDay()
-        val range = TimeRangeFilter.between(from.atStartOfDay(), tomorrow)
-        suspend fun daily(metrics: Set<AggregateMetric<*>>) =
-            client.aggregateGroupByPeriod(AggregateGroupByPeriodRequest(metrics, range, Period.ofDays(1)))
-                .associate { it.startTime.toLocalDate() to it.result }
-
-        val steps = if (stepsPerm in have) daily(setOf(StepsRecord.COUNT_TOTAL)) else emptyMap()
-        val food = if (foodPerm in have) daily(setOf(NutritionRecord.ENERGY_TOTAL, NutritionRecord.PROTEIN_TOTAL,
-            NutritionRecord.TOTAL_CARBOHYDRATE_TOTAL, NutritionRecord.TOTAL_FAT_TOTAL)) else emptyMap()
-        // Sleep counts toward the day you woke up. If two apps logged a night, use the one with more sleep.
-        val sleep: Map<LocalDate, List<SleepSessionRecord>> =
-            if (sleepPerm in have) client.readRecords(ReadRecordsRequest(SleepSessionRecord::class,
-                TimeRangeFilter.between(from.atStartOfDay(zone).toInstant(), Instant.now()))).records
-                .groupBy { it.endTime.atZone(zone).toLocalDate() }
-                .mapValues { (_, night) -> night.groupBy { it.metadata.dataOrigin.packageName }.values
-                    .sortedByDescending { list -> list.sumOf { asleep(it) } }.first() }
-            else emptyMap()
-
-        fun stepsOn(d: LocalDate): Int = (steps[d]?.get(StepsRecord.COUNT_TOTAL) ?: 0L).toInt()
-        fun kcalOn(d: LocalDate): Int = food[d]?.get(NutritionRecord.ENERGY_TOTAL)?.inKilocalories?.toInt() ?: 0
-        fun proteinOn(d: LocalDate): Int = food[d]?.get(NutritionRecord.PROTEIN_TOTAL)?.inGrams?.toInt() ?: 0
-        fun carbsOn(d: LocalDate): Int = food[d]?.get(NutritionRecord.TOTAL_CARBOHYDRATE_TOTAL)?.inGrams?.toInt() ?: 0
-        fun fatOn(d: LocalDate): Int = food[d]?.get(NutritionRecord.TOTAL_FAT_TOTAL)?.inGrams?.toInt() ?: 0
-        fun sleepOn(d: LocalDate): Int = sleep[d].orEmpty().sumOf { asleep(it) }.toInt()
-        fun last(days: Int, value: (LocalDate) -> Int): List<Int> =
-            (days - 1 downTo 0).map { value(today.minusDays(it.toLong())) }
-        fun month(met: (LocalDate) -> Boolean): List<Boolean> = (29 downTo 0).map { met(today.minusDays(it.toLong())) }
-        // Bedtimes come from each day's longest session, so naps don't skew them
-        val main = (0L..6L).mapNotNull { sleep[today.minusDays(it)]?.maxByOrNull { s -> asleep(s) } }
-        fun minute(i: Instant): Int = i.atZone(zone).let { it.hour * 60 + it.minute }
-        return Day(
-            steps = stepsOn(today), stepStreak = currentStreak(month { stepsOn(it) >= t.steps }),
-            // Last night is over once it has been recorded, so a short night ends the streak
-            sleepMin = sleepOn(today), sleepStreak = currentStreak(month { sleepOn(it) >= t.sleepMin }, todayOpen = sleepOn(today) == 0),
-            kcal = kcalOn(today), logStreak = currentStreak(month { kcalOn(it) > 0 }),
-            protein = proteinOn(today),
-            carbs = carbsOn(today), fat = fatOn(today),
-            bestStepStreak = longestStreak(month { stepsOn(it) >= t.steps }),
-            stepDays = last(8) { stepsOn(it) }, sleepDays = last(7) { sleepOn(it) },
-            kcalDays = last(8) { kcalOn(it) }, proteinDays = last(8) { proteinOn(it) },
-            carbDays = last(8) { carbsOn(it) }, fatDays = last(8) { fatOn(it) }, beds = main.map { minute(it.startTime) },
-            bed = averageClock(main.map { minute(it.startTime) }, 12 * 60),
-            wake = averageClock(main.map { minute(it.endTime) }, 18 * 60),
-            food = if (foodPerm in have) lastFood(c, client, TimeRangeFilter.between(from.atStartOfDay(), tomorrow), zone) else null,
-            activities = if (activityPerm in have && prefs(c).getBoolean("cardio", false)) readActivities(c, client, zone) else emptyList()
-        )
+    /**
+     * Reads everything for the dashboard and widgets, saves it for them and logs what happened. `fresh` skips every cache.
+     * Used by the app and the background refresh alike, so both always show the same number.
+     */
+    suspend fun sync(c: Context, why: String, fresh: Boolean = false): Day {
+        val dao = database(c).sets()
+        if (fresh) older = null
+        val before = HealthCache.load(c, LocalDate.now())?.first
+        val day = read(c, targets(prefs(c), latestWeight(dao)), why, before)
+        HealthCache.save(c, day)
+        Widgets.refresh(c, now = true)
+        return day
     }
 
-    private fun appName(c: Context, id: String): String =
-        runCatching { c.packageManager.run { getApplicationLabel(getApplicationInfo(id, 0)).toString() } }.getOrDefault(id)
+    /** A fresh connection for each try. Problems that pass, such as Health Connect restarting or updating, get two more goes. */
+    private suspend fun <T> connected(c: Context, block: suspend (HealthConnectClient) -> T): T {
+        var tries = 0
+        while (true) try {
+            return block(HealthConnectClient.getOrCreate(c.applicationContext))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val passing = (e is RemoteException || e is IOException || e is IllegalStateException) && "quota" !in e.message.orEmpty().lowercase()
+            if (!passing || ++tries > 2) throw e
+            delay(400L * tries * tries)
+        }
+    }
+
+    private class Steps(val days: Map<LocalDate, Int>, val sources: List<StepSource>, val from: String?, val combined: Int, val toNow: Int, val records: Int)
+
+    /** Today's steps are asked for directly, from midnight to now on this phone's clock and with no filter on apps, then checked against the records themselves. */
+    private suspend fun readSteps(c: Context, client: HealthConnectClient, today: LocalDate, zone: ZoneId, trouble: (Exception) -> Unit): Steps {
+        val start = today.atStartOfDay(zone).toInstant()
+        suspend fun total(end: Instant) = (client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(start, end)))[StepsRecord.COUNT_TOTAL] ?: 0L).toInt()
+        val toNow = total(Instant.now())
+        // A daily summary can end at midnight tonight, and asking only up to now would count just part of it
+        val combined = maxOf(toNow, total(today.plusDays(1).atStartOfDay(zone).toInstant()))
+        val month = client.aggregateGroupByPeriod(AggregateGroupByPeriodRequest(setOf(StepsRecord.COUNT_TOTAL),
+            TimeRangeFilter.between(today.minusDays(29).atStartOfDay(), today.atStartOfDay()), Period.ofDays(1))).associate { it.startTime.toLocalDate() to (it.result[StepsRecord.COUNT_TOTAL] ?: 0L).toInt() }
+        val totals = month + (today to combined)
+        val recorded = recordedSteps(client, today, zone, trouble)
+        fun apps(day: LocalDate) = recorded.days[day].orEmpty()
+        val picked = (totals.keys + recorded.days.keys).associateWith { day -> pickSteps(totals[day] ?: 0, apps(day).mapValues { it.value.first }) }
+        return Steps(picked.mapValues { it.value.first }, apps(today).map { (id, s) -> StepSource(appName(c, id), s.first, s.second) }.sortedByDescending { it.steps },
+            picked[today]?.second?.let { appName(c, it) }, combined, toNow, recorded.today)
+    }
+
+    /** Each kind of data is read on its own, so trouble with one, such as food, never holds back the others. What fails keeps its last value. */
+    private suspend fun read(c: Context, t: Targets, why: String, before: Day?): Day {
+        val today = LocalDate.now()
+        val zone = ZoneId.systemDefault()
+        // Health Connect rejects reads older than 30 days
+        val from = today.minusDays(29)
+        var log = SyncAttempt(System.currentTimeMillis(), why)
+        val problems = mutableListOf<String>()
+        var first: Exception? = null
+        suspend fun <T> part(name: String, block: suspend (HealthConnectClient) -> T): T? = try {
+            connected(c, block)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (first == null) first = e
+            problems += "$name: ${e.javaClass.simpleName} ${e.message.orEmpty().take(140)}".trim()
+            null
+        }
+        fun last(days: Int, value: (LocalDate) -> Int): List<Int> = (days - 1 downTo 0).map { value(today.minusDays(it.toLong())) }
+        fun month(met: (LocalDate) -> Boolean): List<Boolean> = (29 downTo 0).map { met(today.minusDays(it.toLong())) }
+        fun minute(i: Instant): Int = i.atZone(zone).let { it.hour * 60 + it.minute }
+        var day = before ?: Day()
+        var read = 0
+        try {
+            val have = part("permissions") { it.permissionController.getGrantedPermissions() } ?: throw first!!
+            val stepsAllowed = stepsPerm in have
+            log = log.copy(allowed = stepsAllowed)
+
+            val steps = if (stepsAllowed) part("steps") { readSteps(c, it, today, zone) { e -> problems += "step records: ${e.javaClass.simpleName} ${e.message.orEmpty().take(140)}".trim() } } else null
+            if (steps != null) {
+                read++
+                fun on(d: LocalDate) = steps.days[d] ?: 0
+                val met = month { on(it) >= t.steps }
+                day = day.copy(steps = on(today), stepStreak = currentStreak(met), bestStepStreak = longestStreak(met), stepDays = last(8) { on(it) },
+                    stepSources = steps.sources, stepsFrom = steps.from, stepsCombined = steps.combined, stepsAllowed = true, stepsFailed = false)
+                log = log.copy(toNow = steps.toNow, wholeDay = steps.combined, records = steps.records, shown = day.steps, sources = steps.sources.joinToString { "${it.app} ${it.steps}" })
+            } else if (!stepsAllowed) day = day.copy(steps = 0, stepStreak = 0, bestStepStreak = 0, stepDays = emptyList(), stepSources = emptyList(), stepsFrom = null, stepsCombined = 0, stepsAllowed = false, stepsFailed = false)
+            else day = day.copy(stepsAllowed = true, stepsFailed = true)
+
+            // Runs to midnight tonight, so an entry that covers the whole day is counted in full
+            val range = TimeRangeFilter.between(from.atStartOfDay(), today.plusDays(1).atStartOfDay())
+            if (foodPerm in have) part("nutrition") { client ->
+                val food = client.aggregateGroupByPeriod(AggregateGroupByPeriodRequest(setOf(NutritionRecord.ENERGY_TOTAL, NutritionRecord.PROTEIN_TOTAL,
+                    NutritionRecord.TOTAL_CARBOHYDRATE_TOTAL, NutritionRecord.TOTAL_FAT_TOTAL), range, Period.ofDays(1))).associate { it.startTime.toLocalDate() to it.result }
+                fun kcal(d: LocalDate): Int = food[d]?.get(NutritionRecord.ENERGY_TOTAL)?.inKilocalories?.toInt() ?: 0
+                fun protein(d: LocalDate): Int = food[d]?.get(NutritionRecord.PROTEIN_TOTAL)?.inGrams?.toInt() ?: 0
+                fun carbs(d: LocalDate): Int = food[d]?.get(NutritionRecord.TOTAL_CARBOHYDRATE_TOTAL)?.inGrams?.toInt() ?: 0
+                fun fat(d: LocalDate): Int = food[d]?.get(NutritionRecord.TOTAL_FAT_TOTAL)?.inGrams?.toInt() ?: 0
+                val newest = lastFood(c, client, range, zone)
+                read++
+                day = day.copy(kcal = kcal(today), logStreak = currentStreak(month { kcal(it) > 0 }), protein = protein(today), carbs = carbs(today), fat = fat(today),
+                    kcalDays = last(8) { kcal(it) }, proteinDays = last(8) { protein(it) }, carbDays = last(8) { carbs(it) }, fatDays = last(8) { fat(it) }, food = newest)
+            }
+            if (sleepPerm in have) part("sleep") { client ->
+                // Sleep counts toward the day you woke up. If two apps logged a night, use the one with more sleep.
+                val sleep = client.readRecords(ReadRecordsRequest(SleepSessionRecord::class, TimeRangeFilter.between(from.atStartOfDay(zone).toInstant(), Instant.now()))).records
+                    .groupBy { it.endTime.atZone(zone).toLocalDate() }
+                    .mapValues { (_, night) -> night.groupBy { it.metadata.dataOrigin.packageName }.values.sortedByDescending { list -> list.sumOf { asleep(it) } }.first() }
+                fun on(d: LocalDate): Int = sleep[d].orEmpty().sumOf { asleep(it) }.toInt()
+                // Bedtimes come from each day's longest session, so naps don't skew them
+                val main = (0L..6L).mapNotNull { sleep[today.minusDays(it)]?.maxByOrNull { s -> asleep(s) } }
+                read++
+                // Last night is over once it has been recorded, so a short night ends the streak
+                day = day.copy(sleepMin = on(today), sleepStreak = currentStreak(month { on(it) >= t.sleepMin }, todayOpen = on(today) == 0), sleepDays = last(7) { on(it) },
+                    beds = main.map { minute(it.startTime) }, bed = averageClock(main.map { minute(it.startTime) }, 12 * 60), wake = averageClock(main.map { minute(it.endTime) }, 18 * 60))
+            }
+            if (activityPerm in have && prefs(c).getBoolean("cardio", false)) part("activities") { day = day.copy(activities = readActivities(c, it, zone)) }
+            // Nothing at all came back: say so instead of showing old numbers as new
+            if (read == 0) first?.let { throw it }
+            return day
+        } finally {
+            SyncLog.add(c, log.copy(error = problems.joinToString("; ")))
+        }
+    }
+
+    /** Older days hardly change, so they're read again only every half hour. */
+    private class Older(val today: LocalDate, val zone: ZoneId, val at: Long, val days: Map<LocalDate, Map<String, Pair<Int, Int>>>)
+    @Volatile private var older: Older? = null
+
+    /** `days` holds each app's steps and the minute they run up to. `today` is how many records today has. */
+    private class Recorded(val days: Map<LocalDate, Map<String, Pair<Int, Int>>>, val today: Int)
+
+    /** Steps straight from the records, with no app left out. */
+    private suspend fun recordedSteps(client: HealthConnectClient, today: LocalDate, zone: ZoneId, trouble: (Exception) -> Unit): Recorded {
+        var count = 0
+        suspend fun read(from: LocalDate, to: LocalDate): Map<LocalDate, Map<String, Pair<Int, Int>>> {
+            val records = mutableListOf<StepRecord>()
+            var next: String? = null
+            do {
+                val page = client.readRecords(ReadRecordsRequest(StepsRecord::class, TimeRangeFilter.between(from.atStartOfDay(zone).toInstant(), to.plusDays(1).atStartOfDay(zone).toInstant()),
+                    pageSize = 5000, pageToken = next))
+                records += page.records.map { StepRecord(it.metadata.dataOrigin.packageName, it.startTime, it.endTime, it.count) }
+                next = page.pageToken
+            } while (next != null)
+            if (to == today) count = records.count { it.end.atZone(zone).toLocalDate() == today }
+            val ends = records.groupBy { it.app to it.end.atZone(zone).toLocalDate() }.mapValues { (_, l) -> l.maxOf { it.end }.atZone(zone).let { it.hour * 60 + it.minute } }
+            return stepsByDay(records, zone).filterKeys { it in from..to }.mapValues { (day, apps) -> apps.mapValues { (app, n) -> n to (ends[app to day] ?: 1439) } }
+        }
+        // Trouble here, such as Health Connect's limit on reads, still leaves the combined total to show
+        suspend fun safely(from: LocalDate, to: LocalDate) = try { read(from, to) } catch (e: CancellationException) { throw e } catch (e: Exception) { trouble(e); null }
+        val recent = safely(today.minusDays(1), today).orEmpty()
+        val known = older?.takeIf { it.today == today && it.zone == zone && System.currentTimeMillis() - it.at < 30 * 60_000L }
+            ?: safely(today.minusDays(29), today.minusDays(2))?.let { Older(today, zone, System.currentTimeMillis(), it) }?.also { older = it }
+        return Recorded(known?.days.orEmpty() + recent, count)
+    }
+
+    private val knownApps = mapOf("com.fitbit.FitbitMobile" to "Google Health", "com.google.android.apps.fitness" to "Google Fit", "com.renpho.health" to "Renpho Health",
+        "com.hihonor.health" to "HONOR Health", "com.sec.android.app.shealth" to "Samsung Health", "com.myfitnesspal.android" to "MyFitnessPal")
+    /** The app's own name. Android hides apps this one doesn't list, so well-known ones have a name here too. */
+    private fun appName(c: Context, id: String): String = if (isPhone(id)) "This phone" else
+        runCatching { c.packageManager.run { getApplicationLabel(getApplicationInfo(id, 0)).toString() } }.getOrNull() ?: knownApps[id] ?: id
 
     /** Sessions from the last 14 days, such as walks and runs a Fitbit detected. */
     private suspend fun readActivities(c: Context, client: HealthConnectClient, zone: ZoneId): List<Activity> {
@@ -144,24 +248,34 @@ object Health {
         return FoodEntry(appName(c, id), newest.metadata.lastModifiedTime.atZone(zone).toLocalDateTime())
     }
 
-    /** Weigh-ins from the last 30 days, one per day, keeping the latest reading of each day. */
-    suspend fun readBody(c: Context): List<BodyEntry> {
+    /**
+     * Weigh-ins from the last 30 days, one per day, keeping the latest reading of each day. Weight and body fat are read
+     * separately, so either one can arrive without the other.
+     */
+    suspend fun readBody(c: Context): Pair<List<BodyEntry>, BodySync> {
         val client = HealthConnectClient.getOrCreate(c)
         val have = client.permissionController.getGrantedPermissions()
         val zone = ZoneId.systemDefault()
-        val range = TimeRangeFilter.between(LocalDate.now().minusDays(29).atStartOfDay(zone).toInstant(), Instant.now())
+        val range = TimeRangeFilter.between(LocalDate.now().minusDays(29).atStartOfDay(zone).toInstant(), LocalDate.now().plusDays(1).atStartOfDay(zone).toInstant())
+        fun reading(value: Double, at: Instant, id: String) = Reading(value, at.atZone(zone).toLocalDateTime(), appName(c, id))
         val weights = if (weightPerm in have) client.readRecords(ReadRecordsRequest(WeightRecord::class, range)).records
-            .sortedBy { it.time }.associate { it.time.atZone(zone).toLocalDate() to it.weight.inPounds } else emptyMap()
+            .map { reading(it.weight.inPounds, it.time, it.metadata.dataOrigin.packageName) }.sortedBy { it.at } else emptyList()
         val fats = if (fatPerm in have) client.readRecords(ReadRecordsRequest(BodyFatRecord::class, range)).records
-            .sortedBy { it.time }.associate { it.time.atZone(zone).toLocalDate() to it.percentage.value } else emptyMap()
-        return (weights.keys + fats.keys).sorted().map { day ->
-            BodyEntry(day.toString(), weights[day]?.let { Math.round(it * 10) / 10.0 }, fats[day]?.takeIf { it > 0 }, SYNCED)
-        }
+            .map { reading(it.percentage.value, it.time, it.metadata.dataOrigin.packageName) }.filter { it.value > 0 }.sortedBy { it.at } else emptyList()
+        val weightOn = weights.associateBy { it.at.toLocalDate() }
+        val fatOn = fats.associateBy { it.at.toLocalDate() }
+        return (weightOn.keys + fatOn.keys).sorted().map { day ->
+            BodyEntry(day.toString(), weightOn[day]?.let { Math.round(it.value * 10) / 10.0 }, fatOn[day]?.value, SYNCED)
+        } to BodySync(weightPerm in have, fatPerm in have, weights.lastOrNull(), fats.lastOrNull())
     }
 }
 
-/** Synced weigh-ins to save. Anything typed in by hand for that day wins. */
+/** Synced readings to save. What you typed in stays as it is, and a sync only fills in what's missing from that day. */
 fun bodyUpdates(synced: List<BodyEntry>, saved: List<BodyEntry>): List<BodyEntry> {
     val have = saved.associateBy { it.date }
-    return synced.filter { s -> have[s.date].let { it == null || (it.source == SYNCED && it != s) } }
+    return synced.mapNotNull { s ->
+        val old = have[s.date] ?: return@mapNotNull s
+        val next = if (old.source == SYNCED) s.copy(weight = s.weight ?: old.weight, fat = s.fat ?: old.fat) else old.copy(weight = old.weight ?: s.weight, fat = old.fat ?: s.fat)
+        next.takeIf { it != old }
+    }
 }

@@ -49,7 +49,7 @@ fun ago(then: Long, now: Long): String {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<BodyEntry>, me: Me, d: Day, t: Targets, status: Pair<String, Color>,
+fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<BodyEntry>, me: Me, bodySync: BodySync?, d: Day, t: Targets, status: Pair<String, Color>,
     insights: Map<Mode, Insight>, hasKey: Boolean, cardio: Boolean, analyze: (Mode) -> String?, sync: Sync, changed: () -> Unit, jump: Int?, landed: () -> Unit, go: Go) {
     val context = LocalContext.current
     val today = LocalDate.now()
@@ -123,6 +123,16 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             Fact("7-day average", d.avgSteps?.let { "%,d".format(it) } ?: "No data")
             Fact("Current streak", days(d.stepStreak) + if (d.stepStreak == 0) "" else if (hit) ", through today" else ", through yesterday")
             Fact("Best streak, last 30 days", days(d.bestStepStreak))
+            if (sync.live) {
+                Rule()
+                d.stepSources.forEach { Fact(it.app, "%,d until ${clock(it.until)}".format(it.steps), if (it.app == d.stepsFrom) Teal else Color.White) }
+                stepsNote(d)?.let { note ->
+                    Text(note, color = if (d.stepsAllowed) Muted else Orange, fontSize = 13.sp)
+                    if (!d.stepsAllowed || d.stepsFrom != null) QuietButton(if (d.stepsAllowed) "Open Health Connect" else "Open Settings", Modifier.fillMaxWidth(), icon = Ico.Link) {
+                        if (d.stepsAllowed) openHealthConnect(context) else go.settings()
+                    }
+                }
+            }
             if (cardio) Activities(d.activities, today)
             QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
         }
@@ -166,14 +176,18 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             }
             QuietButton("Open MyFitnessPal", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, MYFITNESSPAL) }
         }
-        val fatLine = b.fat?.let { "%.1f%% body fat".format(it.value) + if (b.rawFat?.source == DEXA) " (DEXA)" else " (estimate)" }
+        val fatLine = b.fat?.let {
+            val old = daysBetween(it.date, today) > 14
+            "%.1f%% body fat".format(it.value) + if (b.rawFat?.source == DEXA) " (DEXA)" else if (old) " (${dayTitle(it.date)})" else " (estimate)"
+        }
         StatCard("Weight", b.weight?.let { "%.1f lbs".format(it.value) + (t.goalWeight?.let { g -> " / ${fmt(g)} lbs" } ?: "") } ?: "No weigh-ins yet",
-            fatLine ?: "No body fat yet", Blue, 4f * b.progress, Glyph.Scale, weightFlag(b, t.goalWeight), open == 4, spots[4], { toggle(4) }, go.body) {
+            fatLine ?: if (bodySync?.fatAllowed == false) "Body fat isn't allowed yet" else if (bodySync?.weight != null) "No body fat synced" else "No body fat yet", Blue, 4f * b.progress, Glyph.Scale, weightFlag(b, t.goalWeight), open == 4, spots[4], { toggle(4) }, go.body) {
             WeightWindow(remember(b) { weightRange(b.weights, today) }, b.change, goalPace(b.average ?: b.weight?.value, b.change, t.goalWeight))
             Fact("7-day average", b.average?.let { "%.1f lbs".format(it) } ?: "No data")
             if (b.weight != null && t.goalWeight != null) Fact("To goal", signed(t.goalWeight - b.weight.value, "lbs"))
             t.goalFat?.let { Fact("Body fat goal", "${fmt(it)}%") }
             me.anchor?.let { Fact("DEXA anchor", "%.1f%%, ${scanAge(it, today)}".format(it.fat)) }
+            bodySync?.let { BodySyncLines(it, today) }
             calibrationNote(b.rawFat, t)?.let { Text("$it, your own calibration", color = Muted, fontSize = 13.sp) }
             MainButton(if (b.weight == null) "Log weight" else "Open Weight & Body Fat", Modifier.fillMaxWidth(), onClick = go.body)
         }
@@ -230,7 +244,7 @@ private fun CoachCard(insights: Map<Mode, Insight>, hasKey: Boolean, facts: (Mod
     val error = problem ?: CoachJob.error?.takeIf { it.first == mode }?.second
     var copying by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().card(open)) {
-        Row(Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Collapse" else "Expand") { open = !open }.heightIn(min = 58.dp).padding(start = 16.dp, end = 12.dp),
+        Row(Modifier.fillMaxWidth().clip(CardShape).clickable(onClickLabel = if (open) "Collapse" else "Expand") { open = !open }.heightIn(min = 58.dp).padding(start = 16.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text("AI Coach", Modifier.weight(1f), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             OnLight {

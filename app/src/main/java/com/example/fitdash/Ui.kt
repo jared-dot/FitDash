@@ -5,19 +5,26 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.interaction.HoverInteraction
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,11 +36,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -50,12 +62,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 val Bg = Color(0xFF0A0A0D)
 val CardBg = Color(0xFF141419)
@@ -93,19 +107,46 @@ val CardShape = RoundedCornerShape(14.dp)
 val SmallShape = RoundedCornerShape(10.dp)
 
 /** The standard card: dark fill with a hairline border that turns white when it is the active one. */
-/** The app's theme, with press feedback that shows on dark surfaces. Without it, Material falls back to a black ripple. */
+/** The app's theme. Pressing something lays a soft light veil over it, inside its own rounded shape, instead of Material's growing circle. */
 @Composable
-fun AppTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = AppColors) { Pressed(Color.White, 0.22f, content) }
+fun AppTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = AppColors) {
+    // Measured here because some phones report no bars inside a dialog's own window
+    val density = LocalDensity.current
+    val bars = WindowInsets(top = WindowInsets.systemBars.getTop(density), bottom = WindowInsets.systemBars.getBottom(density))
+    CompositionLocalProvider(LocalIndication provides PressVeil(Color.White, 0.13f), LocalScreenBars provides bars, content = content)
+}
 
-/** Dark press feedback, for tappable things that are white or pink themselves. */
+/** A dark veil, for tappable things that are white or pink themselves. */
 @Composable
-fun OnLight(content: @Composable () -> Unit) = Pressed(Color.Black, 0.28f, content)
+fun OnLight(content: @Composable () -> Unit) = CompositionLocalProvider(LocalIndication provides PressVeil(Color.Black, 0.2f), content = content)
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun Pressed(color: Color, strength: Float, content: @Composable () -> Unit) = CompositionLocalProvider(
-    LocalRippleConfiguration provides RippleConfiguration(color, RippleAlpha(draggedAlpha = strength * 0.8f, focusedAlpha = strength * 0.7f, hoveredAlpha = strength * 0.4f, pressedAlpha = strength)),
-    content = content)
+/** The status and navigation bars as the main screen sees them. */
+private val LocalScreenBars = staticCompositionLocalOf { WindowInsets(0) }
+
+/** Fades in fast, stays long enough to be seen on a quick tap, then fades out. The clip on the element gives it its shape. */
+private data class PressVeil(val color: Color, val strength: Float) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = VeilNode(interactionSource, color, strength)
+}
+
+private class VeilNode(private val source: InteractionSource, private val color: Color, private val strength: Float) : Modifier.Node(), DrawModifierNode {
+    private val alpha = Animatable(0f)
+    override fun onAttach() {
+        coroutineScope.launch {
+            source.interactions.collectLatest { i ->
+                when (i) {
+                    is PressInteraction.Press -> alpha.animateTo(strength, tween(60))
+                    is PressInteraction.Release -> { alpha.animateTo(strength, tween(60)); delay(70); alpha.animateTo(0f, tween(260)) }
+                    is PressInteraction.Cancel, is FocusInteraction.Unfocus, is HoverInteraction.Exit -> alpha.animateTo(0f, tween(160))
+                    is FocusInteraction.Focus, is HoverInteraction.Enter -> alpha.animateTo(strength * 0.6f, tween(120))
+                }
+            }
+        }
+    }
+    override fun ContentDrawScope.draw() {
+        drawContent()
+        if (alpha.value > 0f) drawRect(color, alpha = alpha.value)
+    }
+}
 
 fun Modifier.card(active: Boolean = false): Modifier =
     clip(CardShape).background(CardBg).border(if (active) 2.dp else 1.dp, if (active) Color.White else Line, CardShape)
@@ -207,26 +248,25 @@ fun Icon24(icon: Ico, label: String?, tint: Color = Color.White, size: Dp = 24.d
 
 @Composable
 fun IconBtn(icon: Ico, label: String, tint: Color = Color.White, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = modifier) { Icon24(icon, label, tint) }
+    Box(modifier.size(48.dp).padding(3.dp).clip(SmallShape).clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) { Icon24(icon, label, tint) }
 }
 
 @Composable
 fun MainButton(text: String, modifier: Modifier = Modifier, color: Color = Pink, enabled: Boolean = true, onClick: () -> Unit) = OnLight {
-    Button(onClick = onClick, modifier = modifier.heightIn(min = 46.dp), enabled = enabled, shape = SmallShape,
-        colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Bg, disabledContainerColor = Track, disabledContentColor = Muted)) {
-        Text(text, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    Row(modifier.heightIn(min = 46.dp).clip(SmallShape).background(if (enabled) color else Track).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 18.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        Text(text, color = if (enabled) Bg else Muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 fun QuietButton(text: String, modifier: Modifier = Modifier, color: Color = Color.White, enabled: Boolean = true,
     icon: Ico? = null, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, modifier = modifier.heightIn(min = 46.dp), enabled = enabled, shape = SmallShape,
-        border = androidx.compose.foundation.BorderStroke(1.dp, Line),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = color, disabledContentColor = Muted)) {
-        if (icon != null) { Icon24(icon, null, color, 18.dp); Spacer(Modifier.width(8.dp)) }
-        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val tint = if (enabled) color else Muted
+    Row(modifier.heightIn(min = 46.dp).clip(SmallShape).border(1.dp, Line, SmallShape).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) { Icon24(icon, null, tint, 18.dp); Spacer(Modifier.width(8.dp)) }
+        Text(text, color = tint, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -296,18 +336,22 @@ fun Menu(open: Boolean, close: () -> Unit, content: @Composable ColumnScope.() -
 
 @Composable
 fun MenuItem(label: String, selected: Boolean = false, color: Color = Color.White, action: () -> Unit) =
-    DropdownMenuItem(text = { Text(label, color = if (selected) Bg else color, fontSize = 16.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal) },
-        onClick = action, modifier = if (selected) Modifier.background(Color.White) else Modifier)
+    Text(label, Modifier.fillMaxWidth().widthIn(min = 112.dp, max = 280.dp).padding(horizontal = 6.dp, vertical = 1.dp).clip(SmallShape).background(if (selected) Color.White else Color.Transparent)
+        .clickable(role = Role.Button, onClick = action).padding(horizontal = 12.dp, vertical = 13.dp), color = if (selected) Bg else color, fontSize = 16.sp,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
 
 /** The app's one dialog style: title, white rule, scrolling content, and buttons split across the bottom. */
 @Composable
 fun Panel(title: String, close: () -> Unit, buttons: List<Pair<String, (() -> Unit)?>> = listOf("Close" to close),
     content: @Composable ColumnScope.() -> Unit) {
-    // The window covers the screen so the panel can make room for the keyboard. Otherwise its buttons end up behind it.
+    // The window covers the screen, so the panel can stay clear of the bars and the keyboard. The body scrolls, and the buttons never move.
+    val bars = LocalScreenBars.current
+    val tallest = (LocalConfiguration.current.screenHeightDp * 0.84f).dp
     Dialog(close, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(Modifier.fillMaxSize().pointerInput(close) { detectTapGestures { close() } }.systemBarsPadding().imePadding().padding(horizontal = 24.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().pointerInput(close) { detectTapGestures { close() } }.windowInsetsPadding(WindowInsets.systemBars.union(bars)).imePadding()
+            .padding(horizontal = 24.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
         // Taps on the panel itself stay here
-        Column(Modifier.widthIn(max = 460.dp).fillMaxWidth().pointerInput(Unit) { detectTapGestures { } }.clip(CardShape).background(Raised).border(1.dp, Line, CardShape)) {
+        Column(Modifier.widthIn(max = 460.dp).fillMaxWidth().heightIn(max = tallest).pointerInput(Unit) { detectTapGestures { } }.clip(CardShape).background(Raised).border(1.dp, Line, CardShape)) {
             Text(title, Modifier.padding(horizontal = 18.dp, vertical = 16.dp), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             Box(Modifier.fillMaxWidth().height(2.dp).background(Color.White))
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(18.dp),
@@ -317,7 +361,7 @@ fun Panel(title: String, close: () -> Unit, buttons: List<Pair<String, (() -> Un
                 Row(Modifier.height(IntrinsicSize.Min)) {
                     buttons.forEachIndexed { i, (label, action) ->
                         if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(Line))
-                        Text(label, Modifier.weight(1f).clickable(enabled = action != null) { action?.invoke() }.padding(vertical = 16.dp, horizontal = 6.dp),
+                        Text(label, Modifier.weight(1f).padding(4.dp).clip(SmallShape).clickable(enabled = action != null) { action?.invoke() }.padding(vertical = 13.dp, horizontal = 4.dp),
                             color = if (action == null) Color(0xFF6A6A75) else Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium,
                             textAlign = TextAlign.Center, maxLines = 1)
                     }

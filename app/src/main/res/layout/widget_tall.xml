@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background"
-    android:layout_width="match_parent" android:layout_height="match_parent">
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/glass_clip_medium" android:clipToOutline="true">
     <include layout="@layout/widget_glass" />
     <LinearLayout android:id="@+id/tap" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
         android:gravity="center_vertical" android:paddingHorizontal="14dp" android:paddingVertical="12dp">

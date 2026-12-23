@@ -199,6 +199,11 @@ private fun ColumnScope.Connections(resumes: Int, changed: () -> Unit, back: () 
         MainButton(if (missing.size == wanted.size) "Connect Health Connect" else "Allow the rest", Modifier.fillMaxWidth(), enabled = available) { connect.launch(wanted) }
         Text("If no permission screen appears, open Health Connect with the button further down and allow FitDash there.", color = Muted, fontSize = 13.sp)
     }
+    if (live && available) {
+        var diagnosing by remember { mutableStateOf(false) }
+        QuietButton("Health Connect Diagnostics", Modifier.fillMaxWidth(), icon = Ico.Info) { diagnosing = true }
+        if (diagnosing) DiagnosticsPanel { diagnosing = false; changed() }
+    }
     Rule()
     ToggleRow("Show Cardio Tracking", "Adds walks, runs and workouts from your Fitbit to the Steps card", cardio) { on ->
         cardio = on
@@ -208,5 +213,5 @@ private fun ColumnScope.Connections(resumes: Int, changed: () -> Unit, back: () 
         if (on && live && available && Health.missing(context, granted.orEmpty()).isNotEmpty()) connect.launch(Health.permissions(context))
     }
     Rule()
-    Text("For Renpho weigh-ins, turn on Health Connect in the Renpho app. You can also type them in under Weight.", color = Muted, fontSize = 13.sp)
+    Text("For smart scale readings, turn on Health Connect in the app your scale uses, or in Google Health if they go there first. Allow body fat as well as weight. The Weight card shows what has arrived.", color = Muted, fontSize = 13.sp)
 }

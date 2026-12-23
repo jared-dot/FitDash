@@ -3,6 +3,7 @@ import datetime, random, sys, time, traceback
 from phone import *
 
 BENCH = 'Flat Barbell Bench Press'
+EXTRAS = ['EZ-Bar Preacher Curl', 'Lateral Raise', 'Cable Crossover', 'Hanging Leg Raise', 'Triceps Pushdown', 'Barbell Shrug', 'Calf Raise', 'Face Pull']
 
 
 def seed():
@@ -15,6 +16,10 @@ def seed():
         for position, (name, group, weight) in enumerate([(BENCH, 'Chest', 145 - week * 1.5), ('Lat Pulldown', 'Back', 130 - week), ('Hack Squat', 'Legs', 230 - week * 3)]):
             for _ in range(3):
                 rows.append(f"('{day}','{name}','{group}',{round(weight / 2.5) * 2.5},{random.randint(6, 10)},'',{position},0,1)")
+    # The last day is a long one, with more than fits on a screen
+    day = today - datetime.timedelta(days=6)
+    for position, name in enumerate(EXTRAS):
+        rows += [f"('{day}','{name}','Arms',40,12,'',{position + 3},0,1)"] * 4
     open('seed.sql', 'w').write('INSERT INTO SetEntry(date,exercise,category,weight,reps,notes,position,superset,done) VALUES\n' + ',\n'.join(rows) + ';')
     adb('push', 'seed.sql', '/sdcard/seed.sql')
     sh(f'am force-stop {PKG}')
@@ -108,6 +113,8 @@ def profile():
 
 
 def history():
+    sh('cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton')
+    time.sleep(4)
     launch()
     up()
     tap('Strength')
@@ -142,12 +149,24 @@ def history():
         expect(not shows('exercises,', False) and shows(' reps)', False), 'tapping a point only selects it')
         shot('07b_point_selected')
         tap(' reps)', exact=False, scroll=False)
-        expect(shows('3 exercises, 9 sets', False) and shows('Viewing', False), 'tapping the strip opens that day and marks the exercise')
+        expect(shows('11 exercises, 41 sets', False) and shows('Viewing', False), 'tapping the strip opens that day and marks the exercise')
         shot('08_graph_day')
+        close = find('Close')
+        expect(close and close[5][3] < bars_top(), f'Close sits above the navigation bar, {close and close[5]} against {bars_top()}')
+        for _ in range(8):
+            sh('input swipe 540 1500 540 700 200')
+        time.sleep(0.8)
+        expect(shows('Face Pull', False), 'a long day scrolls to its last exercise')
+        same = find('Close')
+        expect(same and same[5] == close[5], 'Close stays in place while the day scrolls')
+        shot('08b_graph_day_end')
         tap('Close', scroll=False)
+        expect(not find('Viewing'), 'Close closes it')
     else:
         fail('no graph')
     alive('history')
+    sh('cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural')
+    time.sleep(3)
 
 
 def settings():

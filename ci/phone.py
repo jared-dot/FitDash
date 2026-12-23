@@ -142,6 +142,13 @@ def launch():
     time.sleep(4)
 
 
+def bars_top():
+    """Where the navigation bar starts, in pixels."""
+    size = [int(x) for x in re.findall(r'(\d+)x(\d+)', sh('wm size'))[-1]]
+    bars = re.findall(r'type=navigationBars[^\n]*?frame=\[\d+,(\d+)\]', sh('dumpsys window'))
+    return min([int(b) for b in bars if int(b) > size[1] // 2] or [size[1]])
+
+
 def alive(where):
     if not sh(f'pidof {PKG}').strip():
         fail('the app closed at: ' + where)

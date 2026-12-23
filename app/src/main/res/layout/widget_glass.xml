@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Three see-through layers over whatever wallpaper is behind: a veil whose alpha is the opacity setting, a gloss, and the lit rim -->
+<!-- Three see-through layers over whatever wallpaper is behind: a veil whose alpha is the opacity setting, a gloss, and the lit rim.
+     All three share one corner radius, and none depends on the size the launcher reports. -->
 <merge xmlns:android="http://schemas.android.com/apk/res/android">
     <ImageView android:id="@+id/veil" android:layout_width="match_parent" android:layout_height="match_parent"
         android:scaleType="fitXY" android:importantForAccessibility="no" />
     <ImageView android:id="@+id/sheen" android:layout_width="match_parent" android:layout_height="match_parent"
-        android:scaleType="fitXY" android:src="@drawable/glass_sheen" android:importantForAccessibility="no" />
+        android:scaleType="fitXY" android:importantForAccessibility="no" />
     <ImageView android:id="@+id/rim" android:layout_width="match_parent" android:layout_height="match_parent"
         android:scaleType="fitXY" android:importantForAccessibility="no" />
 </merge>

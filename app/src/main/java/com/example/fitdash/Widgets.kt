@@ -75,8 +75,8 @@ class WidgetWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         try {
             if (prefs(c).getBoolean("live", false) && Health.inBackground(c)) {
                 val dao = database(c).sets()
-                HealthCache.save(c, Health.read(c, targets(prefs(c), latestWeight(dao))))
-                val fresh = bodyUpdates(Health.readBody(c), dao.bodySnapshot())
+                Health.sync(c, "Background")
+                val fresh = bodyUpdates(Health.readBody(c).first, dao.bodySnapshot())
                 if (fresh.isNotEmpty()) dao.saveBody(fresh)
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -101,11 +101,11 @@ object Widgets {
         runCatching { AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c, type)) }.getOrNull() ?: IntArray(0)
     private fun any(c: Context) = kinds.any { ids(c, it.second).isNotEmpty() }
 
-    /** Redraws shortly, folding a burst of changes into one. */
-    fun refresh(c: Context) {
+    /** Redraws shortly, folding a burst of changes into one, or right away with `now`. */
+    fun refresh(c: Context, now: Boolean = false) {
         val app = c.applicationContext
         waiting?.cancel()
-        waiting = scope.launch { delay(250); draw(app) }
+        waiting = scope.launch { if (!now) delay(250); draw(app) }
     }
 
     /** Runs the half-hourly refresh only while there's a widget to refresh. */
@@ -153,6 +153,12 @@ object Widgets {
     fun build(c: Context, kind: Int, size: SizeF, stats: List<Stat>, look: GlassLook, dark: Boolean, taps: Boolean = true): RemoteViews =
         Painter(c, size, look, dark, taps).run { if (kind == ALL) all(stats) else one(kind, stats[kind]) }
 
+    private enum class Glass(val dark: Int, val light: Int, val sheen: Int, val darkRim: Int, val lightRim: Int) {
+        Large(R.drawable.glass_veil_large_dark, R.drawable.glass_veil_large_light, R.drawable.glass_sheen_large, R.drawable.glass_rim_large_dark, R.drawable.glass_rim_large_light),
+        Medium(R.drawable.glass_veil_medium_dark, R.drawable.glass_veil_medium_light, R.drawable.glass_sheen_medium, R.drawable.glass_rim_medium_dark, R.drawable.glass_rim_medium_light),
+        Small(R.drawable.glass_veil_small_dark, R.drawable.glass_veil_small_light, R.drawable.glass_sheen_small, R.drawable.glass_rim_small_dark, R.drawable.glass_rim_small_light)
+    }
+
     /** Sizes here are in dp. */
     private class Painter(val c: Context, val size: SizeF, val look: GlassLook, val dark: Boolean, val taps: Boolean) {
         val scale = c.resources.displayMetrics.density
@@ -160,7 +166,6 @@ object Widgets {
         val font = c.resources.configuration.fontScale
         val ink = if (dark) Color.White else Color(0xFF16161A)
         val soft = ink.copy(alpha = if (dark) .78f else .72f)
-        val radius = c.resources.getDimension(R.dimen.glass_radius)
 
         /** The dashboard's colors, deepened on light glass so they stay readable. */
         fun tone(color: Color) = if (dark) color else when (color) {
@@ -170,10 +175,12 @@ object Widgets {
         }
         fun hue(kind: Int, flag: Flag?) = tone(if (flag == null) accents[kind] else levelColor(flag.level, Orange))
 
-        fun RemoteViews.back(): RemoteViews = apply {
-            setImageViewResource(R.id.veil, if (dark) R.drawable.glass_veil_dark else R.drawable.glass_veil_light)
+        /** The see-through glass: veil, gloss and rim with the same corners, larger on larger widgets. */
+        fun RemoteViews.back(glass: Glass): RemoteViews = apply {
+            setImageViewResource(R.id.veil, if (dark) glass.dark else glass.light)
             setInt(R.id.veil, "setImageAlpha", look.opacity * 255 / 100)
-            setImageViewBitmap(R.id.rim, picture((size.width * scale).toInt(), (size.height * scale).toInt(), density) { glassRim(dark, radius) })
+            setImageViewResource(R.id.sheen, glass.sheen)
+            setImageViewResource(R.id.rim, if (dark) glass.darkRim else glass.lightRim)
         }
 
         /** The dashboard's callout, cut to what fits next to an icon that already says which metric it is. */
@@ -243,7 +250,7 @@ object Widgets {
             val lines = (if (full) 52 else 20) * font
             val ring = minOf(cellW - 4, cellH - lines - 4).coerceIn(30f, 104f)
             return RemoteViews(c.packageName, if (grid) R.layout.widget_grid else R.layout.widget_row).apply {
-                back()
+                back(Glass.Large)
                 listOf(R.id.first, R.id.second).take(if (grid) 2 else 1).forEach { removeAllViews(it) }
                 stats.forEachIndexed { kind, s ->
                     addView(if (grid && kind > 1) R.id.second else R.id.first, RemoteViews(c.packageName, R.layout.widget_cell).apply {
@@ -261,7 +268,7 @@ object Widgets {
             val tall = size.height >= 118
             val color = hue(kind, s.flag)
             return RemoteViews(c.packageName, if (tall) R.layout.widget_tall else R.layout.widget_short).apply {
-                back()
+                back(if (tall) Glass.Medium else Glass.Small)
                 if (tall) {
                     val inner = size.height - 26
                     val notes = s.notes.drop(if (s.badge) 1 else 0).take(if (inner >= 124 * font) 2 else 1)

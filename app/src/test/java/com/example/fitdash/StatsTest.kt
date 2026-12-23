@@ -231,7 +231,54 @@ class StatsTest {
     @Test fun `typed-in weigh-ins beat synced ones`() {
         val saved = listOf(BodyEntry("2026-12-20", 172.0, null, MANUAL), BodyEntry("2026-12-21", 171.0, 18.0, SYNCED))
         val synced = listOf(BodyEntry("2026-12-20", 173.0, 18.0, SYNCED), BodyEntry("2026-12-21", 171.0, 18.0, SYNCED), BodyEntry("2026-12-22", 170.5, 17.9, SYNCED))
-        assertEquals(listOf("2026-12-22"), bodyUpdates(synced, saved).map { it.date })
+        // The typed weight stays, and the scale's body fat fills the gap
+        assertEquals(listOf(BodyEntry("2026-12-20", 172.0, 18.0, MANUAL), synced[2]), bodyUpdates(synced, saved))
+        // A later sync without body fat doesn't erase one that arrived earlier
+        assertEquals(emptyList<BodyEntry>(), bodyUpdates(listOf(BodyEntry("2026-12-21", 171.0, null, SYNCED)), saved))
+    }
+
+    @Test fun `steps come from the app that counted them`() {
+        val zone = java.time.ZoneId.of("America/Toronto")
+        fun at(day: String, time: String) = java.time.LocalDateTime.parse("${day}T$time").atZone(zone).toInstant()
+        fun rec(app: String, from: String, to: String, n: Long, day: String = "2026-12-22", end: String = day) = StepRecord(app, at(day, from), at(end, to), n)
+        // The phone on a desk against a tracker on the wrist
+        val day = listOf(rec("android", "09:00", "09:01", 1), rec("fitbit", "08:00", "09:00", 2000), rec("fitbit", "09:00", "10:00", 3204))
+        val sources = stepsByDay(day, zone)[tuesday]!!
+        assertEquals(mapOf("android" to 1, "fitbit" to 5204), sources)
+        assertEquals(5204 to "fitbit", pickSteps(1, sources)); assertEquals(5204 to "fitbit", pickSteps(0, sources))
+        // Close enough: Health Connect's own total stands
+        assertEquals(5100 to null, pickSteps(5100, sources)); assertEquals(6000 to null, pickSteps(6000, sources)); assertEquals(7 to null, pickSteps(7, emptyMap()))
+        // A daily summary over the same minutes isn't added on top
+        assertEquals(5300, stepTotal(day.filter { it.app == "fitbit" } + rec("fitbit", "00:00", "12:00", 5300)))
+        assertEquals(5204, stepTotal(day.filter { it.app == "fitbit" } + rec("fitbit", "00:00", "12:00", 5000)))
+        // 11 pm to 1 am is half yesterday's. 7 pm in Toronto is already tomorrow in UTC, and still today here
+        assertEquals(mapOf(tuesday to mapOf("a" to 500)), stepsByDay(listOf(rec("a", "19:30", "20:00", 500)), zone))
+        val late = stepsByDay(listOf(rec("a", "23:00", "01:00", 100, "2026-12-21", "2026-12-22")), zone)
+        assertEquals(50, late[tuesday]!!["a"]); assertEquals(50, late[tuesday.minusDays(1)]!!["a"])
+        assertTrue(isPhone("com.android.healthconnect.phone.jd5bdd") && isPhone("android") && !isPhone("com.fitbit.FitbitMobile"))
+        val d = Day(steps = 5204, stepSources = listOf(StepSource("Google Health", 5204, 600), StepSource("This phone", 1, 541)), stepsFrom = "Google Health", stepsCombined = 1)
+        assertTrue(stepsNote(d)!!, "Using Google Health's own count. Health Connect's combined total is only 1," in stepsNote(d)!!)
+        assertNull(stepsNote(d.copy(stepsFrom = null))); assertTrue("Allow the rest" in stepsNote(Day(stepsAllowed = false))!!); assertTrue("No app has sent" in stepsNote(Day())!!); assertTrue("couldn't be read" in stepsNote(Day(steps = 900, stepsFailed = true))!!)
+    }
+
+    @Test fun `sync attempts survive a round trip`() {
+        val good = SyncAttempt(1798000000000, "Opened", true, 1, 1, 42, "Google Health 10261, This phone 1", 10261, "")
+        assertEquals(good, unpackAttempt(packAttempt(good))); assertTrue(good.worked)
+        val bad = SyncAttempt(1798000000000, "Refresh", true, error = "steps: RemoteException\tbinder\ndied")
+        assertEquals(bad.copy(error = "steps: RemoteException binder died"), unpackAttempt(packAttempt(bad))); assertFalse(bad.worked)
+        assertTrue(attemptText(good), "showed 10,261. Aggregate to now 1, whole day 1, 42 records (Google Health 10261, This phone 1)" in attemptText(good))
+        assertNull(unpackAttempt("nonsense"))
+    }
+
+    @Test fun `missing body fat is explained`() {
+        fun reading(value: Double, day: String) = Reading(value, java.time.LocalDateTime.parse("${day}T07:12"), "Renpho Health")
+        val weight = reading(172.0, "2026-12-22")
+        assertNull(fatNote(BodySync(true, true, weight, reading(18.5, "2026-12-20")), tuesday))
+        assertTrue("Renpho Health sent your weight" in fatNote(BodySync(true, true, weight, null), tuesday)!!)
+        assertTrue("isn't sharing body fat" in fatNote(BodySync(true, false, weight, null), tuesday)!!)
+        assertTrue("No weigh-ins" in fatNote(BodySync(true, true, null, null), tuesday)!!)
+        assertEquals("The last body fat reading is 22 days old.", fatNote(BodySync(true, true, weight, reading(18.5, "2026-11-30")), tuesday))
+        assertTrue(readingText(weight).endsWith("7:12 am, from Renpho Health"))
     }
 
     @Test fun `week strip`() {
