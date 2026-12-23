@@ -80,7 +80,3 @@ def guide():
     time.sleep(1)
     expect('>1900<' in sh(f'cat {DATA}/shared_prefs/settings.xml'), 'and skipping leaves them')
     alive('the guide')
-    # The other checks start from an empty app
-    sh(f'pm clear {PKG}')
-    launch()
-    skip_setup()

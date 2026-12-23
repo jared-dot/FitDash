@@ -199,8 +199,8 @@ object DraftQueue {
                 throw e
             } catch (e: IOException) {
                 dao.changeDraft(id) { it.failed(e.message ?: "Something went wrong. Try again.") }
-                // No connection, a refused key or a used-up limit would stop the next one as well
-                if (e !is MealProblem) stopped = true
+                // No connection, a refused key or a used-up limit would stop the next one as well. An answer that couldn't be read wouldn't.
+                if (e is AiProblem && e.kind !in setOf(AiTrouble.UNREADABLE, AiTrouble.REFUSED, AiTrouble.BLIND)) stopped = true
             } finally {
                 working = working - id
             }

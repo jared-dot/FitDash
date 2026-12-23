@@ -160,7 +160,7 @@ private fun ProfileStep(dao: SetDao, profile: BodyProfile, lastWeight: Double?, 
             Text("%,d kcal".format(result.kcal), color = Gold, fontSize = 27.sp, fontWeight = FontWeight.SemiBold)
             Text("Protein ${result.protein} g, carbs ${result.carbs} g, fat ${result.fat} g", color = Color.White, fontSize = 15.sp)
             result.notes.forEach { Text(it, color = Orange, fontSize = 13.sp) }
-            Text("About %,d kcal would keep your weight level. These are estimates from the Mifflin-St Jeor formula, not medical advice, and the weekly check-in adjusts them to how your weight really moves.".format(result.upkeep), color = Muted, fontSize = 13.sp)
+            Text("About %,d kcal would keep your weight level. These are estimates from the Mifflin-St Jeor formula, not medical advice, and the Week check-in suggests changes once it sees how your weight really moves.".format(result.upkeep), color = Muted, fontSize = 13.sp)
             if (own) {
                 Rule()
                 Text("You've set your own: %,d kcal, protein ${t.protein} g, carbs ${t.carbs} g, fat ${t.fat} g. They stay unless you replace them.".format(t.kcal), color = Muted, fontSize = 13.sp)
@@ -176,7 +176,7 @@ private fun Choice(label: String, detail: String?, on: Boolean, pick: () -> Unit
 @Composable
 private fun HealthStep(granted: Set<String>?, available: Boolean, connect: () -> Unit) {
     val context = LocalContext.current
-    Heading("Connect Health Connect", "FitDash reads your steps, sleep, food, weight and workouts from it, and can add the meals and workouts you log here.")
+    Heading("Your health data", "Health Connect is where Android apps share it. FitDash reads your steps, sleep, food, weight and workouts from it, and can add the meals and workouts you log here.")
     Glass {
         val missing = remember(granted) { Health.missing(context, granted.orEmpty()) }
         when {

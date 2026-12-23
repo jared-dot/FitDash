@@ -1,0 +1,61 @@
+# Makes a public GitHub release of what's on main, which is what the app's "Check for Updates" looks for.
+# It only runs when you start it: Actions, Publish release, Run workflow. It publishes the same APK the last build made, not a new one.
+name: Publish release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish it (untick to only see what would be published)
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Releases are made from main. Choose main under Run workflow."
+          exit 1
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Get the APK built from this commit
+        run: |
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=app-debug&per_page=100" --jq "[.artifacts[] | select(.workflow_run.head_sha == \"$GITHUB_SHA\" and (.expired | not))][0].workflow_run.id // empty")
+          if [ -z "$run" ]; then
+            echo "::error::There's no APK for the latest commit yet. Wait for Build APK to finish, or run it again if it's older than 90 days."
+            exit 1
+          fi
+          gh run download "$run" -n app-debug
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          if "$tools/apksigner" verify --print-certs app-debug.apk | grep -q "CN=Android Debug"; then
+            echo "::error::This APK has a throwaway key, so nobody could install it over their copy. See SIGNING.md."
+            exit 1
+          fi
+          version=$("$tools/aapt2" dump badging app-debug.apk | sed -n "s/^package:.* versionName='\([^']*\)'.*/\1/p")
+          [ -n "$version" ] || { echo "::error::The APK doesn't say its version."; exit 1; }
+          mv app-debug.apk "FitDash-$version.apk"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Write the notes
+        run: |
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "::error::v$VERSION is already published. Raise versionName and versionCode in app/build.gradle.kts first."
+            exit 1
+          fi
+          last=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty')
+          if [ -n "$last" ] && git rev-parse -q --verify "$last" > /dev/null; then git log "$last"..HEAD --format='%B'; else git log -1 --format=%b; fi > notes.md
+          { echo "## v$VERSION"; cat notes.md; ls -l "FitDash-$VERSION.apk"; } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish
+        if: inputs.publish
+        run: gh release create "v$VERSION" "FitDash-$VERSION.apk" --target "$GITHUB_SHA" --title "FitDash $VERSION" --notes-file notes.md --latest
