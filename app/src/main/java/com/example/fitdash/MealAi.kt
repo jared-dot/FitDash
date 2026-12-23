@@ -39,31 +39,43 @@ data class MealWeights(val meat: Double? = null, val veg: Double? = null, val sa
 
 object MealPromptBuilder {
     /** The rules, and the exact JSON to answer with. `meal` is null when the app already knows it. `eachAssumes` asks for assumptions per item. */
-    fun build(weights: MealWeights, meal: Meal?, eachAssumes: Boolean = false): String = buildString {
-        appendLine("Look at the attached photo of my meal and estimate its nutrition.")
+    fun build(weights: MealWeights, meal: Meal?, eachAssumes: Boolean = false, photo: Boolean = true): String = buildString {
+        appendLine(if (photo) "Look at the attached photo of my meal and estimate its nutrition." else "I have no photo of this meal. Estimate its nutrition from what I weighed and my note.")
         appendLine()
-        if (weights.known.isEmpty()) appendLine("I didn't weigh anything, so judge every weight from the photo.")
+        append(weighed(weights, photo))
+        appendLine()
+        append(rules(photo, eachAssumes))
+        appendLine()
+        appendLine("Return ONLY valid JSON in exactly this form, with no other text:")
+        append("{" + (if (meal != null) """"meal":"${meal.name}",""" else "") + """"assumptions":"...","items":[${item(eachAssumes)}]}""")
+    }
+
+    /** What went on the scale and what didn't, and the note. */
+    fun weighed(weights: MealWeights, photo: Boolean): String = buildString {
+        if (weights.known.isEmpty()) appendLine("I didn't weigh anything, so judge every weight ${if (photo) "from the photo" else "from my note"}.")
         else {
-            appendLine("I weighed these parts on a kitchen scale, cooked, as they are in the photo:")
+            appendLine("I weighed these parts on a kitchen scale, cooked${if (photo) ", as they are in the photo" else ""}:")
             weights.known.forEach { (part, g) -> appendLine("- ${part.said.replaceFirstChar { it.uppercase() }}: ${fmt(g)} g") }
             appendLine("These weights are exact. Use them instead of judging by eye, even if the photo looks different. If a part has several items, split its weight between them so they add up to exactly that number.")
             val rest = MealPart.entries.filter { it != MealPart.OTHER && it !in weights.known }
-            if (rest.isNotEmpty()) appendLine("I didn't weigh any ${rest.joinToString(" or ") { it.said }}. If you see some, judge its weight from the photo and set its confidence to low or medium.")
+            if (rest.isNotEmpty() && photo) appendLine("I didn't weigh any ${rest.joinToString(" or ") { it.said }}. If you see some, judge its weight from the photo and set its confidence to low or medium.")
         }
         if (weights.note.isNotBlank()) appendLine("My note, which counts over what you see: ${weights.note.trim().replace(Regex("\\s+"), " ")}")
-        appendLine()
+    }
+
+    fun rules(photo: Boolean, eachAssumes: Boolean): String = buildString {
         appendLine("Rules:")
-        appendLine("- List each separate food in the photo as its own item. Don't add food you can't see, unless my note says it's there.")
-        appendLine("- Look for visible fat, skin, breading, frying oil, and how thick or oily the sauce or broth is, and count them.")
+        if (photo) {
+            appendLine("- List each separate food in the photo as its own item. Don't add food you can't see, unless my note says it's there.")
+            appendLine("- Look for visible fat, skin, breading, frying oil, and how thick or oily the sauce or broth is, and count them.")
+        } else appendLine("- List each separate food in my note as its own item, and add nothing that isn't in it.")
         appendLine("- grams is the cooked weight. calories are kcal, and protein, carbs and fat are grams, all for that weight. Calories have to agree with the macros.")
         appendLine(if (eachAssumes) "- assumptions: for each item, under 15 words on what you assumed, such as \"Braised pork shoulder, fat trimmed\"."
             else "- assumptions: one or two short sentences on what you assumed, such as \"Braised pork shoulder, fat trimmed. Broth is thin.\"")
-        appendLine("- If the photo is missing or shows no food, return an empty items list and say why in assumptions.")
-        appendLine()
-        appendLine("Return ONLY valid JSON in exactly this form, with no other text:")
-        val item = """{"name":"","category":"meat|veg|sauce|other","grams":0,"calories":0,"protein":0,"carbs":0,"fat":0,"confidence":"high|medium|low"""" + (if (eachAssumes) ""","assumptions":""""" else "") + "}"
-        append("{" + (if (meal != null) """"meal":"${meal.name}",""" else "") + """"assumptions":"...","items":[$item]}""")
+        appendLine("- If ${if (photo) "the photo is missing or shows" else "my note names"} no food, return an empty items list and say why in assumptions.")
     }
+
+    fun item(eachAssumes: Boolean) = """{"name":"","category":"meat|veg|sauce|other","grams":0,"calories":0,"protein":0,"carbs":0,"fat":0,"confidence":"high|medium|low"""" + (if (eachAssumes) ""","assumptions":""""" else "") + "}"
 
     /** For an answer that couldn't be read. It goes in the same chat, so the photo isn't needed again. */
     fun repair(problem: String): String = "Your last answer couldn't be used: $problem\n" +
@@ -114,10 +126,15 @@ fun jsonIn(text: String): String {
 }
 
 /** Reads an answer in the agreed form. Throws MealProblem rather than filling in anything that's missing. */
-fun readMeal(text: String): MealReading {
+fun readMeal(text: String): MealReading = readMealObject(mealObject(text))
+
+fun mealObject(text: String): JSONObject {
     // Some chat apps turn straight quotes into curly ones when copying
     val body = jsonIn(if ('"' in text) text else text.replace('“', '"').replace('”', '"'))
-    val o = try { JSONObject(body) } catch (e: Exception) { throw MealProblem("The JSON has a mistake in it, such as a missing comma or quote.") }
+    return try { JSONObject(body) } catch (e: Exception) { throw MealProblem("The JSON has a mistake in it, such as a missing comma or quote.") }
+}
+
+fun readMealObject(o: JSONObject): MealReading {
     val list = o.optJSONArray("items") ?: throw MealProblem("It has no \"items\" list.")
     val said = o.optString("assumptions").trim().take(300)
     if (list.length() == 0) throw MealProblem("No food was found in the photo." + if (said.isEmpty()) "" else " It said: $said")
@@ -136,7 +153,9 @@ fun readMeal(text: String): MealReading {
         val macros = Macros(number("calories"), number("protein"), number("carbs"), number("fat"))
         if (grams <= 0) throw MealProblem("$name has no weight.")
         if (macros.kcal == 0.0 && macros.fromMacros > 20) throw MealProblem("$name has macros but no calories.")
-        MealItem(i, name, partOf(x.optString("category")), grams, macros, when (x.optString("confidence").lowercase()) { "high" -> Confidence.High; "low" -> Confidence.Low; else -> Confidence.Medium }, x.optString("assumptions").trim().take(160))
+        MealItem(i, name, partOf(x.optString("category")), grams, macros, when (x.optString("confidence").lowercase()) { "high" -> Confidence.High; "low" -> Confidence.Low; else -> Confidence.Medium }, x.optString("assumptions").trim().take(160),
+            // Only this app writes "weighed", for meals waiting to be checked
+            guessed = !x.optBoolean("weighed"))
     }
     return MealReading(items, Meal.entries.firstOrNull { it.name.equals(o.optString("meal").trim(), ignoreCase = true) || it.name.dropLast(1).equals(o.optString("meal").trim(), ignoreCase = true) }, said)
 }
@@ -156,9 +175,16 @@ fun holdToScale(reading: MealReading, weights: MealWeights): MealReading {
         val sum = sums.getValue(item.part)
         (if (abs(sum - weighed) < 0.5) item else item.withGrams(item.grams * weighed / sum)).copy(guessed = false)
     }
-    val missing = weights.known.filter { it.key !in sums }.map { (part, g) -> "Your ${fmt(g)} g of ${part.said} isn't in the answer. Add it by hand, or try again." }
-    return reading.copy(items = items, warnings = reading.warnings + missing)
+    return reading.copy(items = items, warnings = reading.warnings + missingParts(items, weights))
 }
+
+fun missingParts(items: List<MealItem>, weights: MealWeights): List<String> =
+    weights.known.filter { (part, _) -> items.none { it.part == part } }.map { (part, g) -> "Your ${fmt(g)} g of ${part.said} isn't in the answer. Add it by hand, or try again." }
+
+/** The items in the same form an answer comes in, so a meal can be put aside and read again. */
+fun mealJson(items: List<MealItem>, assumptions: String): String = JSONObject().put("assumptions", assumptions).put("items", JSONArray(items.map { x ->
+    JSONObject().put("name", x.name).put("category", x.part.key).put("grams", x.grams).put("calories", x.macros.kcal).put("protein", x.macros.protein).put("carbs", x.macros.carbs).put("fat", x.macros.fat)
+        .put("confidence", x.confidence.name.lowercase()).put("assumptions", x.assumptions).put("weighed", !x.guessed) })).toString()
 
 fun mealTotal(items: List<MealItem>): Macros = items.map { it.macros }.total()
 
@@ -216,7 +242,7 @@ object MealScan {
         job = scope.launch {
             try {
                 val image = withContext(Dispatchers.IO) { Base64.encodeToString(MealPhoto.file(app).readBytes(), Base64.NO_WRAP) }
-                reading = holdToScale(askAbout(key, image, weights), weights)
+                reading = holdToScale(askAboutMeal(key, image, weights), weights)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {
@@ -227,17 +253,17 @@ object MealScan {
         }
     }
 
-    /** The second model is asked when the first can't be reached or its answer can't be read. */
-    private suspend fun askAbout(key: String, image: String, weights: MealWeights): MealReading {
-        val prompt = MealPromptBuilder.build(weights, null, eachAssumes = true)
-        val first = Coach.ask(key, prompt, image, mealSchema(), mealModels)
-        return try { readMeal(first) } catch (e: MealProblem) {
-            if (e.message.orEmpty().startsWith("No food")) throw e
-            readMeal(Coach.ask(key, prompt, image, mealSchema(), mealModels.drop(1)))
-        }
-    }
-
     fun clear() { job?.cancel(); running = false; error = null; reading = null }
+}
+
+/** The second model is asked when the first can't be reached or its answer can't be read. Without an image, the note and weights have to do. */
+suspend fun askAboutMeal(key: String, image: String?, weights: MealWeights): MealReading {
+    val prompt = MealPromptBuilder.build(weights, null, eachAssumes = true, photo = image != null)
+    val first = Coach.ask(key, prompt, image, mealSchema(), mealModels)
+    return try { readMeal(first) } catch (e: MealProblem) {
+        if (e.message.orEmpty().startsWith("No food")) throw e
+        readMeal(Coach.ask(key, prompt, image, mealSchema(), mealModels.drop(1)))
+    }
 }
 
 fun Macros.short() = "${kcal.roundToInt()} kcal, P ${protein.roundToInt()} g, C ${carbs.roundToInt()} g, F ${fat.roundToInt()} g"

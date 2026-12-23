@@ -166,6 +166,8 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
         StatCard("Nutrition", "%,d / %,d kcal".format(d.kcal, t.kcal), if (d.logStreak == 0) "No logging streak" else "${d.logStreak}-day logging streak",
             Gold, 4f * ratio, Glyph.Flame, nutritionFlag(d, t, minute), open == 3, spots[3], { toggle(3) }) {
             MainButton("Open Food Diary", Modifier.fillMaxWidth(), onClick = go.food)
+            val pending by remember { database(context).food().draftCount() }.collectAsState(0)
+            if (pending > 0) Text(if (pending == 1) "1 meal is waiting for an estimate and isn't counted yet." else "$pending meals are waiting for an estimate and aren't counted yet.", color = Gold, fontSize = 13.sp)
             GaugeWindow("Protein window", proteinGauge(d.protein, t.protein, d.kcal, t.kcal), Gold)
             Macro("Carbs", d.carbs, t.carbs, Teal)
             Macro("Fat", d.fat, t.fat, Violet)

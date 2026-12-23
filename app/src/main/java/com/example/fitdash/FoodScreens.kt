@@ -69,7 +69,7 @@ private fun SourceBadges(f: FoodItem) = Row(horizontalArrangement = Arrangement.
 
 private fun kcalText(x: Double) = "%,d".format(x.roundToInt())
 
-private enum class FoodPage { Diary, Add, Scan, Paste }
+private enum class FoodPage { Diary, Add, Scan, Paste, Queue, Draft }
 
 /** The food diary and everything reached from it. `health` is the day as Health Connect reported it, without the diary. */
 @Composable
@@ -88,6 +88,13 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, hasKey: Boolean, bac
     val saved by remember { dao.recipes() }.collectAsState(emptyList())
     val parts by remember { dao.ingredients() }.collectAsState(emptyList())
     val recipes = remember(saved, parts) { val by = parts.groupBy { it.recipeId }; saved.map { Recipe(it, by[it.id].orEmpty()) } }
+    val drafts by remember { dao.drafts() }.collectAsState(null)
+    var draftId by rememberSaveable { mutableLongStateOf(0L) }
+    // A draft opens from the queue or straight from the diary, and closes to where it was opened
+    var fromQueue by rememberSaveable { mutableStateOf(false) }
+    val waiting = drafts.orEmpty()
+    fun open(d: MealDraft, queue: Boolean) { draftId = d.id; fromQueue = queue; page = FoodPage.Draft }
+    LaunchedEffect(Unit) { DraftPhotos.tidy(context) }
     val diary = { page = FoodPage.Diary }
     if (page != FoodPage.Diary) BackHandler(onBack = diary)
     fun log(food: FoodItem, amount: Double, unit: FoodUnit, into: Meal) = scope.launch {
@@ -96,8 +103,15 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, hasKey: Boolean, bac
     }
     when (page) {
         FoodPage.Add -> { AddFoodScreen(dao, foods, recipes, hasKey, "Add Food", dayTitle(date), meal, { meal = it }, iso, { page = FoodPage.Scan }, { page = FoodPage.Paste }, diary) { f, a, u -> log(f, a, u, meal) }; return }
-        FoodPage.Scan -> { ScanMealScreen(dao, iso, meal, hasKey, { page = FoodPage.Paste }, diary); return }
+        FoodPage.Scan -> { ScanMealScreen(dao, iso, meal, hasKey, { page = FoodPage.Paste }, diary, diary); return }
         FoodPage.Paste -> { PasteMealScreen(dao, iso, meal, diary); return }
+        FoodPage.Queue -> { QueueScreen(dao, waiting, hasKey, { open(it, true) }, diary); return }
+        FoodPage.Draft -> {
+            val close = { page = if (fromQueue && waiting.size > 1) FoodPage.Queue else FoodPage.Diary }
+            // Nothing to show for a moment while the list loads
+            waiting.firstOrNull { it.id == draftId }?.let { d -> key(d.id) { DraftScreen(dao, d, hasKey, close) } } ?: LaunchedEffect(drafts) { if (drafts != null) close() }
+            return
+        }
         FoodPage.Diary -> {}
     }
 
@@ -118,6 +132,7 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, hasKey: Boolean, bac
                     MenuItem("Copy Yesterday") { menu = false; scope.launch { copyFrom(dao.entriesSince(before).filter { it.date == before }, null, "The day before") } }
                     MenuItem("Scan Meal (AI)") { menu = false; page = FoodPage.Scan }
                     MenuItem("Paste AI Log") { menu = false; page = FoodPage.Paste }
+                    if (waiting.isNotEmpty()) MenuItem("Pending Queue (${waiting.size})") { menu = false; page = FoodPage.Queue }
                 }
             }
         }
@@ -131,10 +146,12 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, hasKey: Boolean, bac
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val reported = healthOn(health, date, today)
             val local = if (entries.isEmpty()) null else entries.map { it.macros }.total().let { DayFood(iso, it.kcal, it.protein, it.carbs, it.fat, entries.size) }
-            TotalsCard(nutritionOn(local, reported), reported, t, live)
+            val here = waiting.filter { it.date == iso }
+            TotalsCard(nutritionOn(local, reported), reported, t, live, here.size)
+            if (waiting.isNotEmpty()) QueueCard(waiting) { page = FoodPage.Queue }
             Meal.entries.forEach { m ->
                 val mine = entries.filter { it.meal == m }
-                MealCard(m, mine, { editing = it }, { meal = m; page = FoodPage.Add },
+                MealCard(m, mine, here.filter { it.meal == m }, { open(it, false) }, { editing = it }, { meal = m; page = FoodPage.Add },
                     { scope.launch { copyFrom(dao.entriesOf(before, m), m, "$m the day before") } }, { copying = m },
                     { scope.launch { dao.saveRecipe(SavedRecipe(name = mine.sortedByDescending { it.kcal }.take(2).joinToString(" and ") { it.name }), mine.map { e ->
                         RecipeIngredient(recipeId = 0, position = 0, foodId = e.foodId, name = e.name, amountText = e.amountText, grams = e.grams, kcal = e.kcal, protein = e.protein, carbs = e.carbs, fat = e.fat) })
@@ -155,7 +172,7 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, hasKey: Boolean, bac
 }
 
 @Composable
-private fun TotalsCard(day: DayNutrition, reported: Macros?, t: Targets, live: Boolean) {
+private fun TotalsCard(day: DayNutrition, reported: Macros?, t: Targets, live: Boolean, pending: Int) {
     val m = day.macros
     val left = t.kcal - m.kcal.roundToInt()
     val other = if (live) "Health Connect" else "Sample data"
@@ -173,6 +190,7 @@ private fun TotalsCard(day: DayNutrition, reported: Macros?, t: Targets, live: B
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MacroColumn("Protein", m.protein, t.protein, Pink, Modifier.weight(1f)); MacroColumn("Carbs", m.carbs, t.carbs, Teal, Modifier.weight(1f)); MacroColumn("Fat", m.fat, t.fat, Violet, Modifier.weight(1f))
         }
+        if (pending > 0) Text(if (pending == 1) "1 pending meal isn't counted yet." else "$pending pending meals aren't counted yet.", color = Gold, fontSize = 13.sp)
         val also = reported?.kcal?.roundToInt() ?: 0
         if (day.fromFitDash && also > 0) Text("$other also has %,d kcal for this day. Only your FitDash entries are counted.".format(also), color = Muted, fontSize = 13.sp)
         else if (!day.fromFitDash && also > 0) Text("From $other. Once you add a food here, this day counts only what's in FitDash.", color = Muted, fontSize = 13.sp)
@@ -193,7 +211,7 @@ private fun MacroColumn(label: String, grams: Double, goal: Int, color: Color, m
 }
 
 @Composable
-private fun MealCard(meal: Meal, entries: List<FoodLogEntry>, tap: (FoodLogEntry) -> Unit, add: () -> Unit, yesterday: () -> Unit, copy: () -> Unit, saveRecipe: () -> Unit) {
+private fun MealCard(meal: Meal, entries: List<FoodLogEntry>, drafts: List<MealDraft>, open: (MealDraft) -> Unit, tap: (FoodLogEntry) -> Unit, add: () -> Unit, yesterday: () -> Unit, copy: () -> Unit, saveRecipe: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().glassCard()) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -219,6 +237,7 @@ private fun MealCard(meal: Meal, entries: List<FoodLogEntry>, tap: (FoodLogEntry
                 Text(kcalText(e.kcal), color = Color.White, fontSize = 15.sp)
             }
         }
+        drafts.forEach { d -> Rule(); DraftRow(d) { open(d) } }
         Rule()
         Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = add).padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon24(Ico.Plus, null, Pink, 18.dp)

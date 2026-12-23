@@ -215,7 +215,7 @@ suspend fun latestWeight(dao: SetDao): Double? = timeline(dao.bodySnapshot(), da
 @Database(
     entities = [SetEntry::class, Exercise::class, Routine::class, RoutineDay::class, RoutineExercise::class, BodyEntry::class,
         BodyScan::class, BodyProfile::class, ExerciseMapping::class, ExerciseAlias::class, MergeChoice::class,
-        FoodItem::class, FoodLogEntry::class, SavedRecipe::class, RecipeIngredient::class,
+        FoodItem::class, FoodLogEntry::class, SavedRecipe::class, RecipeIngredient::class, MealDraft::class,
         WorkoutDetail::class, PastActivity::class, HealthWrite::class, ImportedRecord::class, ImportRun::class],
     version = 7, exportSchema = false
 )

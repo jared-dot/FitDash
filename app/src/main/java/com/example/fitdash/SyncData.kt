@@ -63,6 +63,8 @@ val syncTables = listOf(
     "CREATE TABLE IF NOT EXISTS `WorkoutDetail` (`date` TEXT NOT NULL, `start` INTEGER, `end` INTEGER, `rpe` REAL, `notes` TEXT NOT NULL, `finished` INTEGER NOT NULL, PRIMARY KEY(`date`))",
     "CREATE TABLE IF NOT EXISTS `PastActivity` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `date` TEXT NOT NULL, `name` TEXT NOT NULL, `start` INTEGER, `minutes` INTEGER NOT NULL, `kcal` REAL, " +
         "`notes` TEXT NOT NULL, `app` TEXT NOT NULL, `run` INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS `MealDraft` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `date` TEXT NOT NULL, `meal` TEXT NOT NULL, `photo` TEXT, `meatGrams` REAL, `vegGrams` REAL, `sauceGrams` REAL, " +
+        "`note` TEXT NOT NULL, `status` TEXT NOT NULL, `answer` TEXT, `source` TEXT, `error` TEXT, `createdAt` INTEGER NOT NULL, `loggedAt` INTEGER)",
     "CREATE TABLE IF NOT EXISTS `HealthWrite` (`id` TEXT NOT NULL, `kind` TEXT NOT NULL, `date` TEXT NOT NULL, `content` TEXT NOT NULL, `at` INTEGER NOT NULL, PRIMARY KEY(`id`))",
     "CREATE TABLE IF NOT EXISTS `ImportedRecord` (`id` TEXT NOT NULL, `run` INTEGER NOT NULL, PRIMARY KEY(`id`))",
     "CREATE TABLE IF NOT EXISTS `ImportRun` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `at` INTEGER NOT NULL, `label` TEXT NOT NULL, `summary` TEXT NOT NULL, `undo` TEXT NOT NULL)")

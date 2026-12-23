@@ -173,6 +173,29 @@ interface FoodDao {
         if (recipe != null) saveRecipe(recipe, ingredients)
     }
 
+    // Meals waiting for an estimate. None of these queries feed a day's totals.
+    @Query("SELECT * FROM MealDraft WHERE status != 'LOGGED' ORDER BY date DESC, createdAt DESC") fun drafts(): Flow<List<MealDraft>>
+    @Query("SELECT COUNT(*) FROM MealDraft WHERE status != 'LOGGED'") fun draftCount(): Flow<Int>
+    @Query("SELECT * FROM MealDraft WHERE id = :id") suspend fun draft(id: Long): MealDraft?
+    @Query("SELECT photo FROM MealDraft WHERE photo IS NOT NULL") suspend fun draftPhotos(): List<String>
+    @Insert suspend fun addDraft(draft: MealDraft): Long
+    @Update suspend fun updateDraft(draft: MealDraft)
+    @Query("DELETE FROM MealDraft WHERE id = :id") suspend fun deleteDraft(id: Long)
+    @Query("DELETE FROM MealDraft WHERE status = 'LOGGED' AND loggedAt < :before") suspend fun dropLogged(before: Long)
+
+    /** Works on the draft as it is now, so an answer that arrives late can't undo what happened meanwhile. */
+    @Transaction
+    suspend fun changeDraft(id: Long, change: (MealDraft) -> MealDraft): MealDraft? = draft(id)?.let { old -> change(old).also { if (it != old) updateDraft(it) } }
+
+    /** Moves a checked draft into the diary. False if it's gone or was logged already, so a double tap can't log it twice. */
+    @Transaction
+    suspend fun logDraft(id: Long, items: List<MealItem>, meal: Meal, recipe: SavedRecipe?, now: Long): Boolean {
+        val d = draft(id)?.takeIf { it.status == DraftStatus.PARSED } ?: return false
+        logMeal(draftEntries(d, items, meal), recipe, mealIngredients(items))
+        updateDraft(d.copy(meal = meal).logged(now))
+        return true
+    }
+
     @Transaction
     suspend fun saveRecipe(recipe: SavedRecipe, ingredients: List<RecipeIngredient>): Long {
         val id = if (recipe.id == 0L) addRecipe(recipe) else recipe.id.also { updateRecipe(recipe); clearIngredients(it) }

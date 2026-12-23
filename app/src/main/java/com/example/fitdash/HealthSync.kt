@@ -250,12 +250,13 @@ object HealthSync {
 
     private suspend fun ownIds(client: HealthConnectClient, kind: SyncKind, since: Instant, own: String): List<String> {
         val ids = mutableListOf<String>()
-        suspend fun <T : Record> page(type: KClass<T>, token: String?) = client.readRecords(ReadRecordsRequest(type, TimeRangeFilter.after(since), setOf(DataOrigin(own)), pageSize = 1000, pageToken = token))
+        suspend fun <T : Record> page(type: KClass<T>, token: String?): Pair<List<String>, String?> =
+            client.readRecords(ReadRecordsRequest(type, TimeRangeFilter.after(since), setOf(DataOrigin(own)), pageSize = 1000, pageToken = token)).let { r -> r.records.mapNotNull { it.metadata.clientRecordId } to r.pageToken }
         var next: String? = null
         do {
             val page = if (kind == SyncKind.FOOD) page(NutritionRecord::class, next) else page(ExerciseSessionRecord::class, next)
-            ids += page.records.mapNotNull { it.metadata.clientRecordId }
-            next = page.pageToken
+            ids += page.first
+            next = page.second
         } while (!next.isNullOrEmpty())
         return ids
     }
