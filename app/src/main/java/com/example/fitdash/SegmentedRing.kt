@@ -19,24 +19,25 @@ import androidx.compose.ui.unit.dp
 
 enum class Glyph { Heart, Bolt, Eye, Flame, Scale }
 
-/** progress is 0..4: whole numbers are filled segments. `alert` tints the icon and adds a "!" badge. */
+/** progress counts filled segments, out of `segments`. `alert` tints the icon and adds a "!" badge. */
 @Composable
-fun SegmentedRing(progress: Float, color: Color, glyph: Glyph, label: String, alert: Boolean = false) {
+fun SegmentedRing(progress: Float, color: Color, glyph: Glyph, label: String, alert: Boolean = false, segments: Int = 4) {
     Canvas(Modifier.size(88.dp).semantics {
-        contentDescription = "$label, ${"%.1f".format(progress)} of 4 segments"
-    }) { ring(progress, color, glyph, alert, if (alert) color else Color.White, Track, CardBg) }
+        contentDescription = "$label, ${"%.1f".format(progress)} of $segments segments"
+    }) { ring(progress, color, glyph, alert, if (alert) color else Color.White, Track, CardBg, segments) }
 }
 
 /** Shared by the dashboard and the widgets. `around` is what shows between the badge and the ring, or null to cut it out. */
-fun DrawScope.ring(progress: Float, color: Color, glyph: Glyph, alert: Boolean, ink: Color, track: Color, around: Color?) {
+fun DrawScope.ring(progress: Float, color: Color, glyph: Glyph, alert: Boolean, ink: Color, track: Color, around: Color?, segments: Int = 4) {
     val w = size.width * 0.092f
     val arc = Size(size.width - w, size.height - w)
     val origin = Offset(w / 2, w / 2)
-    repeat(4) { i ->
-        val start = -90f + i * 90f + 4f
-        drawArc(track, start, 82f, false, origin, arc, style = Stroke(w))
+    val sweep = 360f / segments - 8f
+    repeat(segments) { i ->
+        val start = -90f + i * 360f / segments + 4f
+        drawArc(track, start, sweep, false, origin, arc, style = Stroke(w))
         val fill = (progress - i).coerceIn(0f, 1f)
-        if (fill > 0f) drawArc(color, start, 82f * fill, false, origin, arc, style = Stroke(w))
+        if (fill > 0f) drawArc(color, start, sweep * fill, false, origin, arc, style = Stroke(w))
     }
     val u = size.width / 68f
     fun x(v: Float) = v * u

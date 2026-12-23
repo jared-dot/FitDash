@@ -102,8 +102,8 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
 
         SectionBar("Fitness")
         StatCard("Strength", "${s.weekSessions}/${t.gym} workouts this week",
-            if (s.ranked) "${s.rank} • Level ${s.level}/4" else s.rank,
-            Pink, s.progress, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, open == 0, spots[0], { toggle(0) }, go.log, always = { if (resting) WorkoutWindow(Modifier.padding(top = 14.dp)) }, info = { standards = true }) {
+            if (s.ranked) "${s.rank} • Level ${s.level}/$topTier" else s.rank,
+            Pink, s.progress, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, open == 0, spots[0], { toggle(0) }, go.log, always = { if (resting) WorkoutWindow(Modifier.padding(top = 14.dp)) }, info = { standards = true }, segments = topTier) {
             if (!resting) WeekWindow(remember(sets, t, today) { weekStrip(sets, t.gym, today) })
             Text(s.pr, color = Color.White, fontSize = 14.sp)
             Text(if (s.ranked) s.basis + if (s.unmapped.isEmpty()) "." else ". ${s.unmapped.size} exercise${if (s.unmapped.size == 1) " isn't" else "s aren't"} matched to a lift yet."
@@ -359,7 +359,7 @@ private fun Macro(label: String, grams: Int, goal: Int, color: Color) {
 @Composable
 private fun StatCard(
     title: String, line1: String, line2: String, accent: Color, progress: Float, glyph: Glyph, flag: Flag?,
-    selected: Boolean, spot: BringIntoViewRequester, onTap: () -> Unit, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {}, info: (() -> Unit)? = null,
+    selected: Boolean, spot: BringIntoViewRequester, onTap: () -> Unit, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {}, info: (() -> Unit)? = null, segments: Int = 4,
     detail: @Composable ColumnScope.() -> Unit
 ) {
     Column(Modifier.bringIntoViewRequester(spot).fillMaxWidth().card(selected).combinedClickable(onClick = onTap, onDoubleClick = onDoubleTap).padding(horizontal = 18.dp, vertical = 20.dp)) {
@@ -376,7 +376,7 @@ private fun StatCard(
                 }
             }
             // The title keeps the card's own color, and the ring carries the warning
-            SegmentedRing(progress, if (flag == null) accent else levelColor(flag.level, accent), glyph, title, alert = flag != null)
+            SegmentedRing(progress, if (flag == null) accent else levelColor(flag.level, accent), glyph, title, alert = flag != null, segments = segments)
         }
         always()
         AnimatedVisibility(selected) {

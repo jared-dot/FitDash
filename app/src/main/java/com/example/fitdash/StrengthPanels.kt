@@ -27,14 +27,14 @@ fun StandardsPanel(dao: SetDao, sets: List<SetEntry>, s: Strength, me: Me, close
     val toCheck = s.unmapped.size + rememberIdeas(dao, sets).size
     Panel("Strength Standards", close) {
         Column {
-            Text(if (s.ranked) "${s.rank}, level ${s.level} of 4" else "No level yet", color = Pink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (s.ranked) "${s.rank}, level ${s.level} of $topTier" else "No level yet", color = Pink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
             Text(if (s.ranked) "${s.basis} at %.1f lbs bodyweight. The level is their average.".format(s.bodyweight)
                 else "Log a bench, incline bench, squat, deadlift or RDL, pulldown or row, or overhead press to get a level.", color = Muted, fontSize = 13.sp)
         }
         QuietButton(if (toCheck == 0) "Exercise Mapping" else "Exercise Mapping ($toCheck to check)", Modifier.fillMaxWidth(), icon = Ico.Link) { mapping = true }
         Core.entries.forEach { core -> Rule(); LiftBlock(core, s.lifts.firstOrNull { it.core == core }, s.secondary[core], s.bodyweight, s.female) }
         Rule()
-        Text("Every number here is an estimated 1RM (e1RM), from your best primary set in the last 90 days of training that lift. Up to 9 reps it's Epley, weight × (1 + reps ÷ 30). From 10 it's the average of Epley and Wathan, marked down up to 6% because both run high on long sets. ± is the usual miss: about 5% on short sets and 9% from 10 reps. Ratios follow Strength Level's published standards for " +
+        Text("Every number here is an estimated 1RM (e1RM), from your best primary set in the last 90 days of training that lift. Up to 9 reps it's Epley, weight × (1 + reps ÷ 30). From 10 it's the average of Epley and Wathan, marked down up to 6% because both run high on long sets. ± is the usual miss: about 5% on short sets and 9% from 10 reps. Tiers follow Strength Level's published standards for " +
             (if (s.female) "women" else "men") + ", rounded. " + (if (me.profile.sex == null) "Set your sex under Body Profile in Settings if that's not right." else "Treat them as a guide."), color = Muted, fontSize = 12.sp)
         Text(SAME_WAY_NOTE, color = Muted, fontSize = 12.sp)
     }
@@ -53,16 +53,17 @@ private fun LiftBlock(core: Core, lift: LiftLevel?, secondary: SetEntry?, bodywe
             Text("From ${fmt(lift.set.weight)} lbs × ${lift.set.reps} on ${plainName(lift.set.exercise)}, ${dayTitle(LocalDate.parse(lift.set.date))}", color = Muted, fontSize = 13.sp)
             if (lift.set.rough) Text("Wider error bar, because it's from 10 or more reps.", color = Gold, fontSize = 12.sp)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            (0..3).forEach { i ->
-                val target = tierTarget(core, i + 1, variant, bodyweight, female)
-                val reached = lift != null && lift.level > i
-                val next = lift != null && lift.level == i
-                Column(Modifier.weight(1f).clip(SmallShape).background(if (reached) Pink.copy(alpha = 0.2f) else CardBg)
-                    .border(1.dp, if (next) Pink else Line, SmallShape).padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(tiers[i + 1], color = if (reached || next) Pink else Muted, fontSize = 10.sp, maxLines = 1)
-                    Text("%.0f".format(target), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("%.2f×".format(target / bodyweight), color = Muted, fontSize = 11.sp)
+        // One row per tier, so all five fit on a narrow phone and with large text
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            (1..topTier).forEach { tier ->
+                val target = tierTarget(core, tier, variant, bodyweight, female)
+                val reached = lift != null && lift.level >= tier
+                val next = lift != null && lift.level == tier - 1
+                Row(Modifier.fillMaxWidth().clip(SmallShape).background(if (reached) Pink.copy(alpha = 0.2f) else CardBg)
+                    .border(1.dp, if (next) Pink else Line, SmallShape).padding(horizontal = 11.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(tiers[tier], Modifier.weight(1f), color = if (reached || next) Pink else Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("%.2f×".format(target / bodyweight), color = Muted, fontSize = 12.sp)
+                    Text("%.0f lbs".format(target), Modifier.widthIn(min = 72.dp), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
                 }
             }
         }

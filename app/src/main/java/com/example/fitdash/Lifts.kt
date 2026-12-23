@@ -11,20 +11,21 @@ private fun presses(barbell: String) = listOf(Variant("barbell", barbell, 1.0), 
     Variant("db", "Dumbbells, weight per hand", 1.8))
 
 /**
- * The six lifts the level is built from, with bodyweight multiples for Beginner, Novice, Intermediate and Advanced.
+ * The six lifts the level is built from, with bodyweight multiples for Beginner, Novice, Intermediate, Advanced and Elite.
  * Bench, squat, deadlift and overhead press follow Strength Level's ratios. Incline and pulls are scaled from its pound
- * tables. Factors for machines sit on the cautious side of the same tables.
+ * tables. Elite comes from those pound tables, at 150 to 170 lb
+ * for men and 140 lb for women, to the nearest 0.05. Factors for machines sit on the cautious side of the same tables.
  */
 enum class Core(val label: String, val men: List<Double>, val women: List<Double>, val variants: List<Variant>) {
-    BENCH("Bench Press", listOf(0.5, 0.75, 1.25, 1.75), listOf(0.25, 0.5, 0.75, 1.0), presses("Barbell")),
-    INCLINE_BENCH("Incline Bench", listOf(0.45, 0.65, 1.1, 1.55), listOf(0.2, 0.4, 0.65, 0.85), presses("Barbell")),
-    SQUAT_HACK("Squat / Hack Squat", listOf(0.75, 1.25, 1.5, 2.25), listOf(0.5, 0.75, 1.25, 1.5),
+    BENCH("Bench Press", listOf(0.5, 0.75, 1.25, 1.75, 2.0), listOf(0.25, 0.5, 0.75, 1.0, 1.45), presses("Barbell")),
+    INCLINE_BENCH("Incline Bench", listOf(0.45, 0.65, 1.1, 1.55, 1.75), listOf(0.2, 0.4, 0.65, 0.85, 1.25), presses("Barbell")),
+    SQUAT_HACK("Squat / Hack Squat", listOf(0.75, 1.25, 1.5, 2.25, 2.75), listOf(0.5, 0.75, 1.25, 1.5, 2.1),
         listOf(Variant("barbell", "Barbell squat", 1.0), Variant("hack", "Hack squat or squat machine", 0.8), Variant("smith", "Smith machine squat", 0.9))),
-    HINGE_RDL("Deadlift / RDL", listOf(1.0, 1.5, 2.0, 2.5), listOf(0.5, 1.0, 1.25, 1.75),
+    HINGE_RDL("Deadlift / RDL", listOf(1.0, 1.5, 2.0, 2.5, 3.0), listOf(0.5, 1.0, 1.25, 1.75, 2.4),
         listOf(Variant("deadlift", "Deadlift", 1.0), Variant("rdl", "Romanian deadlift", 1.2), Variant("smith_rdl", "Smith machine RDL", 1.05), Variant("db", "Dumbbells, weight per hand", 1.8))),
-    PULL_ROW("Pulldown / Row", listOf(0.45, 0.65, 1.05, 1.45), listOf(0.3, 0.5, 0.7, 0.9),
+    PULL_ROW("Pulldown / Row", listOf(0.45, 0.65, 1.05, 1.45, 1.75), listOf(0.3, 0.5, 0.7, 0.9, 1.25),
         listOf(Variant("cable", "Lat pulldown or cable row", 1.0), Variant("barbell", "Barbell row", 1.0), Variant("machine", "Machine or Smith row", 0.9), Variant("db", "Dumbbell row, weight per hand", 1.5))),
-    OHP("Overhead Press", listOf(0.35, 0.55, 0.8, 1.1), listOf(0.2, 0.35, 0.5, 0.75), presses("Barbell"));
+    OHP("Overhead Press", listOf(0.35, 0.55, 0.8, 1.1, 1.35), listOf(0.2, 0.35, 0.5, 0.75, 0.95), presses("Barbell"));
 
     fun variant(id: String) = variants.firstOrNull { it.id == id } ?: variants.first()
     fun ratios(female: Boolean) = if (female) women else men
@@ -36,7 +37,9 @@ const val UNSURE = "UNSURE"
 const val BY_YOU = "You"
 const val BY_RULE = "Auto"
 const val BY_GEMINI = "Gemini"
-val tiers = listOf("Untrained", "Beginner", "Novice", "Intermediate", "Advanced")
+/** "Untrained" is below the first of the five tiers. Without a primary lift to rate there's no tier at all. */
+val tiers = listOf("Untrained", "Beginner", "Novice", "Intermediate", "Advanced", "Elite")
+val topTier = tiers.lastIndex
 
 /** What an exercise counts as. `core` is null for exercises that aren't part of the level, such as curls. */
 data class Match(val core: Core?, val variant: Variant?, val source: String, val movement: Movement? = null)
@@ -119,10 +122,10 @@ fun liftLevels(done: List<SetEntry>, bodyweight: Double, female: Boolean, saved:
     return Core.entries.mapNotNull { core ->
         val set = best[core] ?: return@mapNotNull null
         val variant = matches[set.exercise]?.variant ?: core.variants.first()
-        val targets = (1..4).map { tierTarget(core, it, variant, bodyweight, female) }
+        val targets = (1..topTier).map { tierTarget(core, it, variant, bodyweight, female) }
         val k = targets.count { set.e1rm >= it }
         val lower = if (k == 0) 0.0 else targets[k - 1]
-        LiftLevel(core, set, variant, if (k == 4) 4.0 else k + (set.e1rm - lower) / (targets[k] - lower), if (k == 4) null else targets[k] - set.e1rm)
+        LiftLevel(core, set, variant, if (k == topTier) k.toDouble() else k + (set.e1rm - lower) / (targets[k] - lower), if (k == topTier) null else targets[k] - set.e1rm)
     }
 }
 

@@ -114,7 +114,7 @@ class StatsTest {
     }
 
     @Test fun `variant factors are applied exactly once`() {
-        for (core in Core.entries) for (v in core.variants) for (female in listOf(false, true)) for (tier in 1..4) {
+        for (core in Core.entries) for (v in core.variants) for (female in listOf(false, true)) for (tier in 1..topTier) {
             val saved = mapOf("lift x" to ExerciseMapping("lift x", core.name, v.id, BY_YOU))
             fun at(weight: Double) = strength(listOf(set("2026-12-16", weight, 1, "Lift X")), 170.0, tuesday, saved, female).lifts.single()
             val what = "$core ${v.id} $tier"
@@ -127,6 +127,22 @@ class StatsTest {
             val short = at(target * 0.99)
             assertEquals(what, target, short.raw + short.next!!, 1e-6); assertEquals(what, short.level + 1, at(short.raw + short.next!! + 1e-6).level)
         }
+    }
+
+    @Test fun `the five tiers start exactly at their ratios`() {
+        assertEquals(listOf("Untrained", "Beginner", "Novice", "Intermediate", "Advanced", "Elite"), tiers)
+        for (core in Core.entries) for (ratios in listOf(core.men, core.women)) { assertEquals(core.name, 5, ratios.size); assertEquals(core.name, ratios.sorted().distinct(), ratios) }
+        // A single at 200 lbs bodyweight: bench tiers begin at 100, 150, 250, 350 and 400
+        fun bench(weight: Double) = strength(listOf(set("2026-12-16", weight, 1)), 200.0, tuesday)
+        for ((weight, rank, level) in listOf(Triple(99.0, "Untrained", 0), Triple(100.0, "Beginner", 1), Triple(149.0, "Beginner", 1), Triple(150.0, "Novice", 2), Triple(249.0, "Novice", 2), Triple(250.0, "Intermediate", 3),
+            Triple(349.0, "Intermediate", 3), Triple(350.0, "Advanced", 4), Triple(399.0, "Advanced", 4), Triple(400.0, "Elite", 5), Triple(600.0, "Elite", 5)))
+            assertEquals("$weight", rank to level, bench(weight).let { it.rank to it.level })
+        // The gap counts e1RM to the next tier: 25 lbs from Advanced to Elite, and nothing past it
+        assertEquals(25.0, bench(375.0).lifts.single().next!!, 1e-9); assertEquals(4.5f, bench(375.0).progress, 1e-6f)
+        assertNull(bench(400.0).lifts.single().next); assertEquals(5f, bench(600.0).progress, 0f)
+        // No primary lift, no tier
+        val none = strength(listOf(set("2026-12-16", 400.0, 1).copy(sessionRole = SessionRole.SECONDARY)), 200.0, tuesday)
+        assertFalse(none.ranked); assertEquals("No level yet" to 0, none.rank to none.level)
     }
 
     @Test fun `exercise names map to the right lift`() {
@@ -570,7 +586,7 @@ class StatsTest {
             "calorieAdherence: 4 of 6 logged days within 10% of goal, 1 over, 1 under",
             "protein: average 98 g of 128 g goal (30 g short), today so far 40 g", "carbs: average 180 g of 170 g goal (10 g over)", "fat: average 57 g of 57 g goal (0 g over)",
             "scaleWeight: 172.0 lbs on 2026-12-22, −7.0 lbs to goal", "weeklyTrend: ", "goalWeight: 165 lbs, goal body fat 15%", "scaleBodyFat (ESTIMATE): 29.6% on 2026-12-22 (scale reading 18.5% × 1.6, my own calibration)",
-            "strengthTier (computed by the app, final): Novice, 2.3 on a 0 to 4 scale, based on 1 of 6 lifts at 172.0 lbs bodyweight", "- Bench Press: Novice, e1RM 157.5 lbs from Flat Barbell Bench Press 135x5, 57.5 lbs of e1RM short of Intermediate",
+            "strengthTier (computed by the app, final): Novice, 2.3 on a 0 to 5 scale from Untrained to Elite, based on 1 of 6 lifts at 172.0 lbs bodyweight", "- Bench Press: Novice, e1RM 157.5 lbs from Flat Barbell Bench Press 135x5, 57.5 lbs of e1RM short of Intermediate",
             "coreLiftsNotLogged: Incline Bench, Squat / Hack Squat, Deadlift / RDL, Pulldown / Row, Overhead Press", "exercisesNotMatchedToALift: Zercher Thing"))
             assertTrue("$line\nmissing from\n$text", line in text)
         assertFalse("ABOUT ME" in weekSummary(d, t, emptyList(), tuesday))

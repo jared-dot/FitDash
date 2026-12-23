@@ -157,7 +157,7 @@ fun weekSummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, body:
         appendLine("bestEstimated1RM, previous 4 weeks -> latest 4 weeks: " + trends.joinToString("; ").ifEmpty { "not enough history" })
         if (level != null) {
             appendLine("strengthTier (computed by the app, final): " + if (!level.ranked) "none yet, no core lifts logged" else
-                "${level.rank}, %.1f on a 0 to 4 scale, ${level.basis.lowercase()} at %.1f lbs bodyweight".format(level.progress, level.bodyweight))
+                "${level.rank}, %.1f on a 0 to $topTier scale from Untrained to Elite, ${level.basis.lowercase()} at %.1f lbs bodyweight".format(level.progress, level.bodyweight))
             level.lifts.forEach { l ->
                 appendLine("- ${l.core.label}: ${tiers[l.level]}, e1RM %.1f lbs from ${plainName(l.set.exercise)} ${fmt(l.set.weight)}x${l.set.reps}${if (l.variant.estimate) " (estimated tier)" else ""}".format(l.raw) +
                     (if (l.set.rough) " (rough at 10+ reps, about ±9%)" else "") + (l.next?.let { ", %.1f lbs of e1RM short of ${tiers[l.level + 1]}".format(it) } ?: ""))

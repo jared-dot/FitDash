@@ -67,7 +67,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                 var standards by remember { mutableStateOf(false) }
                 var mapping by remember { mutableStateOf(false) }
                 val s = remember(sets, t, me) { strength(sets, t.bw, saved = me.mapping, female = me.female) }
-                Text(if (s.ranked) "${s.rank}, level ${s.level} of 4. ${s.basis}." else "No level yet. Log a core lift to get one.", color = Color.White, fontSize = 15.sp)
+                Text(if (s.ranked) "${s.rank}, level ${s.level} of $topTier. ${s.basis}." else "No level yet. Log a core lift to get one.", color = Color.White, fontSize = 15.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     QuietButton("Standards", Modifier.weight(1f), icon = Ico.Trophy) { standards = true }
                     QuietButton("Mapping", Modifier.weight(1f), icon = Ico.Link) { mapping = true }
