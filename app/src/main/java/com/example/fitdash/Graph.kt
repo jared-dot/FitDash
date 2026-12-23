@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -60,6 +61,7 @@ fun GraphTab(all: List<SetEntry>, won: Set<Long>, mine: List<SetEntry>, movement
     var trend by remember { mutableStateOf(p.getBoolean("graph_trend", true)) }
     var zero by remember { mutableStateOf(p.getBoolean("graph_zero", true)) }
     val points = remember(mine, metric, range, reps) { inRange(series(mine, metric, reps), range, today) }
+    val ranges = remember(mine, metric, points) { if (metric == Metric.E1rm) pointRanges(mine, points) else null }
     // Nothing is selected until a point is tapped
     var picked by remember(points) { mutableIntStateOf(-1) }
     var opened by remember { mutableStateOf<LocalDate?>(null) }
@@ -90,17 +92,18 @@ fun GraphTab(all: List<SetEntry>, won: Set<Long>, mine: List<SetEntry>, movement
         else {
             Box(Modifier.card().padding(10.dp)) {
                 LineChart(points, picked, { picked = it }, Pink, showPoints = dots, showTrend = trend, fromZero = zero,
-                    label = "${metric.label}, ${points.size} workouts")
+                    label = "${metric.label}, ${points.size} workouts", groups = ranges)
             }
             if (metric == Metric.E1rm && remember(mine) { val done = mine.filter { it.done }; headline(done).size < done.size })
                 Text("Primary sets only. Secondary ones are left out, because they're done tired.", color = Muted, fontSize = 13.sp)
+            ranges?.let { rangeChange(points, it) { d -> d.format(shortDate) } }?.let { Text(it, color = Gold, fontSize = 13.sp) }
             val point = points.getOrNull(picked)
             Row(Modifier.fillMaxWidth().card().clickable(enabled = point != null, onClickLabel = "Open this day's workout") { opened = point?.date }
                 .heightIn(min = 72.dp).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (point == null) Text("Tap a point on the graph to view more details", Modifier.fillMaxWidth(), color = Muted, fontSize = 15.sp, textAlign = TextAlign.Center)
                 else {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val rough = metric == Metric.E1rm && headline(mine).filter { it.done && it.date == point.date.toString() }.maxByOrNull { it.e1rm }?.rough == true
+                        val rough = metric == Metric.E1rm && trendSet(headline(mine).filter { it.done && it.reps > 0 && it.date == point.date.toString() })?.rough == true
                         Text(buildAnnotatedString {
                             if (rough) append("≈ ")
                             append("%,.1f ${metric.unit}".format(point.value).replace(".0 reps", " reps"))
@@ -116,10 +119,13 @@ fun GraphTab(all: List<SetEntry>, won: Set<Long>, mine: List<SetEntry>, movement
     opened?.let { DayPanel(it, all, won, mine.firstOrNull()?.exercise, movements, flip) { opened = null } }
 }
 
-/** Dates run to scale, so gaps between workouts show as gaps. `picked` is the ringed point, or -1. */
+/**
+ * Dates run to scale, so gaps between workouts show as gaps. `picked` is the ringed point, or -1. With `groups`, points of different kinds are
+ * joined by a faint dashed line, and the trend only follows the newest kind.
+ */
 @Composable
 fun LineChart(points: List<Point>, picked: Int, pick: (Int) -> Unit, color: Color, label: String, height: Dp = 300.dp,
-    showPoints: Boolean = true, showTrend: Boolean = true, fromZero: Boolean = true, goal: Double? = null) {
+    showPoints: Boolean = true, showTrend: Boolean = true, fromZero: Boolean = true, goal: Double? = null, groups: List<Any>? = null) {
     val measure = rememberTextMeasurer()
     val style = TextStyle(color = Muted, fontSize = 12.sp)
     val least = minOf(points.minOf { it.value }, goal ?: Double.MAX_VALUE)
@@ -160,11 +166,14 @@ fun LineChart(points: List<Point>, picked: Int, pick: (Int) -> Unit, color: Colo
             }
             // A fill only makes sense when the axis starts at zero
             if (lowest == 0.0) drawPath(area, color.copy(alpha = 0.16f))
-            drawPath(line, color, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round))
+            if (groups == null || groups.distinct().size < 2) drawPath(line, color, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round))
+            else for (i in 1..points.lastIndex) if (groups[i] == groups[i - 1]) drawLine(color, spot(i - 1), spot(i), 2.dp.toPx(), StrokeCap.Round)
+                else drawLine(color.copy(alpha = 0.45f), spot(i - 1), spot(i), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx())))
         }
         val dash = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx()))
-        if (showTrend) trendLine(points)?.let { (a, b) ->
-            drawLine(Red, Offset(left, yOf(a.coerceIn(lowest, ticks.last()))), Offset(right, yOf(b.coerceIn(lowest, ticks.last()))), 1.5.dp.toPx(), pathEffect = dash)
+        val trended = points.indices.filter { groups == null || groups[it] == groups.last() }
+        if (showTrend) trendLine(trended.map { points[it] })?.let { (a, b) ->
+            drawLine(Red, Offset(spot(trended.first()).x, yOf(a.coerceIn(lowest, ticks.last()))), Offset(spot(trended.last()).x, yOf(b.coerceIn(lowest, ticks.last()))), 1.5.dp.toPx(), pathEffect = dash)
         }
         if (goal != null) drawLine(Color.White, Offset(left, yOf(goal)), Offset(right, yOf(goal)), 1.5.dp.toPx(), pathEffect = dash)
         if (showPoints && points.size <= 80) points.indices.forEach { drawCircle(color, 3.5.dp.toPx(), spot(it)) }

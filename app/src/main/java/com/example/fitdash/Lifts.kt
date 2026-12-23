@@ -132,8 +132,8 @@ fun liftLevels(done: List<SetEntry>, bodyweight: Double, female: Boolean, saved:
 fun strength(all: List<SetEntry>, bodyweight: Double, today: LocalDate = LocalDate.now(), saved: Map<String, ExerciseMapping> = emptyMap(), female: Boolean = false): Strength {
     val sets = all.filter { it.done && it.reps > 0 && it.date <= today.toString() }
     val weekAgo = today.minusDays(6).toString()
-    // The biggest gain on a primary lift. A secondary lift's record is only the headline when there's no other.
-    val gains = sets.groupBy { it.exercise.lowercase() to it.sessionRole }.values.mapNotNull { lift ->
+    // The biggest gain on a primary lift, comparing sets of the same rep range. A secondary lift's record is only the headline when there's no other.
+    val gains = sets.groupBy { Triple(it.exercise.lowercase(), it.sessionRole, repRange(it.reps)) }.values.mapNotNull { lift ->
         val (recent, older) = lift.partition { it.date >= weekAgo }
         val best = recent.maxByOrNull { it.e1rm } ?: return@mapNotNull null
         val gain = best.e1rm - (older.maxOfOrNull { it.e1rm } ?: return@mapNotNull null)

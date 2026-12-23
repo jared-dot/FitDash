@@ -128,12 +128,8 @@ fun weekSummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, body:
     val trends = sets.filter { it.date >= monthAgo && it.weight > 0 }.groupBy { it.exercise to it.sessionRole }
         .entries.sortedByDescending { e -> e.value.map { it.date }.distinct().size }.take(6).mapNotNull { (lift, recent) ->
             val (exercise, role) = lift
-            val before = sets.filter { it.exercise == exercise && it.sessionRole == role && it.date >= twoMonthsAgo && it.date < monthAgo }
-                .maxOfOrNull { it.e1rm } ?: return@mapNotNull null
-            val best = recent.maxOf { it.e1rm }
-            val change = (best - before) / before.coerceAtLeast(1.0)
-            val tag = if (change < -0.02) "down" else if (change < 0.01) "plateau" else "up"
-            "%s %.1f -> %.1f lbs (%s)".format(name(exercise, role), before, best, tag)
+            val before = trendSet(sets.filter { it.exercise == exercise && it.sessionRole == role && it.date >= twoMonthsAgo && it.date < monthAgo && it.weight > 0 }) ?: return@mapNotNull null
+            "${name(exercise, role)} ${e1rmChange(before, trendSet(recent)!!)}"
         }
     fun gap(label: String, average: Int?, goal: Int, today: Int) = "$label: " + (average?.let {
         "average $it g of $goal g goal (${if (it >= goal) "${it - goal} g over" else "${goal - it} g short"})" } ?: "no data") + ", today so far $today g"
@@ -280,6 +276,7 @@ Where two problems feed each other, such as short sleep and a stalled lift, say 
 - calorieCall is worked out by the app from the two-week trend. Add "calorie_call" to the JSON: one sentence under 30 words saying why, in plain cause and effect, such as muscle-loss risk, a two-week plateau or being on track. Put protein first, and if loggingCompleteness is LOW, say to log every day before cutting further. Don't restate or change the call or its numbers, and don't suggest any other calorie change in the bullets.
 - strengthTier and the tier of each lift are computed by the app. Quote them as they are. Never work out, change or dispute a level.
 - Exercises marked (secondary) are done tired, later in the session. Judge them by volume and their own records, and never call one a drop in strength against the primary lift.
+- Where bestEstimated1RM says the rep range changed, never call the difference a gain, a loss or a plateau. You may say the rep range changed.
 - If exercisesNotMatchedToALift isn't "none", you may use one bullet to say which core lift one of them belongs to, to be set under Exercise Mapping."""
 
     /** Returns the status label and the insight. Throws IOException with a message that can be shown. */

@@ -81,6 +81,7 @@ fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t
                 MainButton("Log weight", Modifier.weight(1f)) { logging = true }
                 QuietButton("Set goals", Modifier.weight(1f)) { goals = true }
             }
+            goalCheck(t.goalWeight, t.goalFat, me.fatFreeMassLbs)?.let { Text(it, color = Gold, fontSize = 14.sp) }
             Segments(listOf("Weight", "Body fat"), showFat) { showFat = it }
             Segments(rangeLabels, range) { range = it }
             if (points.isEmpty()) Text(if ((if (fat) stats.fats else stats.weights).isEmpty()) "Log a reading to start this graph." else "Nothing in this range. Try a longer one.",
@@ -102,7 +103,7 @@ fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t
                 if (stats.weight != null && t.goalWeight != null) Fact("To goal", signed(t.goalWeight - stats.weight.value, "lbs"))
                 stats.fatMass?.let { mass ->
                     Fact("Fat mass, estimated", "%.1f lbs".format(mass))
-                    Fact("Lean mass, estimated", "%.1f lbs".format(stats.weight!!.value - mass))
+                    Fact("Fat-free mass, estimated", "%.1f lbs".format(stats.weight!!.value - mass))
                 }
             }
             SectionBar("DEXA baseline")
@@ -128,7 +129,7 @@ fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t
         }
     }
     if (logging) LogBodyPanel(raw, { logging = false }) { scope.launch { dao.saveBody(listOf(it)) } }
-    if (goals) GoalsPanel(t, { goals = false }, changed)
+    if (goals) GoalsPanel(t, me, { goals = false }, changed)
 }
 
 @Composable
@@ -168,7 +169,7 @@ fun LogBodyPanel(entries: List<BodyEntry>, close: () -> Unit, save: (BodyEntry) 
 }
 
 @Composable
-private fun GoalsPanel(t: Targets, close: () -> Unit, changed: () -> Unit) {
+private fun GoalsPanel(t: Targets, me: Me, close: () -> Unit, changed: () -> Unit) {
     val p = prefs(LocalContext.current)
     var weight by remember { mutableStateOf(t.goalWeight?.let { fmt(it) }.orEmpty()) }
     var fat by remember { mutableStateOf(t.goalFat?.let { fmt(it) }.orEmpty()) }
@@ -179,6 +180,7 @@ private fun GoalsPanel(t: Targets, close: () -> Unit, changed: () -> Unit) {
     })) {
         Entry(weight, { weight = it }, "Goal weight (lbs)", keyboard = KeyboardType.Decimal)
         Entry(fat, { fat = it }, "Goal body fat (%)", keyboard = KeyboardType.Decimal)
+        goalCheck(number(weight), number(fat), me.fatFreeMassLbs)?.let { Text(it, color = Gold, fontSize = 14.sp) }
         Text("Leave a field blank for no goal.", color = Muted, fontSize = 13.sp)
     }
 }
