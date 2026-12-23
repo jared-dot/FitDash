@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -227,6 +228,7 @@ private fun clipboardText(c: Context): String {
 }
 
 /** Where an AI's answer goes. When it can't be read, this says why, shows what was really pasted, and offers to repair it here or to have the AI do it. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AnswerBox(answer: String, change: (String) -> Unit, problem: String?, setProblem: (String?) -> Unit, repair: (String) -> String, read: (String) -> Unit) {
     val context = LocalContext.current
