@@ -128,11 +128,16 @@ def fill(field, text):
     boxes = [x for x in nodes() if 'EditText' in x[4]]
     if len(boxes) <= field:
         return fail(f'no text field {field}')
-    touch(boxes[field][2], boxes[field][3])
-    sh('input keyevent KEYCODE_MOVE_END')
-    sh('input keyevent ' + ' '.join(['67'] * 24))
-    sh('input text "' + text.replace(' ', '%s') + '"')
-    time.sleep(0.4)
+    for _ in range(3):
+        touch(boxes[field][2], boxes[field][3])
+        sh('input keyevent KEYCODE_MOVE_END')
+        sh('input keyevent ' + ' '.join(['67'] * 24))
+        sh('input text "' + text.replace(' ', '%s') + '"')
+        time.sleep(0.6)
+        # A busy emulator sometimes drops the last letters
+        now = [x[0] for x in nodes() if 'EditText' in x[4]]
+        if len(now) <= field or not now[field] or now[field] == text or not text.startswith(now[field]):
+            break
 
 
 def field(label):

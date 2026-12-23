@@ -365,7 +365,7 @@ private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Rec
                             }
                         }
                     }
-                    rows("Recent", recentFoods(foods).take(12), "Foods you log show up here. Search above to find the first one.", { chosen = it }, ::quick)
+                    rows("Recent", recentFoods(foods).take(12), "Foods you log show up here. Search above to find the first one.", { chosen = it }, { quick(it) })
                 } else results?.let { r ->
                     val poor = !r.searching && poorResults(r)
                     if (canEstimate && poor) item { Estimate() }
@@ -376,10 +376,10 @@ private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Rec
                     if (canEstimate && !poor) item { Estimate() }
                     item { QuietButton("Create a Food", Modifier.fillMaxWidth(), icon = Ico.Plus) { editing = blankFood(query.trim()) } }
                 }
-                FoodTab.Recent -> rows(null, recentFoods(foods).filter { query.isBlank() || it in findSaved(query, foods) }.take(60), "Foods you log show up here.", { chosen = it }, ::quick)
+                FoodTab.Recent -> rows(null, recentFoods(foods).filter { query.isBlank() || it in findSaved(query, foods) }.take(60), "Foods you log show up here.", { chosen = it }, { quick(it) })
                 FoodTab.Mine -> {
                     item { QuietButton("Create a Food", Modifier.fillMaxWidth(), icon = Ico.Plus) { editing = blankFood(query.trim()) } }
-                    rows(null, foods.filter { it.mine && (query.isBlank() || it in findSaved(query, foods)) }.sortedBy { it.name.lowercase() }, "Foods you create or edit show up here.", { chosen = it }, ::quick)
+                    rows(null, foods.filter { it.mine && (query.isBlank() || it in findSaved(query, foods)) }.sortedBy { it.name.lowercase() }, "Foods you create or edit show up here.", { chosen = it }, { quick(it) })
                 }
                 FoodTab.Recipes -> {
                     item { QuietButton("New Recipe", Modifier.fillMaxWidth(), icon = Ico.Plus) { recipe = Recipe(SavedRecipe(name = query.trim()), emptyList()) } }
@@ -457,14 +457,15 @@ fun FoodSheet(food: FoodItem, start: Pair<Double, FoodUnit>, meal: Meal?, action
     val estimate = logged != null && known != null && (logged.source.byAi || logged.basis != null)
     var weighed by remember { mutableStateOf(logged?.basis == WeightBasis.SCALE_GRAMS) }
     fun typed(s: String) { text = s; if (logged?.basis == WeightBasis.REFERENCE_ESTIMATE && unit != FoodUnit.SERVING) weighed = true }
+    // Always handed on as { finish() }. References to a local function count as equal, so Compose would keep an old one with an old amount in it.
     fun finish() { if (amount != null) { done(amount, unit, into, waste.copy(served = served), weighed.takeIf { estimate }); close() } }
-    Panel(food.name, close, listOfNotNull("Cancel" to close, delete?.let { "Delete" to { it(); close() } }, action to if (amount == null) null else ::finish)) {
+    Panel(food.name, close, listOfNotNull("Cancel" to close, delete?.let { "Delete" to { it(); close() } }, action to if (amount == null) null else ({ finish() }))) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (food.brand.isNotBlank()) Text(food.brand, Modifier.weight(1f, fill = false), color = Muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             SourceBadges(food)
         }
         if (logged != null) Text("Update Weight / Size", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-        Stepper("Amount", text, ::typed, KeyboardType.Decimal) { up ->
+        Stepper("Amount", text, { typed(it) }, KeyboardType.Decimal) { up ->
             val step = if (unit == FoodUnit.GRAM) 10.0 else 0.5
             typed(fmt(((amount ?: 0.0) + if (up) step else -step).coerceAtLeast(if (unit == FoodUnit.GRAM) 1.0 else 0.5)))
         }
@@ -492,7 +493,7 @@ fun FoodSheet(food: FoodItem, start: Pair<Double, FoodUnit>, meal: Meal?, action
         if (logged != null) WasteSection(served?.takeIf { it > 0 }, full, waste, { w ->
             if (known == null && w.served != waste.served) each = w.served?.div(amount ?: 1.0)
             waste = w
-        }, if (food.ml) "ml" else "g", askServed = known == null, save = ::finish)
+        }, if (food.ml) "ml" else "g", askServed = known == null, save = { finish() })
         if (again != null) QuietButton("Re-estimate (AI / Paste)", Modifier.fillMaxWidth(), onClick = again)
         if (!food.complete) Text("This entry doesn't list every macro. The missing ones count as 0.", color = Orange, fontSize = 13.sp)
         if (food.source.byAi) Text("An AI estimate." + if (food.note.isBlank()) "" else " Assumed: ${food.note}", color = Violet, fontSize = 13.sp)

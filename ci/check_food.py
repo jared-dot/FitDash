@@ -264,7 +264,8 @@ def references():
 def again():
     """A second estimate for something that's already in the diary."""
     open_diary()
-    before = sql("SELECT id,at,(SELECT count(*) FROM FoodLogEntry) FROM FoodLogEntry WHERE name='Pork Adobo' ORDER BY id LIMIT 1").split('|')
+    rows = "SELECT group_concat(id || ':' || at || ':' || date) FROM (SELECT * FROM FoodLogEntry ORDER BY id)"
+    before = sql(rows)
     expect(shows('Scale'), 'a weighed food says so')
     tap('Pork Adobo')
     tap('Re-estimate (AI / Paste)')
@@ -281,8 +282,8 @@ def again():
     shot('39f_reestimate_review')
     tap('Update', scroll=False)
     time.sleep(1.5)
-    after = sql(f'SELECT id,at,(SELECT count(*) FROM FoodLogEntry),name,kcal,source,basis FROM FoodLogEntry WHERE id={before[0]}').split('|')
-    expect(after == before + ['Pork Adobo', '420.0', 'PASTE', 'SCALE_GRAMS'], f'the same row has the new numbers, and nothing was added: {after}')
+    new = sql("SELECT name,source,basis,originalGrams FROM FoodLogEntry WHERE round(kcal)=420")
+    expect(new == 'Pork Adobo|PASTE|SCALE_GRAMS|200.0' and sql(rows) == before, f'the row has the new numbers, and nothing was added: {new}')
     shot('39g_reestimated')
     alive('estimating again')
 

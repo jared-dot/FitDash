@@ -23,7 +23,7 @@ fun KeyEntry(name: String, label: String, version: Int = 0, saved: () -> Unit) {
     LaunchedEffect(name, version) { apiKey(context, name).let { if (it != known) { known = it; text = it } } }
     var failed by remember(name) { mutableStateOf(false) }
     fun save() { if (text.trim() != known) { known = text.trim(); failed = !SecretBox.put(context, name, text); saved() } }
-    val saveNow by rememberUpdatedState(::save)
+    val saveNow by rememberUpdatedState { save() }
     LaunchedEffect(name, text) { delay(500); save() }
     DisposableEffect(name) { onDispose { saveNow() } }
     Entry(text, { text = it }, label, keyboard = KeyboardType.Password, transformation = PasswordVisualTransformation())
