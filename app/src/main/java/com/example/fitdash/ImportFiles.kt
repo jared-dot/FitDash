@@ -234,5 +234,5 @@ fun readTime(text: String, zone: ZoneId): LocalTime? = runCatching {
     LocalTime.of(hour, m.toInt()).takeIf { it != LocalTime.MIDNIGHT }
 }.getOrNull()
 
-fun readMeal(text: String): Meal? = text.lowercase().let { t ->
+fun mealNamed(text: String): Meal? = text.lowercase().let { t ->
     if ("breakfast" in t) Meal.Breakfast else if ("lunch" in t) Meal.Lunch else if ("dinner" in t || "supper" in t) Meal.Dinner else if ("snack" in t) Meal.Snacks else null }

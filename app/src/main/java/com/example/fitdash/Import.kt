@@ -133,7 +133,7 @@ fun planTable(t: Table, kind: ImportKind, columns: Map<Field, Int>, options: Imp
         // Totals often come without a date
         val total = listOf(Field.FOOD, Field.MEAL, Field.EXERCISE, Field.DATE).any { at(it).lowercase().trimEnd(':') in setOf("total", "totals", "daily total", "daily totals", "summary") }
         if (total) { skips.add("totals"); null } else if (date == null) { skips.add("without a date"); null } else if (date > today.plusDays(7) || date.year < 1990) { skips.add("with a date that can't be right"); null }
-        else Line(date, readTime(at(Field.TIME).ifEmpty { at(Field.DATE) }, zone), ::at)
+        else DatedRow(date, readTime(at(Field.TIME).ifEmpty { at(Field.DATE) }, zone), ::at)
     }
     return when (kind) {
         ImportKind.FOOD -> planFoods(dated, heading(Field.KCAL), options, have, zone, skips)
@@ -142,11 +142,11 @@ fun planTable(t: Table, kind: ImportKind, columns: Map<Field, Int>, options: Imp
     }.copy(rows = t.rows.size, skipped = skips.counts)
 }
 
-private class Line(val date: LocalDate, val time: java.time.LocalTime?, val at: (Field) -> String) {
+private class DatedRow(val date: LocalDate, val time: java.time.LocalTime?, val at: (Field) -> String) {
     fun number(f: Field) = readNumber(at(f))
 }
 
-private fun planFoods(lines: List<Line>, energy: String?, options: ImportOptions, have: Existing, zone: ZoneId, skips: Skips): ImportPlan {
+private fun planFoods(lines: List<DatedRow>, energy: String?, options: ImportOptions, have: Existing, zone: ZoneId, skips: Skips): ImportPlan {
     val kj = energy != null && Regex("kj|kilojoule", RegexOption.IGNORE_CASE).containsMatchIn(energy)
     val all = lines.mapNotNull { l ->
         val protein = l.number(Field.PROTEIN); val carbs = l.number(Field.CARBS); val fat = l.number(Field.FAT)
@@ -154,7 +154,7 @@ private fun planFoods(lines: List<Line>, energy: String?, options: ImportOptions
         val kcal = l.number(Field.KCAL)?.let { if (kj) it / 4.184 else it } ?: macros.fromMacros
         if (kcal <= 0 && macros.fromMacros <= 0) { skips.add("without calories"); return@mapNotNull null }
         if (listOf(kcal, macros.protein, macros.carbs, macros.fat).any { it < 0 || it > 20_000 }) { skips.add("with impossible numbers"); return@mapNotNull null }
-        val meal = readMeal(l.at(Field.MEAL)) ?: l.time?.let { mealAt(it.hour) } ?: Meal.Snacks
+        val meal = mealNamed(l.at(Field.MEAL)) ?: l.time?.let { mealAt(it.hour) } ?: Meal.Snacks
         // MyFitnessPal's own export has one row per meal and no food names
         FoodLogEntry(date = l.date.toString(), meal = meal, name = l.at(Field.FOOD).ifEmpty { "$meal, all foods" }.take(200), brand = l.at(Field.BRAND), source = FoodSource.IMPORT, amount = 1.0, unit = FoodUnit.SERVING,
             amountText = l.at(Field.AMOUNT).ifEmpty { "1 serving" }.take(60), kcal = kcal, protein = macros.protein, carbs = macros.carbs, fat = macros.fat, note = l.at(Field.NOTE).take(500),
@@ -169,7 +169,7 @@ private fun planFoods(lines: List<Line>, energy: String?, options: ImportOptions
     return ImportPlan(foods = fresh, already = open.size - fresh.size)
 }
 
-private fun planWorkouts(lines: List<Line>, kilograms: Boolean, have: Existing, zone: ZoneId, skips: Skips): ImportPlan {
+private fun planWorkouts(lines: List<DatedRow>, kilograms: Boolean, have: Existing, zone: ZoneId, skips: Skips): ImportPlan {
     val sets = mutableListOf<SetEntry>()
     val activities = mutableListOf<PastActivity>()
     for (l in lines) {
@@ -196,7 +196,7 @@ private fun planWorkouts(lines: List<Line>, kilograms: Boolean, have: Existing, 
     return ImportPlan(sets = fresh, cleaned = cleaned, activities = new.sortedBy { it.date }, already = sets.size - fresh.size + activities.size - new.size)
 }
 
-private fun planWeights(lines: List<Line>, kilograms: Boolean, have: Existing, skips: Skips): ImportPlan {
+private fun planWeights(lines: List<DatedRow>, kilograms: Boolean, have: Existing, skips: Skips): ImportPlan {
     val read = lines.mapNotNull { l ->
         val lbs = l.number(Field.WEIGHT)?.let { if (kilograms) it * KG else it }?.let { Math.round(it * 10) / 10.0 }?.takeIf { it in 40.0..1100.0 }
         val fat = l.number(Field.BODY_FAT)?.takeIf { it in 2.0..75.0 }

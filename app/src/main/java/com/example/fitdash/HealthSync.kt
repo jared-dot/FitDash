@@ -32,6 +32,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
+import kotlin.reflect.KClass
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -235,7 +236,8 @@ object HealthSync {
         }
         val plan = syncPlan(wanted, parts.filter { !it.finished }.map { it.id }.toSet(), written)
         for ((kind, rows) in plan.delete.groupBy { it.kind }) rows.chunked(200).forEach { some ->
-            client.deleteRecords(if (kind == SyncKind.FOOD.name) NutritionRecord::class else ExerciseSessionRecord::class, recordIdsList = emptyList(), clientRecordIdsList = some.map { it.id })
+            val ids = some.map { it.id }
+            if (kind == SyncKind.FOOD.name) client.deleteRecords(NutritionRecord::class, emptyList(), ids) else client.deleteRecords(ExerciseSessionRecord::class, emptyList(), ids)
             dao.forget(some.map { it.id })
         }
         // A record only replaces an older one if its version is higher, and the clock always is
@@ -247,11 +249,11 @@ object HealthSync {
     }
 
     private suspend fun ownIds(client: HealthConnectClient, kind: SyncKind, since: Instant, own: String): List<String> {
-        val type = if (kind == SyncKind.FOOD) NutritionRecord::class else ExerciseSessionRecord::class
         val ids = mutableListOf<String>()
+        suspend fun <T : Record> page(type: KClass<T>, token: String?) = client.readRecords(ReadRecordsRequest(type, TimeRangeFilter.after(since), setOf(DataOrigin(own)), pageSize = 1000, pageToken = token))
         var next: String? = null
         do {
-            val page = client.readRecords(ReadRecordsRequest(type, TimeRangeFilter.after(since), setOf(DataOrigin(own)), pageSize = 1000, pageToken = next))
+            val page = if (kind == SyncKind.FOOD) page(NutritionRecord::class, next) else page(ExerciseSessionRecord::class, next)
             ids += page.records.mapNotNull { it.metadata.clientRecordId }
             next = page.pageToken
         } while (!next.isNullOrEmpty())

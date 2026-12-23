@@ -90,7 +90,7 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
     val byDate = remember(sets) { sets.groupBy { it.date } }
     val context = LocalContext.current
     val sync = remember { database(context).sync() }
-    val details by remember { sync.details() }.collectAsState(emptyList())
+    val finishes by remember { sync.details() }.collectAsState(emptyList())
     val activities by remember { sync.activities() }.collectAsState(emptyList())
     val alsoOn = remember(activities) { activities.groupBy { it.date } }
     val importCsv = rememberCsvImport(dao)
@@ -152,7 +152,7 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
                         ExerciseCard(session, won, handle, { training = session.name }, if (showsRole(session, movements)) ({ scope.launch { flipRole(dao, session) } }) else null) { options = session }
                     }
                 }
-                if (page <= today && byDate[pageDate].orEmpty().any { it.done }) FinishCard(byDate[pageDate].orEmpty(), details.firstOrNull { it.date == pageDate }, page == today) { sheet = Sheet.Finish }
+                if (page <= today && byDate[pageDate].orEmpty().any { it.done }) FinishCard(byDate[pageDate].orEmpty(), finishes.firstOrNull { it.date == pageDate }, page == today) { sheet = Sheet.Finish }
                 alsoOn[pageDate]?.let { list -> ActivityList(list) { a -> scope.launch { sync.deleteActivity(a) } } }
             }
         }
@@ -188,7 +188,7 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
                 })
             }
         }
-        Sheet.Finish -> WorkoutDetailsPanel(iso, byDate[iso].orEmpty(), details.firstOrNull { it.date == iso }, close) { detail ->
+        Sheet.Finish -> WorkoutDetailsPanel(iso, byDate[iso].orEmpty(), finishes.firstOrNull { it.date == iso }, close) { detail ->
             close()
             // Not tied to this screen, so leaving right away doesn't stop it
             val app = context.applicationContext
