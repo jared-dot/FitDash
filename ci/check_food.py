@@ -277,7 +277,7 @@ def sharing():
     tap('Save', scroll=False)
     time.sleep(1)
     expect(sql(f"SELECT count(*) FROM SetEntry WHERE date='{today()}' AND at IS NOT NULL") == '1', 'a set keeps the time it was logged')
-    tap('Back', scroll=False)
+    tap('Back to workout', scroll=False)
     time.sleep(1)
     tap('Finish Workout')
     tap('Not rated')

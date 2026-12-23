@@ -171,7 +171,7 @@ def type_in(label, text):
             break
         time.sleep(2)
     else:
-        fail(f'"{label}" took only part of the text')
+        fail(f'"{label}" holds something else: {[x[0] for x in nodes() if "EditText" in x[4]]}')
     back()
 
 

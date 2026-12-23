@@ -33,16 +33,25 @@ def guide():
     time.sleep(4)
     shot('44_guide_permissions')
     expect(not find('Step 2 of 5'), "one tap opens Health Connect's own question")
+    # Health Connect introduces itself the first time
+    if find('Get started'):
+        tap('Get started', scroll=False)
+        time.sleep(2)
+        shot('44b_guide_permissions')
     if tap('Allow all'):
         tap('Allow', scroll=False)
         time.sleep(3)
         if not find('Step 2 of 5'):
-            # Android asks separately about reading in the background and further back
+            # Reading in the background and further back is asked separately
+            shot('44c_guide_permissions')
             tap('Allow', scroll=False)
             time.sleep(3)
     shot('45_guide_connected')
-    expect(find('Connected'), 'and the guide says it worked')
-    tap('Continue', scroll=False)
+    for _ in range(4):
+        if not find('Step 2 of 5'):
+            back()
+    expect(find('Connected', False), 'and the guide says it worked')
+    tap('Continue' if find('Continue') else 'Skip for Now', scroll=False)
     expect(find('Step 3 of 5') and find('Skip'), 'the wearable can be skipped')
     shot('46_guide_wearable')
     tap('Skip', scroll=False)

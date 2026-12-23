@@ -205,7 +205,7 @@ private fun WearableStep(connected: Boolean, cardio: Boolean, show: (Boolean) ->
     Heading("Fitbit or another wearable", "Optional. A watch or band sends its steps, sleep and activities to its own app, and that app passes them on through Health Connect.")
     Glass {
         Text("With a Fitbit", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-        Text("Open Google Health, find Health Connect in its settings, and allow it to share steps, sleep, weight and exercise.", color = Muted, fontSize = 14.sp)
+        Text("In Google Health, tap Connections, then Partner apps, then Manage Health Connect. Allow it to share steps, sleep, weight and exercise.", color = Muted, fontSize = 14.sp)
         QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
         Text("Any other watch works the same way if its app can share with Health Connect.", color = Muted, fontSize = 13.sp)
         Rule()
