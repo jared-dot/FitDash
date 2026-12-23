@@ -1,6 +1,7 @@
 package com.example.fitdash
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -20,11 +21,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,7 +45,7 @@ fun inRange(points: List<Point>, range: Int, today: LocalDate): List<Point> {
 }
 
 private val shortDate = DateTimeFormatter.ofPattern("d MMM")
-private val longDate = DateTimeFormatter.ofPattern("d MMM yyyy")
+private val longDate = DateTimeFormatter.ofPattern("MMMM d yyyy")
 
 @Composable
 fun GraphTab(all: List<SetEntry>, won: Set<Long>, mine: List<SetEntry>, defaultMetric: Metric) {
@@ -56,7 +60,8 @@ fun GraphTab(all: List<SetEntry>, won: Set<Long>, mine: List<SetEntry>, defaultM
     var trend by remember { mutableStateOf(p.getBoolean("graph_trend", true)) }
     var zero by remember { mutableStateOf(p.getBoolean("graph_zero", true)) }
     val points = remember(mine, metric, range, reps) { inRange(series(mine, metric, reps), range, today) }
-    var picked by remember(points) { mutableIntStateOf(points.lastIndex) }
+    // Nothing is selected until a point is tapped
+    var picked by remember(points) { mutableIntStateOf(-1) }
     var opened by remember { mutableStateOf<LocalDate?>(null) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
@@ -84,25 +89,30 @@ fun GraphTab(all: List<SetEntry>, won: Set<Long>, mine: List<SetEntry>, defaultM
                 if (metric.needsReps) " or a different rep count." else ".", Modifier.padding(vertical = 24.dp), color = Muted)
         else {
             Box(Modifier.card().padding(10.dp)) {
-                LineChart(points, picked, { picked = it; opened = points[it].date }, Pink, showPoints = dots, showTrend = trend, fromZero = zero,
+                LineChart(points, picked, { picked = it }, Pink, showPoints = dots, showTrend = trend, fromZero = zero,
                     label = "${metric.label}, ${points.size} workouts")
             }
-            val point = points[picked.coerceIn(0, points.lastIndex)]
-            Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text("%,.1f".format(point.value).removeSuffix(".0"), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-                    Text(" ${metric.unit}", Modifier.weight(1f).padding(bottom = 3.dp), color = Color.White, fontSize = 15.sp)
-                    Text(point.date.format(longDate), Modifier.padding(bottom = 3.dp), color = Muted, fontSize = 14.sp)
+            val point = points.getOrNull(picked)
+            Row(Modifier.fillMaxWidth().card().clickable(enabled = point != null, onClickLabel = "Open this day's workout") { opened = point?.date }
+                .heightIn(min = 72.dp).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (point == null) Text("Tap a point on the graph to view more details", Modifier.fillMaxWidth(), color = Muted, fontSize = 15.sp, textAlign = TextAlign.Center)
+                else {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(buildAnnotatedString {
+                            append("%,.1f ${metric.unit}".format(point.value).replace(".0 reps", " reps"))
+                            withStyle(SpanStyle(Muted, 15.sp, FontWeight.Normal)) { append(" (${pointDetail(mine, metric, reps, point.date)})") }
+                        }, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                        Text(point.date.format(longDate), color = Muted, fontSize = 14.sp)
+                    }
+                    Icon24(Ico.Right, null, Muted, 20.dp)
                 }
-                Text(mine.filter { it.done && it.date == point.date.toString() }.joinToString { "${fmt(it.weight)} × ${it.reps}" }, color = Muted, fontSize = 14.sp)
             }
-            Text("Tap a point to see that day's full workout", Modifier.fillMaxWidth(), color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
         }
     }
-    opened?.let { DayPanel(it, all, won) { opened = null } }
+    opened?.let { DayPanel(it, all, won, mine.firstOrNull()?.exercise) { opened = null } }
 }
 
-/** Dates run to scale, so gaps between workouts show as gaps. */
+/** Dates run to scale, so gaps between workouts show as gaps. `picked` is the ringed point, or -1. */
 @Composable
 fun LineChart(points: List<Point>, picked: Int, pick: (Int) -> Unit, color: Color, label: String, height: Dp = 300.dp,
     showPoints: Boolean = true, showTrend: Boolean = true, fromZero: Boolean = true, goal: Double? = null) {
@@ -154,9 +164,12 @@ fun LineChart(points: List<Point>, picked: Int, pick: (Int) -> Unit, color: Colo
         }
         if (goal != null) drawLine(Color.White, Offset(left, yOf(goal)), Offset(right, yOf(goal)), 1.5.dp.toPx(), pathEffect = dash)
         if (showPoints && points.size <= 80) points.indices.forEach { drawCircle(color, 3.5.dp.toPx(), spot(it)) }
-        val chosen = spot(picked.coerceIn(0, points.lastIndex))
-        drawCircle(Color.White, 6.5.dp.toPx(), chosen)
-        drawCircle(color, 4.dp.toPx(), chosen)
+        if (picked in points.indices) {
+            val chosen = spot(picked)
+            drawCircle(Color.White.copy(alpha = 0.22f), 13.dp.toPx(), chosen)
+            drawCircle(Color.White, 8.dp.toPx(), chosen, style = Stroke(2.dp.toPx()))
+            drawCircle(color, 4.5.dp.toPx(), chosen)
+        }
 
         val years = points.first().date.year != points.last().date.year
         val format = if (years) DateTimeFormatter.ofPattern("MMM yyyy") else shortDate

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -177,7 +178,7 @@ fun SetLine(set: SetEntry, pr: Boolean, number: Int? = null, onComment: (() -> U
             Text("lbs", Modifier.width(34.dp).padding(start = 5.dp), color = Muted, fontSize = 13.sp)
             Text("${set.reps}", Modifier.width(42.dp), color = color, fontSize = 17.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End)
             Text("reps", Modifier.width(42.dp).padding(start = 5.dp), color = Muted, fontSize = 13.sp)
-            if (onTick != null) Box(Modifier.size(48.dp).clickable(onClickLabel = if (set.done) "Mark not done" else "Mark done", role = Role.Checkbox, onClick = onTick),
+            if (onTick != null) Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = if (set.done) "Mark not done" else "Mark done", role = Role.Checkbox, onClick = onTick),
                 contentAlignment = Alignment.Center) { Tick(set.done) }
         }
         if (set.notes.isNotBlank()) Text(set.notes, Modifier.padding(start = if (onComment != null) 12.dp else 0.dp, bottom = 8.dp), color = Muted, fontSize = 13.sp)
@@ -258,16 +259,20 @@ private fun EditSetPanel(set: SetEntry, increment: Double, close: () -> Unit, sa
 
 private val fullDate = java.time.format.DateTimeFormatter.ofPattern("EEEE, MMM d yyyy")
 
-/** Everything done on one day, opened from a point on the graph. */
+/** Everything done on one day, opened from the graph. The exercise the graph is about stands out. */
 @Composable
-fun DayPanel(date: LocalDate, all: List<SetEntry>, won: Set<Long>, close: () -> Unit) {
+fun DayPanel(date: LocalDate, all: List<SetEntry>, won: Set<Long>, viewing: String?, close: () -> Unit) {
     val day = all.filter { it.date == date.toString() && it.done }
     Panel(date.format(fullDate), close) {
         val exercises = sessions(day)
         Text("${exercises.size} ${if (exercises.size == 1) "exercise" else "exercises"}, ${day.size} sets, %,.0f lbs volume".format(volume(day)), color = Muted, fontSize = 14.sp)
         exercises.forEach { s ->
-            Column {
-                Text(s.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            val here = s.name == viewing
+            Column(if (!here) Modifier else Modifier.clip(SmallShape).background(Pink.copy(alpha = 0.12f)).border(1.5.dp, Pink, SmallShape).padding(horizontal = 10.dp, vertical = 9.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(s.name, Modifier.weight(1f), color = Color.White, fontSize = 16.sp, fontWeight = if (here) FontWeight.SemiBold else FontWeight.Medium)
+                    if (here) Text("Viewing", Modifier.background(Pink, SmallShape).padding(horizontal = 8.dp, vertical = 2.dp), color = Bg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
                 Box(Modifier.padding(top = 5.dp, bottom = 2.dp).fillMaxWidth().height(2.dp).background(groupColor(categoryOf(s.sets.first().category, s.name))))
                 s.sets.forEachIndexed { i, set -> SetLine(set, set.id in won, i + 1) }
             }

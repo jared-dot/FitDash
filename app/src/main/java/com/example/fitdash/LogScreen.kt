@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -118,7 +119,7 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, back: () -> Unit) {
         }
         Row(Modifier.fillMaxWidth().card(), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(Ico.Left, "Previous day") { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }
-            Column(Modifier.weight(1f).clickable(onClickLabel = "Go to today") { scope.launch { pager.scrollToPage(today) } }.padding(vertical = 10.dp),
+            Column(Modifier.weight(1f).clip(SmallShape).clickable(onClickLabel = "Go to today") { scope.launch { pager.scrollToPage(today) } }.padding(vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(dayTitle(date), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
                 val planned = byDate[iso].orEmpty()

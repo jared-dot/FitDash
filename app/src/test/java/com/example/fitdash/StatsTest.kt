@@ -129,6 +129,17 @@ class StatsTest {
         assertTrue(axisTicks(0.0, 0.0, true).size > 1)
     }
 
+    @Test fun `the graph strip names the set behind a point`() {
+        val sets = listOf(set("2026-12-01", 105.0, 10), set("2026-12-01", 110.0, 5), set("2026-12-01", 95.0, 12), set("2026-12-08", 200.0, 1))
+        val day = LocalDate.parse("2026-12-01")
+        assertEquals("105.0 lbs × 10 reps", pointDetail(sets, Metric.E1rm, 1, day))
+        assertEquals("110.0 lbs × 5 reps", pointDetail(sets, Metric.MaxWeight, 1, day))
+        assertEquals("95.0 lbs × 12 reps", pointDetail(sets, Metric.MaxReps, 1, day))
+        assertEquals("105.0 lbs × 10 reps", pointDetail(sets, Metric.Records, 8, day))
+        assertEquals("3 sets", pointDetail(sets, Metric.WorkoutVolume, 1, day))
+        assertEquals("200.0 lbs × 1 rep", pointDetail(sets, Metric.E1rm, 1, LocalDate.parse("2026-12-08")))
+    }
+
     @Test fun `rep maxes mark the ones covered by more reps`() {
         val records = repMaxes(listOf(set("2026-12-01", 100.0, 5), set("2026-12-02", 120.0, 3)))
         assertEquals(listOf(120.0, 120.0, 120.0, 100.0, 100.0), records.map { it.weight })

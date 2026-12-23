@@ -139,6 +139,22 @@ fun series(mine: List<SetEntry>, metric: Metric, reps: Int = 1): List<Point> {
     }
 }
 
+/** The set behind a point on the graph, such as "105.0 lbs × 10 reps", or how many sets a total adds up. */
+fun pointDetail(mine: List<SetEntry>, metric: Metric, reps: Int, date: LocalDate): String {
+    val sets = mine.filter { it.done && it.reps > 0 && it.date == date.toString() }
+    val heaviest = compareBy<SetEntry> { it.weight }.thenBy { it.reps }
+    val set = when (metric) {
+        Metric.E1rm -> sets.maxByOrNull { it.e1rm }
+        Metric.MaxWeight -> sets.maxWithOrNull(heaviest)
+        Metric.MaxReps -> sets.maxWithOrNull(compareBy({ it.reps }, { it.weight }))
+        Metric.MaxVolume -> sets.maxByOrNull { it.weight * it.reps }
+        Metric.WeightForReps -> sets.filter { it.reps == reps }.maxWithOrNull(heaviest)
+        Metric.Records -> sets.filter { it.reps >= reps }.maxWithOrNull(heaviest)
+        Metric.WorkoutVolume, Metric.WorkoutReps -> null
+    }
+    return if (set == null) "${sets.size} ${if (sets.size == 1) "set" else "sets"}" else "%.1f lbs × %d %s".format(set.weight, set.reps, if (set.reps == 1) "rep" else "reps")
+}
+
 /** Least-squares line through the points, as values at the first and last date. */
 fun trendLine(points: List<Point>): Pair<Double, Double>? {
     if (points.size < 2) return null

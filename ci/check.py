@@ -72,10 +72,14 @@ def history():
     tap('Graph', exact=False)
     graph = find('Graph:', exact=False)
     shot('07_graph')
+    expect(shows('Tap a point on the graph', False), 'no point is selected at first')
     if graph:
         l, t, r, b = graph[5]
         touch(l + (r - l) // 2, (t + b) // 2)
-        expect(shows('3 exercises, 9 sets', False), 'tapping the graph opens that day with every exercise')
+        expect(not shows('exercises,', False) and shows(' reps)', False), 'tapping a point only selects it')
+        shot('07b_point_selected')
+        tap(' reps)', exact=False, scroll=False)
+        expect(shows('3 exercises, 9 sets', False) and shows('Viewing', False), 'tapping the strip opens that day and marks the exercise')
         shot('08_graph_day')
         tap('Close', scroll=False)
     else:

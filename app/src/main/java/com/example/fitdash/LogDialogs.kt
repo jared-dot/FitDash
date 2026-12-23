@@ -116,7 +116,7 @@ fun ExerciseList(lifts: List<Lift>, query: String, type: (String) -> Unit, group
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
             if (browsing) items(names) { name ->
                 Column {
-                    Row(Modifier.fillMaxWidth().clickable { openGroup(name) }.padding(vertical = 16.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clip(SmallShape).clickable { openGroup(name) }.padding(vertical = 16.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(width = 4.dp, height = 22.dp).background(groupColor(name), RoundedCornerShape(2.dp)))
                         Text(name, Modifier.weight(1f).padding(start = 14.dp), color = Color.White, fontSize = 17.sp)
                         Icon24(Ico.Right, null, Muted, 20.dp)
@@ -125,7 +125,7 @@ fun ExerciseList(lifts: List<Lift>, query: String, type: (String) -> Unit, group
                 }
             } else items(shown) { lift ->
                 Column {
-                    Row(Modifier.fillMaxWidth().clickable { pick(lift) }.heightIn(min = 56.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clip(SmallShape).clickable { pick(lift) }.heightIn(min = 56.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (chosen != null) Tick(lift.name in chosen, Modifier.padding(end = 14.dp).size(24.dp))
                         Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
                             Text(lift.name, color = Color.White, fontSize = 16.sp)

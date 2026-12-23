@@ -8,7 +8,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import java.time.LocalDate
@@ -38,7 +37,7 @@ class MainActivity : ComponentActivity() {
         val allBody = dao.body()
         val p = prefs(this)
         setContent {
-            MaterialTheme(colorScheme = AppColors) {
+            AppTheme {
                 RestTicker()
                 var screen by rememberSaveable { mutableStateOf("home") }
                 // Settings live in SharedPreferences, so this counter is what makes the screens re-read them

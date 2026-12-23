@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -134,7 +135,7 @@ fun ExerciseHub(dao: SetDao, lifts: List<Lift>, saved: List<Exercise>, all: List
             Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconBtn(Ico.Left, "Back") { up() }
                 Box(Modifier.weight(1f)) {
-                    Row(Modifier.clickable(onClickLabel = "Switch routine") { titleMenu = true }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.clip(SmallShape).clickable(onClickLabel = "Switch routine") { titleMenu = true }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(routine?.name ?: group ?: "All Exercises", Modifier.weight(1f, fill = false), color = Color.White, fontSize = 19.sp,
                             fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.width(6.dp))
@@ -276,7 +277,7 @@ private fun ColumnScope.RoutineDays(dao: SetDao, scope: CoroutineScope, book: Bo
                             val order = days.toMutableList().apply { add(index + step, removeAt(index)) }
                             scope.launch { dao.updateDays(order.mapIndexed { i, d -> d.copy(position = i + 1) }) }
                         }
-                    } else if (plans.isNotEmpty()) Text("Log all", Modifier.clickable { logDay(day) }.padding(horizontal = 14.dp, vertical = 16.dp),
+                    } else if (plans.isNotEmpty()) Text("Log all", Modifier.clip(SmallShape).clickable { logDay(day) }.padding(horizontal = 14.dp, vertical = 16.dp),
                         color = Pink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Box(Modifier.fillMaxWidth().height(2.dp).background(Track))

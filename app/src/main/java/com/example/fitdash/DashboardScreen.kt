@@ -47,7 +47,7 @@ fun ago(then: Long, now: Long): String {
     return if (minutes < 1) "just now" else if (minutes < 60) "$minutes min ago" else "${minutes / 60}h ago"
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d: Day, t: Targets, status: Pair<String, Color>,
     insight: Insight?, hasKey: Boolean, cardio: Boolean, analyze: () -> String?, sync: Sync, changed: () -> Unit, jump: Int?, landed: () -> Unit, go: Go) {
@@ -93,7 +93,7 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
             }
             if (sync.live) IconBtn(Ico.Refresh, "Sync now", if (sync.busy) Track else Color.White) { if (!sync.busy) sync.now() }
             Spacer(Modifier.width(6.dp))
-            Avatar(name, 52.dp, Modifier.semantics { contentDescription = "Settings" }.clickable(onClick = go.settings))
+            OnLight { Avatar(name, 52.dp, Modifier.semantics { contentDescription = "Settings" }.clip(CircleShape).clickable(onClick = go.settings)) }
         }
         CoachCard(insight, hasKey, trainingFacts(sets, t.gym, today), today, analyze, go.settings) { question, withBody ->
             chatPrompt(question, d, t, sets, if (withBody) b else null, today, sync.live, minute)
@@ -214,7 +214,7 @@ fun AppLaunchers() {
 
 private fun days(n: Int) = if (n == 1) "1 day" else "$n days"
 
-/** One line until it's opened: the label, an Analyze button and a chevron. */
+/** One line until it's opened: an Analyze button and a chevron. The status is already under the name above. */
 @Composable
 private fun CoachCard(insight: Insight?, hasKey: Boolean, facts: String, today: LocalDate, analyze: () -> String?, openSettings: () -> Unit, prompt: (String, Boolean) -> String) {
     val busy = CoachJob.busy
@@ -225,21 +225,14 @@ private fun CoachCard(insight: Insight?, hasKey: Boolean, facts: String, today: 
     Column(Modifier.fillMaxWidth().card(open)) {
         Row(Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Collapse" else "Expand") { open = !open }.heightIn(min = 58.dp).padding(start = 16.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text("AI Coach", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            val current = insight?.takeIf { it.date == today.toString() }
-            val (label, color) = when {
-                busy -> "Analyzing…" to Muted
-                error != null -> "Didn't finish" to Orange
-                current != null -> current.status to statusColor(current.status)
-                insight != null -> "${insight.status}, ${runCatching { dayTitle(LocalDate.parse(insight.date)).replace("Yesterday", "yesterday") }.getOrDefault(insight.date)}" to Muted
-                else -> "Not run yet" to Muted
+            Text("AI Coach", Modifier.weight(1f), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            OnLight {
+                Text(if (busy) "Analyzing…" else "Analyze", Modifier.clip(SmallShape).background(if (busy) Track else Pink).clickable(enabled = !busy) {
+                    open = true
+                    problem = null
+                    if (hasKey) problem = analyze()
+                }.padding(horizontal = 13.dp, vertical = 8.dp), color = if (busy) Muted else Bg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
-            Text(label, Modifier.weight(1f).padding(horizontal = 10.dp), color = color, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("Analyze", Modifier.clip(SmallShape).background(if (busy) Track else Pink).clickable(enabled = !busy) {
-                open = true
-                problem = null
-                if (hasKey) problem = analyze()
-            }.padding(horizontal = 13.dp, vertical = 8.dp), color = if (busy) Muted else Bg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.width(8.dp))
             Icon24(if (open) Ico.Up else Ico.Down, if (open) "Collapse coach" else "Expand coach", Muted, 22.dp)
         }
@@ -249,6 +242,7 @@ private fun CoachCard(insight: Insight?, hasKey: Boolean, facts: String, today: 
                 error?.let { Text(it, color = Orange, fontSize = 14.sp) }
                 if (busy) Text("Reading your week. You can leave this screen, and it keeps going.", color = Muted, fontSize = 14.sp)
                 if (insight != null) {
+                    if (insight.date != today.toString()) Text("From ${runCatching { dayTitle(LocalDate.parse(insight.date)).replace("Yesterday", "yesterday") }.getOrDefault(insight.date)}", color = Muted, fontSize = 13.sp)
                     insight.plain?.let { Text(it, color = Color.White, fontSize = 15.sp, lineHeight = 22.sp) }
                     Bullets("On track", insight.good, Ico.Check, Green)
                     Bullets("Fix this", insight.fixes, Ico.Alert, Orange)

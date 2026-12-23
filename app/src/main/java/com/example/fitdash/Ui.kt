@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -90,6 +91,20 @@ val CardShape = RoundedCornerShape(14.dp)
 val SmallShape = RoundedCornerShape(10.dp)
 
 /** The standard card: dark fill with a hairline border that turns white when it is the active one. */
+/** The app's theme, with press feedback that shows on dark surfaces. Without it, Material falls back to a black ripple. */
+@Composable
+fun AppTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = AppColors) { Pressed(Color.White, 0.22f, content) }
+
+/** Dark press feedback, for tappable things that are white or pink themselves. */
+@Composable
+fun OnLight(content: @Composable () -> Unit) = Pressed(Color.Black, 0.28f, content)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Pressed(color: Color, strength: Float, content: @Composable () -> Unit) = CompositionLocalProvider(
+    LocalRippleConfiguration provides RippleConfiguration(color, RippleAlpha(draggedAlpha = strength * 0.8f, focusedAlpha = strength * 0.7f, hoveredAlpha = strength * 0.4f, pressedAlpha = strength)),
+    content = content)
+
 fun Modifier.card(active: Boolean = false): Modifier =
     clip(CardShape).background(CardBg).border(if (active) 2.dp else 1.dp, if (active) Color.White else Line, CardShape)
 
@@ -194,7 +209,7 @@ fun IconBtn(icon: Ico, label: String, tint: Color = Color.White, modifier: Modif
 }
 
 @Composable
-fun MainButton(text: String, modifier: Modifier = Modifier, color: Color = Pink, enabled: Boolean = true, onClick: () -> Unit) {
+fun MainButton(text: String, modifier: Modifier = Modifier, color: Color = Pink, enabled: Boolean = true, onClick: () -> Unit) = OnLight {
     Button(onClick = onClick, modifier = modifier.heightIn(min = 46.dp), enabled = enabled, shape = SmallShape,
         colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Bg, disabledContainerColor = Track, disabledContentColor = Muted)) {
         Text(text, fontWeight = FontWeight.SemiBold, maxLines = 1)
