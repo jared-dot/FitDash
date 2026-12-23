@@ -51,14 +51,14 @@ class StatsTest {
     @Test fun `the copied prompt stands on its own`() {
         val sets = listOf(set("2026-12-16", 145.0, 8, "🟥 Incline Barbell Bench Press (Primary)"), set("2026-12-16", 145.0, 7, "🟥 Incline Barbell Bench Press (Primary)"))
         val body = BodyStats(listOf(BodyEntry("2026-12-22", 172.4, 18.5, SYNCED)), targets.copy(fatMultiplier = 1.6), tuesday)
-        val text = chatPrompt("Should I train today?", Day(steps = 588), targets.copy(fatMultiplier = 1.6), sets, body, tuesday, true)
+        val text = chatPrompt("Should I train today?", Day(steps = 588), targets.copy(fatMultiplier = 1.6), sets, body, tuesday, true, me = Me())
         assertTrue(text, "MY QUESTION\nShould I train today?" in text)
         assertTrue(text, "daysSinceLastWorkout: 6" in text)
         assertTrue(text, "2026-12-16: Incline Barbell Bench Press 145x8, 145x7" in text)
-        assertTrue(text, "bodyFat: 29.6% on 2026-12-22 (smart scale reading x 1.6, my own calibration)" in text)
+        assertTrue(text, "scaleBodyFat (ESTIMATE): 29.6% on 2026-12-22 (scale reading 18.5% × 1.6, my own calibration)" in text)
         assertFalse("sample data" in text)
         val without = chatPrompt("", Day(), targets, emptyList(), null, tuesday, false)
-        assertTrue("[type your question here]" in without && "sample data" in without && "WEIGHT AND BODY FAT" !in without)
+        assertTrue("[type your question here]" in without && "sample data" in without && "ABOUT ME" !in without)
         assertEquals("just now", ago(0, 30_000)); assertEquals("12 min ago", ago(0, 12 * 60_000L)); assertEquals("2h ago", ago(0, 130 * 60_000L))
     }
 
@@ -70,9 +70,81 @@ class StatsTest {
         assertEquals(2, ranked.level)
         val gain = strength(listOf(set("2026-12-09", 100.0, 5, "🟥 Lat Pulldown (Primary)"), set("2026-12-16", 105.0, 5, "🟥 Lat Pulldown (Primary)")), 170.0, tuesday)
         assertEquals("+5.8 lbs e1RM on Lat Pulldown in the last 7 days", gain.pr)
-        val none = strength(listOf(set("2026-12-16", 200.0, 8, "Hack Squat"), set("2026-12-16", 150.0, 8, "Romanian Deadlift - Smith Machine")), 170.0, tuesday)
+        val none = strength(listOf(set("2026-12-16", 60.0, 8, "EZ-Bar Preacher Curl"), set("2026-12-16", 150.0, 8, "Zercher Thing")), 170.0, tuesday)
         assertFalse(none.ranked)
         assertEquals(0f, none.progress)
+        assertEquals(listOf("Zercher Thing"), none.unmapped)
+    }
+
+    @Test fun `machine lifts count at a cautious factor`() {
+        val s = strength(listOf(set("2026-12-16", 200.0, 8, "🟥 Hack Squat (Primary)"), set("2026-12-16", 150.0, 8, "Romanian Deadlift - Smith Machine")), 170.0, tuesday)
+        assertEquals("Beginner", s.rank); assertEquals("Based on 2 of 6 lifts", s.basis); assertEquals(1.62f, s.progress, .01f)
+        val hack = s.lifts.first { it.core == Core.SQUAT_HACK }
+        assertTrue(hack.variant.estimate)
+        // 1.25 × 170 lbs at 0.8 is 265.6 on the machine, and the e1RM is 253.3
+        assertEquals(12.3, hack.next!!, .05)
+        // An old heavier set doesn't count once the last 90 days of training that lift are lighter
+        val bench = strength(listOf(set("2026-01-05", 300.0, 5), set("2026-12-16", 135.0, 5)), 170.0, tuesday)
+        assertEquals(157.5, bench.lifts.single().raw, .01)
+        val women = strength(listOf(set("2026-12-16", 135.0, 5)), 170.0, tuesday, female = true)
+        assertEquals("Intermediate", women.rank)
+        assertEquals(null, strength(listOf(set("2026-12-16", 400.0, 5)), 170.0, tuesday).lifts.single().next)
+    }
+
+    @Test fun `exercise names map to the right lift`() {
+        fun of(name: String) = ruleFor(name)?.let { "${it.core?.name ?: OTHER} ${it.variant?.id ?: ""}".trim() }
+        for ((name, lift) in listOf("🟥 Incline Barbell Bench Press (Primary)" to "INCLINE_BENCH barbell", "🟩 Flat Barbell Bench Press (Light)" to "BENCH barbell", "Hack Squat" to "SQUAT_HACK hack",
+            "Romanian Deadlift - Smith Machine" to "HINGE_RDL smith_rdl", "Smith RDL" to "HINGE_RDL smith_rdl", "Stiff-Legged Deadlift" to "HINGE_RDL rdl", "Sumo Deadlift" to "HINGE_RDL deadlift",
+            "🟥 Lat Pulldown (Primary)" to "PULL_ROW cable", "🟩 Cable Low Row - Narrow Grip (Light)" to "PULL_ROW cable", "Seated Cable Row" to "PULL_ROW cable", "T-Bar Row" to "PULL_ROW barbell",
+            "Incline Bench Dumbbell Row" to "PULL_ROW db", "Smith Machine Bench Press" to "BENCH smith", "Machine Chest Press" to "BENCH machine", "Incline Smith Press" to "INCLINE_BENCH smith",
+            "Seated Dumbbell Press" to "OHP db", "Machine Shoulder Press" to "OHP machine", "Barbell Squat" to "SQUAT_HACK barbell",
+            "EZ-Bar Preacher Curl" to "OTHER", "🟥 Hanging Leg Raise (Primary)" to "OTHER", "Leg Press" to "OTHER", "Upright Row" to "OTHER", "Seated Incline Dumbbell Curl" to "OTHER", "Rowing Machine" to "OTHER"))
+            assertEquals(name, lift, of(name))
+        assertNull(ruleFor("Zercher Thing"))
+        // Everything built in is known
+        assertEquals(emptyList<String>(), library(emptyList(), emptyList()).map { it.name }.filter { ruleFor(it) == null })
+    }
+
+    @Test fun `your own mapping beats the rules, and Gemini only fills gaps`() {
+        fun saved(name: String, lift: String, variant: String, source: String) = mapOf(mappingKey(name) to ExerciseMapping(mappingKey(name), lift, variant, source))
+        assertEquals(null, resolve("🟥 Lat Pulldown (Primary)", saved("Lat Pulldown (Light)", OTHER, "", BY_YOU))!!.core)
+        assertEquals(Core.PULL_ROW, resolve("Lat Pulldown", saved("Lat Pulldown", OTHER, "", BY_GEMINI))!!.core)
+        val zercher = resolve("Zercher Thing", saved("Zercher Thing", "SQUAT_HACK", "barbell", BY_GEMINI))!!
+        assertEquals(Core.SQUAT_HACK to BY_GEMINI, zercher.core to zercher.source)
+    }
+
+    @Test fun `DEXA scans stay apart from scale readings`() {
+        val old = BodyScan(1, "2026-01-12", 180.0, 29.6, null)
+        val new = BodyScan(2, "2026-12-20", 172.0, 24.1, 131.0)
+        val scale = listOf(BodyEntry("2026-01-10", 181.0, 18.5, SYNCED), BodyEntry("2026-01-20", 180.0, 18.3, SYNCED), BodyEntry("2026-12-20", 172.4, 16.0, SYNCED), BodyEntry("2026-12-22", 172.0, 15.9, SYNCED))
+        assertEquals(126.7, old.leanMass!!, .05); assertEquals(131.0, new.leanMass!!, .001)
+        assertEquals("−5.5 points body fat, +4.3 lbs lean, −11.8 lbs fat", scanChange(old, new))
+        assertEquals("11 months ago", scanAge(old, tuesday)); assertEquals("2 days ago", scanAge(new, tuesday)); assertEquals("5 ft 10 in", heightText(70.0))
+        assertEquals(11.2, scaleGap(old, scale)!!, .001)
+        val days = timeline(scale, listOf(old, new))
+        assertEquals(listOf("2026-01-10", "2026-01-12", "2026-01-20", "2026-12-20", "2026-12-22"), days.map { it.date })
+        assertEquals(24.1 to DEXA, days[3].fat to days[3].source)
+        val t = targets.copy(fatOffset = 8.0)
+        assertEquals(23.9, calibratedFat(days[4], t)!!, .001); assertEquals(24.1, calibratedFat(days[3], t)!!, .001)
+        val text = aboutMe(Me(BodyProfile(1, 70.0, "Male", "2023-10-22", "Cut"), listOf(old, new)), t.copy(goalWeight = 165.0), BodyStats(days, t, tuesday), tuesday)
+        for (line in listOf("height: 5 ft 10 in", "sex: male", "liftingExperience: 3 years 2 months", "currentPhase: cut", "goalWeight: 165 lbs",
+            "dexaAnchor (GROUND TRUTH): 24.1% body fat, 172.0 lbs, 131.0 lbs lean mass on 2026-12-20 (2 days ago)", "previousDexa (GROUND TRUTH): 29.6% body fat, 180.0 lbs, 126.7 lbs lean mass on 2026-01-12 (11 months ago)",
+            "scaleBodyFat (ESTIMATE): 23.9% on 2026-12-22 (scale reading 15.9% + 8, my own calibration)")) assertTrue("$line\nmissing from\n$text", line in text)
+        assertTrue("sex: not given" in aboutMe(Me(), targets, null, tuesday) && "no scan yet" in aboutMe(Me(), targets, null, tuesday))
+    }
+
+    @Test fun `the today check-in leaves earlier days out`() {
+        val d = Day(steps = 588, sleepMin = 385, kcal = 420, protein = 31, carbs = 42, fat = 10, stepDays = List(7) { 5000 } + 588, sleepDays = List(7) { 385 })
+        val t = targets.copy(bedTarget = 23 * 60)
+        val sets = listOf(set("2026-12-16", 100.0, 5))
+        val text = todaySummary(d, t, sets, tuesday, 14 * 60, null, Me())
+        for (line in listOf("calories: 420 of 1700 (1280 left)", "protein: 31 g of 128 g (97 g left)", "steps: 588 of 6500 (5912 left), about 59 min of walking", "lastNight: 6h 25m (goal 8h)",
+            "tonightTargetBedtime: 11:00 pm, in 9h", "day: workout day, nothing logged yet", "loggedToday: nothing")) assertTrue("$line\nmissing from\n$text", line in text)
+        for (word in listOf("2026-12-16", "average", "debt", "Overdue", "streak", "daysSince")) assertFalse("$word is in\n$text", word in text.substringAfter("NUTRITION TODAY"))
+        val done = todaySummary(d.copy(kcal = 1800), t, sets + set("2026-12-22", 105.0, 10) + set("2026-12-22", 200.0, 8, "Hack Squat", done = false), tuesday, 23 * 60 + 30, null, Me())
+        assertTrue(done, "calories: 1800 of 1700 (100 over)" in done && "11:00 pm, already past" in done && "workout under way, 1 planned sets left" in done && "loggedToday: Flat Barbell Bench Press 105x10" in done)
+        assertTrue("rest day, next workout tomorrow" in todaySummary(d, t, listOf(set("2026-12-21", 100.0, 5)), tuesday, 600, null, Me()))
+        assertEquals("Left today: 1,280 kcal, 97 g protein, 5,912 steps.", todayFacts(d, t))
     }
 
     @Test fun `planned sets don't count until they are ticked`() {
@@ -147,9 +219,9 @@ class StatsTest {
     }
 
     @Test fun `body fat multiplier skips DEXA scans`() {
-        assertEquals(29.6, calibratedFat(BodyEntry("2026-12-22", 172.0, 18.5, MANUAL), 1.6)!!, 0.001)
-        assertEquals(24.0, calibratedFat(BodyEntry("2026-12-22", 172.0, 24.0, DEXA), 1.6)!!, 0.001)
-        assertEquals(18.5, calibratedFat(BodyEntry("2026-12-22", 172.0, 18.5, SYNCED), 1.0)!!, 0.001)
+        assertEquals(29.6, calibratedFat(BodyEntry("2026-12-22", 172.0, 18.5, MANUAL), targets.copy(fatMultiplier = 1.6))!!, 0.001)
+        assertEquals(24.0, calibratedFat(BodyEntry("2026-12-22", 172.0, 24.0, DEXA), targets.copy(fatMultiplier = 1.6))!!, 0.001)
+        assertEquals(18.5, calibratedFat(BodyEntry("2026-12-22", 172.0, 18.5, SYNCED), targets)!!, 0.001)
         assertEquals(0.5f, goalProgress(180.0, 175.0, 170.0), 0.001f)
         assertEquals(0.5f, goalProgress(160.0, 165.0, 170.0), 0.001f)
         assertEquals(0f, goalProgress(180.0, 185.0, 170.0), 0.001f)
@@ -252,15 +324,18 @@ class StatsTest {
         val d = Day(steps = 588, sleepMin = 350, kcal = 900, protein = 40, stepDays = List(7) { 5000 } + 588, sleepDays = List(7) { 400 },
             kcalDays = listOf(1700, 1650, 2100, 1200, 1700, 0, 1750, 900), proteinDays = List(7) { 98 } + 40, carbDays = List(7) { 180 } + 60, fatDays = List(7) { 57 } + 20,
             bed = 25, beds = listOf(1380, 1420, 20), activities = listOf(Activity("Walk", java.time.LocalDateTime.parse("2026-12-20T18:00"), 34)))
-        val text = weekSummary(d, t, listOf(set("2026-12-16", 100.0, 5)), tuesday, body, 14 * 60)
+        val lifts = listOf(set("2026-12-16", 135.0, 5), set("2026-12-16", 95.0, 5, "Zercher Thing"))
+        val text = weekSummary(d, t, lifts, tuesday, body, 14 * 60, Me(), strength(lifts, 172.0, tuesday))
         for (line in listOf("alertsShownInApp: Workout Overdue, Behind Pace, Low Sleep", "timeNow: 2:00 pm",
             "averageStepsLast7FullDays: 5000 (goal 6500)", "recentActivities: Walk 34 min on 2026-12-20",
             "averageBedtime: 12:25 am, varies by about 26 min either side", "targetBedtime: 11:00 pm, average is 1h 25m later",
             "calorieAdherence: 4 of 6 logged days within 10% of goal, 1 over, 1 under",
             "protein: average 98 g of 128 g goal (30 g short), today so far 40 g", "carbs: average 180 g of 170 g goal (10 g over)", "fat: average 57 g of 57 g goal (0 g over)",
-            "weight: 172.0 lbs on 2026-12-22, goal 165 lbs", "weeklyTrend: ", "bodyFat: 29.6% on 2026-12-22, goal 15% (smart scale reading x 1.6, my own calibration)"))
+            "scaleWeight: 172.0 lbs on 2026-12-22, −7.0 lbs to goal", "weeklyTrend: ", "goalWeight: 165 lbs, goal body fat 15%", "scaleBodyFat (ESTIMATE): 29.6% on 2026-12-22 (scale reading 18.5% × 1.6, my own calibration)",
+            "strengthTier (computed by the app, final): Novice, 2.3 on a 0 to 4 scale, based on 1 of 6 lifts at 172.0 lbs bodyweight", "- Bench Press: Novice, e1RM 157.5 lbs from Flat Barbell Bench Press, 57.5 lbs short of Intermediate",
+            "coreLiftsNotLogged: Incline Bench, Squat / Hack Squat, Deadlift / RDL, Pulldown / Row, Overhead Press", "exercisesNotMatchedToALift: Zercher Thing"))
             assertTrue("$line\nmissing from\n$text", line in text)
-        assertFalse("WEIGHT" in weekSummary(d, t, emptyList(), tuesday))
+        assertFalse("ABOUT ME" in weekSummary(d, t, emptyList(), tuesday))
     }
 
     @Test fun `coach bullets split into on track and fixes`() {

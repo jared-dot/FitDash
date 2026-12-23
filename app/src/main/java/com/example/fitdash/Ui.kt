@@ -248,12 +248,12 @@ fun TopBar(title: String, back: () -> Unit, backLabel: String = "Back", subtitle
 
 /** White-on-black segmented control. */
 @Composable
-fun Segments(options: List<String>, selected: Int, modifier: Modifier = Modifier, pick: (Int) -> Unit) {
+fun Segments(options: List<String>, selected: Int, modifier: Modifier = Modifier, compact: Boolean = false, pick: (Int) -> Unit) {
     Row(modifier.fillMaxWidth().clip(SmallShape).background(CardBg).border(1.dp, Line, SmallShape).padding(3.dp)) {
         options.forEachIndexed { i, label ->
             val on = i == selected
             Text(label, Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (on) Color.White else Color.Transparent)
-                .semantics { this.selected = on }.clickable(role = Role.Tab) { pick(i) }.padding(vertical = 10.dp),
+                .semantics { this.selected = on }.clickable(role = Role.Tab) { pick(i) }.padding(vertical = if (compact) 7.dp else 10.dp),
                 color = if (on) Bg else Muted, fontSize = 14.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 1)
         }
     }

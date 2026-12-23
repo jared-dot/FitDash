@@ -5,13 +5,17 @@ import androidx.room.withTransaction
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val skipped = setOf("rest_ends", "rest_paused", "rest_used", "coach_waiting", "coach_waiting_live", "coach_waiting_at")
+private val skipped = setOf("rest_ends", "rest_paused", "rest_used", "coach_waiting", "coach_waiting_live", "coach_waiting_at", "coach_waiting_mode")
+
+/** Added in version 0.6, so older backups don't have them. */
+private val newer = setOf("BodyScan", "BodyProfile", "ExerciseMapping")
+private val everyTable = listOf("SetEntry", "Exercise", "Routine", "RoutineDay", "RoutineExercise", "BodyEntry") + newer
 
 /** Everything except the Gemini key and the profile photo, as one JSON file. */
 suspend fun writeBackup(c: Context): String {
     val db = database(c).openHelper.readableDatabase
     val tables = JSONObject()
-    for (table in listOf("SetEntry", "Exercise", "Routine", "RoutineDay", "RoutineExercise", "BodyEntry")) {
+    for (table in everyTable) {
         val rows = JSONArray()
         db.query("SELECT * FROM `$table`").use { q ->
             while (q.moveToNext()) {
@@ -41,10 +45,10 @@ suspend fun restoreBackup(c: Context, text: String): String {
     var sets = 0
     db.withTransaction {
         val raw = db.openHelper.writableDatabase
-        for (table in listOf("SetEntry", "Exercise", "Routine", "RoutineDay", "RoutineExercise", "BodyEntry")) {
+        for (table in everyTable) {
             raw.execSQL("DELETE FROM `$table`")
             val columns = raw.query("SELECT * FROM `$table` LIMIT 0").use { it.columnNames.toSet() }
-            val rows = tables.getJSONArray(table)
+            val rows = if (table in newer) tables.optJSONArray(table) ?: continue else tables.getJSONArray(table)
             for (i in 0 until rows.length()) {
                 val row = rows.getJSONObject(i)
                 val names = row.keys().asSequence().filter { it in columns }.toList()
@@ -53,6 +57,7 @@ suspend fun restoreBackup(c: Context, text: String): String {
             }
             if (table == "SetEntry") sets = rows.length()
         }
+        if (!tables.has("BodyScan")) moveScans(raw)
     }
     db.invalidationTracker.refreshVersionsAsync()
     val settings = file.getJSONObject("settings")

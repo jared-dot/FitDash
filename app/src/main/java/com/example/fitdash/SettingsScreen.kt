@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 
 /** Everything here saves as it is changed. `changed` tells the rest of the app to re-read the settings. */
 @Composable
-fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, body: List<BodyEntry>, t: Targets, resumes: Int, changed: () -> Unit, back: () -> Unit) {
+fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: Me, t: Targets, resumes: Int, changed: () -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val p = prefs(context)
@@ -52,6 +52,28 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, body: List<BodyEntry>, t: 
                 Text("Your photo is copied into the app and stays on this phone.", color = Muted, fontSize = 13.sp)
             }
 
+            SectionBar("Body Profile & DEXA Baseline")
+            Group {
+                ProfileFields(dao, me.profile)
+                TwoSettings("goal_weight", "Goal weight (lbs)", "None", changed, "goal_fat", "Goal body fat (%)", "None")
+            }
+            DexaCard(dao, me, raw)
+            Calibration(me, raw, t, changed)
+
+            SectionBar("Strength Level")
+            Group {
+                var standards by remember { mutableStateOf(false) }
+                var mapping by remember { mutableStateOf(false) }
+                val s = remember(sets, t, me) { strength(sets, t.bw, saved = me.mapping, female = me.female) }
+                Text(if (s.ranked) "${s.rank}, level ${s.level} of 4. ${s.basis}." else "No level yet. Log a core lift to get one.", color = Color.White, fontSize = 15.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuietButton("Standards", Modifier.weight(1f), icon = Ico.Trophy) { standards = true }
+                    QuietButton("Mapping", Modifier.weight(1f), icon = Ico.Link) { mapping = true }
+                }
+                if (standards) StandardsPanel(dao, sets, s, me) { standards = false }
+                if (mapping) MappingPanel(dao, sets, me.mapping) { mapping = false }
+            }
+
             SectionBar("Targets & Macros")
             Group {
                 TwoSettings("gym", "Workouts per week", "4", changed, "steps", "Daily steps", "6500")
@@ -75,11 +97,6 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, body: List<BodyEntry>, t: 
             SectionBar("Home Screen Widgets")
             Group { WidgetSettings(resumes) }
 
-            SectionBar("Renpho / DEXA Calibration")
-            Group {
-                TwoSettings("goal_weight", "Goal weight (lbs)", "None", changed, "goal_fat", "Goal body fat (%)", "None")
-            }
-            Calibration(body.lastOrNull { it.fat != null }, t.fatMultiplier, changed)
 
             SectionBar("AI Coach")
             Group {
@@ -87,7 +104,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, body: List<BodyEntry>, t: 
                 Entry(key, { key = it; secrets(context).edit().putString("gemini", it.trim()).apply(); changed() }, "Gemini API key (optional)",
                     keyboard = KeyboardType.Password, transformation = PasswordVisualTransformation())
                 Text("Get a free key at aistudio.google.com. It stays on this phone. Tapping Analyze sends a summary of your " +
-                    "workouts, steps, sleep, nutrition, weight and body fat to Google, which may use free-tier content to improve its products.", color = Muted, fontSize = 13.sp)
+                    "workouts, steps, sleep, nutrition, body profile and DEXA results to Google, which may use free-tier content to improve its products.", color = Muted, fontSize = 13.sp)
             }
 
             SectionBar("Backup / CSV")
@@ -98,7 +115,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, body: List<BodyEntry>, t: 
                 val backup = rememberSaveFile("application/json", "FitDash_Backup.json", "Backup saved") { writeBackup(context) }
                 val restore = rememberOpen { text -> restoreBackup(context, text).also { changed() } }
                 Text("Full backup", color = Color.White, fontSize = 16.sp)
-                Text("Workouts, routines, exercise notes, weigh-ins and settings. Your Gemini key and photo aren't included.", color = Muted, fontSize = 13.sp)
+                Text("Workouts, routines, exercise notes, weigh-ins, DEXA scans, your profile and settings. Your Gemini key and photo aren't included.", color = Muted, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MainButton("Back up", Modifier.weight(1f), onClick = backup)
                     QuietButton("Restore", Modifier.weight(1f)) { confirming = true }
@@ -110,7 +127,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, body: List<BodyEntry>, t: 
                     QuietButton("Import", Modifier.weight(1f), onClick = importCsv)
                     QuietButton("Export", Modifier.weight(1f), onClick = exportCsv)
                 }
-                if (confirming) ConfirmPanel("Restore a backup?", "This replaces every workout, routine, weigh-in and setting in the app with what's in the file.", "Choose file",
+                if (confirming) ConfirmPanel("Restore a backup?", "This replaces every workout, routine, weigh-in, scan and setting in the app with what's in the file.", "Choose file",
                     { confirming = false }, restore)
             }
         }

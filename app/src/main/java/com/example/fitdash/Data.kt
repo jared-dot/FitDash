@@ -48,6 +48,20 @@ data class RoutineExercise(
 @Entity
 data class BodyEntry(@PrimaryKey val date: String, val weight: Double?, val fat: Double?, val source: String)
 
+/** A DEXA scan, kept exactly as reported. Scale readings live in BodyEntry and never touch these rows. */
+@Entity
+data class BodyScan(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0, val date: String, val weight: Double?, val fat: Double, val lean: Double?, val notes: String = ""
+)
+
+/** One row about you. Height is in inches, and `since` is the date lifting began, so experience keeps counting. Null means not filled in. */
+@Entity
+data class BodyProfile(@PrimaryKey val id: Int = 1, val height: Double? = null, val sex: String? = null, val since: String? = null, val phase: String? = null)
+
+/** Which core lift an exercise counts towards, chosen by you or suggested by Gemini. `name` is its mappingKey. */
+@Entity
+data class ExerciseMapping(@PrimaryKey val name: String, val lift: String, val variant: String, val source: String)
+
 @Dao
 interface SetDao {
     @Query("SELECT * FROM SetEntry ORDER BY date, position, id") fun all(): Flow<List<SetEntry>>
@@ -79,6 +93,17 @@ interface SetDao {
     @Query("SELECT * FROM BodyEntry ORDER BY date") suspend fun bodySnapshot(): List<BodyEntry>
     @Upsert suspend fun saveBody(entries: List<BodyEntry>)
     @Delete suspend fun deleteBody(entry: BodyEntry)
+
+    @Query("SELECT * FROM BodyScan ORDER BY date, id") fun scans(): Flow<List<BodyScan>>
+    @Query("SELECT * FROM BodyScan ORDER BY date, id") suspend fun scanSnapshot(): List<BodyScan>
+    @Upsert suspend fun saveScan(scan: BodyScan)
+    @Delete suspend fun deleteScan(scan: BodyScan)
+    @Query("SELECT * FROM BodyProfile WHERE id = 1") fun profile(): Flow<BodyProfile?>
+    @Upsert suspend fun saveProfile(profile: BodyProfile)
+
+    @Query("SELECT * FROM ExerciseMapping") fun mappings(): Flow<List<ExerciseMapping>>
+    @Upsert suspend fun saveMappings(mappings: List<ExerciseMapping>)
+    @Query("DELETE FROM ExerciseMapping WHERE name = :name") suspend fun deleteMapping(name: String)
 }
 
 private val addExercisesAndRoutines = object : Migration(1, 2) {
@@ -120,16 +145,38 @@ private val splitRoutinesIntoDays = object : Migration(2, 3) {
     }
 }
 
+/** Version 4 adds the body profile, DEXA scans and exercise mappings. Scans logged as weigh-ins move to their own table. */
+private val addProfileScansAndMappings = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `BodyScan` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `date` TEXT NOT NULL, " +
+            "`weight` REAL, `fat` REAL NOT NULL, `lean` REAL, `notes` TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `BodyProfile` (`id` INTEGER NOT NULL, `height` REAL, `sex` TEXT, `since` TEXT, `phase` TEXT, PRIMARY KEY(`id`))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `ExerciseMapping` (`name` TEXT NOT NULL, `lift` TEXT NOT NULL, `variant` TEXT NOT NULL, `source` TEXT NOT NULL, PRIMARY KEY(`name`))")
+        moveScans(db)
+    }
+}
+
+/** Also used when restoring a backup made before scans had their own table. */
+fun moveScans(db: SupportSQLiteDatabase) {
+    db.execSQL("INSERT INTO `BodyScan` (`date`, `weight`, `fat`, `lean`, `notes`) SELECT `date`, `weight`, `fat`, NULL, '' FROM `BodyEntry` WHERE `source` = '$DEXA' AND `fat` IS NOT NULL")
+    db.execSQL("DELETE FROM `BodyEntry` WHERE `source` = '$DEXA' AND `fat` IS NOT NULL")
+    db.execSQL("UPDATE `BodyEntry` SET `source` = '$MANUAL' WHERE `source` = '$DEXA'")
+}
+
+/** Latest known bodyweight, from the scale or a scan. */
+suspend fun latestWeight(dao: SetDao): Double? = timeline(dao.bodySnapshot(), dao.scanSnapshot()).lastOrNull { it.weight != null }?.weight
+
 @Database(
-    entities = [SetEntry::class, Exercise::class, Routine::class, RoutineDay::class, RoutineExercise::class, BodyEntry::class],
-    version = 3, exportSchema = false
+    entities = [SetEntry::class, Exercise::class, Routine::class, RoutineDay::class, RoutineExercise::class, BodyEntry::class,
+        BodyScan::class, BodyProfile::class, ExerciseMapping::class],
+    version = 4, exportSchema = false
 )
 abstract class Db : RoomDatabase() { abstract fun sets(): SetDao }
 
 private var instance: Db? = null
 fun database(context: Context): Db =
     instance ?: Room.databaseBuilder(context, Db::class.java, "workouts.db")
-        .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays).build().also { instance = it }
+        .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings).build().also { instance = it }
 
 private fun parseCsv(text: String): List<List<String>> {
     val rows = mutableListOf<List<String>>()

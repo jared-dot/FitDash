@@ -31,6 +31,7 @@ def dashboard():
     expect(shows('Workout Overdue', False), 'a missed workout is called out')
     tap('Expand coach')
     expect(shows('Copy prompt', False), 'the coach opens')
+    expect(shows('Today', False) and shows('Week', False), 'the coach has Today and Week')
     shot('02_coach_open')
     tap('Collapse coach')
     for i, (card, inside) in enumerate([('Steps', '7-day average'), ('Sleep', 'Bedtime window'), ('Nutrition', 'Protein window'), ('Weight', '4-week trend')]):
@@ -41,6 +42,66 @@ def dashboard():
         expect(not find('Recent activities'), 'no activities until they are turned on')
         shot(f'03_card_{i}_{card.lower()}')
         alive(card)
+
+
+def strength():
+    launch()
+    up()
+    tap('Strength Standards')
+    expect(shows('Based on 3 of 6 lifts', False), 'the level comes from the lifts that were logged')
+    shot('03a_standards')
+    sh('input swipe 540 1500 540 700 300')
+    time.sleep(1)
+    shot('03b_standards_more')
+    sh('input swipe 540 700 540 1700 200')
+    time.sleep(1)
+    tap('Exercise Mapping', scroll=False)
+    shot('03c_mapping')
+    tap('Lat Pulldown')
+    shot('03d_mapping_choice')
+    tap('Not part of the level')
+    tap('Save', scroll=False)
+    expect(sql("SELECT lift,source FROM ExerciseMapping WHERE name='lat pulldown'") == 'OTHER|You', 'a changed mapping is saved')
+    tap('Close', scroll=False)
+    expect(shows('Based on 2 of 6 lifts', False), 'the level follows the mapping')
+    tap('Close', scroll=False)
+    alive('strength')
+
+
+def profile():
+    sh(f'am force-stop {PKG}')
+    launch()
+    tap('Settings')
+    for _ in range(6):
+        if find('Feet') and find('Male'):
+            break
+        sh('input swipe 540 1600 540 1000 300')
+        time.sleep(0.8)
+    boxes = [x for x in nodes() if 'EditText' in x[4]]
+    first = next(i for i, x in enumerate(boxes) if abs(x[3] - find('Feet')[3]) < 90)
+    fill(first, '5')
+    fill(first + 1, '10')
+    back()
+    tap('Male')
+    tap('Cut')
+    shot('09a_profile')
+    expect(sql('SELECT height,sex,phase FROM BodyProfile') == '70.0|Male|Cut', 'the profile is saved')
+    tap('Log DEXA scan')
+    tap(sh('date +%Y').strip(), scroll=False)
+    tap(str(int(sh('date +%Y')) - 1), scroll=False)
+    fill(0, '29.6')
+    fill(1, '180')
+    shot('09b_dexa')
+    tap('Save', scroll=False)
+    tap('Log follow-up DEXA')
+    fill(0, '24.1')
+    fill(1, '172')
+    expect(shows('points body fat', False), 'a follow-up compares itself with the last scan')
+    shot('09c_follow_up')
+    tap('Save', scroll=False)
+    expect(sql('SELECT count(*) FROM BodyScan') == '2', 'both scans are kept')
+    shot('09d_anchor')
+    alive('profile')
 
 
 def history():
@@ -169,7 +230,7 @@ if __name__ == '__main__':
     boot()
     print(adb('install', sys.argv[1]))
     launch()
-    for part in (seed, dashboard, history, settings, widgets, reminder):
+    for part in (seed, dashboard, strength, history, profile, settings, widgets, reminder):
         try:
             part()
         except Exception:

@@ -20,10 +20,10 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
-/** What the dashboard and the body screen show, with the multiplier already applied to body fat. */
+/** What the dashboard and the body screen show, with the calibration already applied to body fat. `entries` is a timeline(). */
 class BodyStats(entries: List<BodyEntry>, t: Targets, today: LocalDate) {
-    val weights = bodyPoints(entries, t.fatMultiplier, fat = false)
-    val fats = bodyPoints(entries, t.fatMultiplier, fat = true)
+    val weights = bodyPoints(entries, t, fat = false)
+    val fats = bodyPoints(entries, t, fat = true)
     val weight = weights.lastOrNull()
     val fat = fats.lastOrNull()
     val rawFat = entries.lastOrNull { it.fat != null }
@@ -32,23 +32,24 @@ class BodyStats(entries: List<BodyEntry>, t: Targets, today: LocalDate) {
     val change = weekAverage(weights, today.minusDays(28))?.let { old -> average?.let { it - old } }
     /** This week's average against last week's. */
     val weekChange = weekAverage(weights, today.minusDays(7))?.let { old -> average?.let { it - old } }
+    /** Four-week change in scale body fat only, so a scan never looks like a sudden jump. */
+    val fatChange = bodyPoints(entries.filter { it.source != DEXA }, t, fat = true).let { p -> weekAverage(p, today.minusDays(28))?.let { old -> weekAverage(p, today)?.let { it - old } } }
     val fatMass = if (weight != null && fat != null) weight.value * fat.value / 100 else null
     val progress: Float = t.goalWeight?.let { goal -> weights.firstOrNull()?.let { goalProgress(it.value, weight!!.value, goal) } } ?: 0f
 }
 
 fun signed(value: Double, unit: String) = (if (value > 0.049) "+" else if (value < -0.049) "−" else "") + "%.1f %s".format(kotlin.math.abs(value), unit)
 
-/** "18.5% × 1.6 = 29.6%", or null when nothing is being adjusted. */
-fun calibrationNote(entry: BodyEntry?, multiplier: Double): String? {
-    if (entry?.fat == null || entry.source == DEXA || multiplier == 1.0) return null
-    return "Scale reading %.1f%% × %s".format(entry.fat, fmt(multiplier))
-}
+/** "Scale reading 18.5% × 1.6", or null when nothing is being adjusted. */
+fun calibrationNote(entry: BodyEntry?, t: Targets): String? =
+    if (entry?.fat == null || entry.source == DEXA || !t.calibrated) null else "Scale reading ${calibration(entry.fat, t)}"
 
 @Composable
-fun BodyScreen(dao: SetDao, entries: List<BodyEntry>, t: Targets, changed: () -> Unit, back: () -> Unit) {
+fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, t: Targets, changed: () -> Unit, back: () -> Unit) {
     BackHandler { back() }
     val scope = rememberCoroutineScope()
     val today = LocalDate.now()
+    val entries = remember(raw, me) { timeline(raw, me.scans) }
     val stats = remember(entries, t) { BodyStats(entries, t, today) }
     var showFat by rememberSaveable { mutableIntStateOf(0) }
     var range by rememberSaveable { mutableIntStateOf(1) }
@@ -63,7 +64,7 @@ fun BodyScreen(dao: SetDao, entries: List<BodyEntry>, t: Targets, changed: () ->
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Stat("Weight", stats.weight?.let { "%.1f lbs".format(it.value) } ?: "No data", t.goalWeight?.let { "Goal ${fmt(it)} lbs" } ?: "No goal set", Modifier.weight(1f))
-                Stat("Body fat", stats.fat?.let { "%.1f%%".format(it.value) } ?: "No data", t.goalFat?.let { "Goal ${fmt(it)}%" } ?: "No goal set", Modifier.weight(1f))
+                Stat("Body fat", stats.fat?.let { "%.1f%%".format(it.value) } ?: "No data", if (stats.fat == null) t.goalFat?.let { "Goal ${fmt(it)}%" } ?: "No goal set" else if (stats.rawFat?.source == DEXA) "From DEXA" else "Scale estimate", Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 MainButton("Log weight", Modifier.weight(1f)) { logging = true }
@@ -88,24 +89,25 @@ fun BodyScreen(dao: SetDao, entries: List<BodyEntry>, t: Targets, changed: () ->
                 Fact("Change over 4 weeks", stats.change?.let { signed(it, "lbs") } ?: "Not enough data")
                 if (stats.weight != null && t.goalWeight != null) Fact("To goal", signed(t.goalWeight - stats.weight.value, "lbs"))
                 stats.fatMass?.let { mass ->
-                    Fact("Fat mass", "%.1f lbs".format(mass))
-                    Fact("Lean mass", "%.1f lbs".format(stats.weight!!.value - mass))
+                    Fact("Fat mass, estimated", "%.1f lbs".format(mass))
+                    Fact("Lean mass, estimated", "%.1f lbs".format(stats.weight!!.value - mass))
                 }
             }
-            SectionBar("Renpho / DEXA calibration")
-            Calibration(stats.rawFat, t.fatMultiplier, changed)
+            SectionBar("DEXA baseline")
+            DexaCard(dao, me, raw)
+            Calibration(me, raw, t, changed)
             SectionBar("History")
-            if (entries.isEmpty()) Text("Nothing logged yet. In Live mode, weigh-ins also arrive from Health Connect.", color = Muted)
+            if (raw.isEmpty()) Text("Nothing logged yet. In Live mode, weigh-ins also arrive from Health Connect.", color = Muted)
             else Column(Modifier.card()) {
-                entries.reversed().take(60).forEachIndexed { i, e ->
+                raw.reversed().take(60).forEachIndexed { i, e ->
                     if (i > 0) Rule()
                     Row(Modifier.heightIn(min = 54.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(dayTitle(LocalDate.parse(e.date)), color = Color.White, fontSize = 15.sp)
-                            Text(e.source, color = Muted, fontSize = 13.sp)
+                            Text(if (e.source == SYNCED) e.source else "Typed in", color = Muted, fontSize = 13.sp)
                         }
                         Text(e.weight?.let { "%.1f lbs".format(it) } ?: "", Modifier.width(86.dp), color = Color.White, fontSize = 15.sp, textAlign = TextAlign.End)
-                        Text(calibratedFat(e, t.fatMultiplier)?.let { "%.1f%%".format(it) } ?: "", Modifier.width(62.dp), color = Violet, fontSize = 15.sp, textAlign = TextAlign.End)
+                        Text(calibratedFat(e, t)?.let { "%.1f%%".format(it) } ?: "", Modifier.width(62.dp), color = Violet, fontSize = 15.sp, textAlign = TextAlign.End)
                         if (e.source == SYNCED) Spacer(Modifier.width(48.dp))
                         else IconBtn(Ico.Trash, "Delete this entry", Color(0xFF6A6A75)) { scope.launch { dao.deleteBody(e) } }
                     }
@@ -113,7 +115,7 @@ fun BodyScreen(dao: SetDao, entries: List<BodyEntry>, t: Targets, changed: () ->
             }
         }
     }
-    if (logging) LogBodyPanel(entries, { logging = false }) { scope.launch { dao.saveBody(listOf(it)) } }
+    if (logging) LogBodyPanel(raw, { logging = false }) { scope.launch { dao.saveBody(listOf(it)) } }
     if (goals) GoalsPanel(t, { goals = false }, changed)
 }
 
@@ -132,7 +134,6 @@ fun LogBodyPanel(entries: List<BodyEntry>, close: () -> Unit, save: (BodyEntry) 
     var date by remember { mutableStateOf(today) }
     var weight by remember { mutableStateOf("") }
     var fat by remember { mutableStateOf("") }
-    var dexa by remember { mutableStateOf(false) }
     fun number(s: String) = s.replace(',', '.').toDoubleOrNull()
     val w = number(weight)
     val f = number(fat)
@@ -140,7 +141,7 @@ fun LogBodyPanel(entries: List<BodyEntry>, close: () -> Unit, save: (BodyEntry) 
     val old = entries.firstOrNull { it.date == date.toString() }
     Panel("Log weight", close, listOf("Cancel" to close, "Save" to if (!valid) null else ({
         // A blank field keeps what that day already had
-        save(BodyEntry(date.toString(), w ?: old?.weight, f ?: old?.fat, if (dexa) DEXA else MANUAL))
+        save(BodyEntry(date.toString(), w ?: old?.weight, f ?: old?.fat, MANUAL))
         close()
     }))) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -150,8 +151,7 @@ fun LogBodyPanel(entries: List<BodyEntry>, close: () -> Unit, save: (BodyEntry) 
         }
         Entry(weight, { weight = it }, "Weight (lbs)", keyboard = KeyboardType.Decimal, placeholder = old?.weight?.let { fmt(it) })
         Entry(fat, { fat = it }, "Body fat (%), optional", keyboard = KeyboardType.Decimal, placeholder = old?.fat?.let { fmt(it) })
-        CheckRow("From a DEXA scan", dexa, "DEXA results are used as they are, without the multiplier") { dexa = it }
-        if (!dexa && fat.isNotBlank()) Text("Enter the number your scale shows. The app applies your multiplier.", color = Muted, fontSize = 13.sp)
+        Text("Enter what your scale shows. The app applies your calibration. DEXA scans have their own button further down.", color = Muted, fontSize = 13.sp)
     }
 }
 
@@ -168,30 +168,5 @@ private fun GoalsPanel(t: Targets, close: () -> Unit, changed: () -> Unit) {
         Entry(weight, { weight = it }, "Goal weight (lbs)", keyboard = KeyboardType.Decimal)
         Entry(fat, { fat = it }, "Goal body fat (%)", keyboard = KeyboardType.Decimal)
         Text("Leave a field blank for no goal.", color = Muted, fontSize = 13.sp)
-    }
-}
-
-/** The body-fat multiplier, shown on the body screen and in Settings. */
-@Composable
-fun Calibration(latest: BodyEntry?, multiplier: Double, changed: () -> Unit) {
-    val p = prefs(LocalContext.current)
-    fun set(value: String) { p.edit().putString("fatmult", value).apply(); changed() }
-    val preset = when (multiplier) { 1.0 -> 0; 1.6 -> 1; else -> 2 }
-    var custom by remember { mutableStateOf(preset == 2) }
-    var text by remember { mutableStateOf(fmt(multiplier)) }
-    Column(Modifier.card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Body fat multiplier", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-        Segments(listOf("1.0× (off)", "1.6×", "Custom"), if (custom) 2 else preset) {
-            custom = it == 2
-            if (it == 0) { text = "1"; set("1.0") }
-            if (it == 1) { text = "1.6"; set("1.6") }
-        }
-        if (custom) Entry(text, { value ->
-            text = value
-            value.replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.3..3.0 }?.let { set("$it") }
-        }, "Multiplier, 0.3 to 3", keyboard = KeyboardType.Decimal)
-        if (latest?.fat != null && latest.source != DEXA && multiplier != 1.0) Text("%.1f%% on the scale is shown as %.1f%%".format(latest.fat, latest.fat * multiplier), color = Violet, fontSize = 15.sp)
-        Text("This is your own calibration formula, not a medical or DEXA measurement. It scales every scale reading by the same amount. " +
-            "To set it, divide a DEXA result by what your scale said that week.", color = Muted, fontSize = 13.sp)
     }
 }

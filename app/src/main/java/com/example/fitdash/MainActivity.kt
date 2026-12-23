@@ -35,6 +35,9 @@ class MainActivity : ComponentActivity() {
         val dao = database(applicationContext).sets()
         val allSets = dao.all()
         val allBody = dao.body()
+        val allScans = dao.scans()
+        val myProfile = dao.profile()
+        val myMappings = dao.mappings()
         val p = prefs(this)
         setContent {
             AppTheme {
@@ -44,7 +47,12 @@ class MainActivity : ComponentActivity() {
                 var edits by remember { mutableIntStateOf(0) }
                 val changed: () -> Unit = { edits++ }
                 val sets by allSets.collectAsState(emptyList())
-                val body by allBody.collectAsState(emptyList())
+                val raw by allBody.collectAsState(emptyList())
+                val scans by allScans.collectAsState(emptyList())
+                val profile by myProfile.collectAsState(null)
+                val mappings by myMappings.collectAsState(emptyList())
+                val me = remember(profile, scans, mappings) { Me(profile ?: BodyProfile(), scans, mappings.associateBy { it.name }) }
+                val body = remember(raw, scans) { timeline(raw, scans) }
                 val t = remember(edits, body) { targets(p, body.lastOrNull { it.weight != null }?.weight) }
                 val live = remember(edits) { p.getBoolean("live", false) }
                 val name = remember(edits) { displayName(this) }
@@ -55,7 +63,7 @@ class MainActivity : ComponentActivity() {
                 val mock = remember(edits) { p.getInt("mock", 0) }
                 var liveDay by remember { mutableStateOf(Day()) }
                 var note by remember { mutableStateOf<String?>(LOADING) }
-                val insight = CoachJob.insight
+                val insights = CoachJob.insights
                 var syncs by remember { mutableIntStateOf(0) }
                 var asked by remember { mutableStateOf(false) }
                 var syncedAt by remember { mutableLongStateOf(0L) }
@@ -93,7 +101,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val day = if (live) liveDay else samples[mock.mod(samples.size)].let { if (cardio) it else it.copy(activities = emptyList()) }
                 // The coach's label counts for the day it was made. After that the app's own score takes over.
-                val coached = insight?.takeIf { it.date == LocalDate.now().toString() && it.live == live }
+                val coached = insights.values.filter { it.date == LocalDate.now().toString() && it.live == live }.maxByOrNull { it.at }
                 val label = coached?.status ?: status(day, t, if (live) LocalTime.now().hour else 22)
                 val problem = note
                 val shown = when {
@@ -109,14 +117,16 @@ class MainActivity : ComponentActivity() {
                 if (screen != "home") BackHandler { screen = "home" }
                 when (screen) {
                     "log" -> LogScreen(dao, sets, t, home)
-                    "body" -> BodyScreen(dao, body, t, changed, home)
-                    "settings" -> SettingsScreen(dao, sets, body, t, resumes, changed, home)
-                    else -> DashboardScreen(name, sets, body, day, t, shown, insight, key.isNotBlank(), cardio, {
+                    "body" -> BodyScreen(dao, raw, me, t, changed, home)
+                    "settings" -> SettingsScreen(dao, sets, raw, me, t, resumes, changed, home)
+                    else -> DashboardScreen(dao, name, sets, body, me, day, t, shown, insights, key.isNotBlank(), cardio, { mode ->
                         if (live && problem == LOADING) "Health data is still loading. Try again in a moment."
                         else {
                             val today = LocalDate.now()
                             val now = LocalTime.now().let { it.hour * 60 + it.minute }
-                            CoachJob.start(this, weekSummary(day, t, sets, today, BodyStats(body, t, today), now), live)
+                            val stats = BodyStats(body, t, today)
+                            CoachJob.start(this, mode, if (mode == Mode.Today) todaySummary(day, t, sets, today, now, stats, me)
+                                else weekSummary(day, t, sets, today, stats, now, me, strength(sets, t.bw, today, me.mapping, me.female)), live)
                             null
                         }
                     }, Sync(live, asked, syncedAt, syncFailed) { asked = true; syncs++ }, changed, card, { wantedCard = null }, Go({ screen = "log" }, { screen = "body" }, { screen = "settings" }))

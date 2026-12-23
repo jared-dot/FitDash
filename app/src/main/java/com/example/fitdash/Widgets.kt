@@ -75,7 +75,7 @@ class WidgetWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         try {
             if (prefs(c).getBoolean("live", false) && Health.inBackground(c)) {
                 val dao = database(c).sets()
-                HealthCache.save(c, Health.read(c, targets(prefs(c), dao.bodySnapshot().lastOrNull { it.weight != null }?.weight)))
+                HealthCache.save(c, Health.read(c, targets(prefs(c), latestWeight(dao))))
                 val fresh = bodyUpdates(Health.readBody(c), dao.bodySnapshot())
                 if (fresh.isNotEmpty()) dao.saveBody(fresh)
             }
@@ -118,7 +118,7 @@ object Widgets {
     suspend fun load(c: Context): List<Stat> {
         val p = prefs(c)
         val dao = database(c).sets()
-        val t = targets(p, dao.bodySnapshot().lastOrNull { it.weight != null }?.weight)
+        val t = targets(p, latestWeight(dao))
         val today = LocalDate.now()
         val now = LocalTime.now().let { it.hour * 60 + it.minute }
         if (!p.getBoolean("live", false)) return widgetStats(dao.snapshot(), samples[p.getInt("mock", 0).mod(samples.size)], t, today, now)

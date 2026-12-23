@@ -28,52 +28,12 @@ fun startOfWeek(today: LocalDate): LocalDate = today.with(TemporalAdjusters.prev
 fun plainName(name: String): String =
     name.replace(Regex("\\([^)]*\\)"), " ").replace(Regex("[^\\p{L}\\p{N} /&'.-]"), " ").replace(Regex("\\s+"), " ").trim()
 
-// Bodyweight multiples for Beginner, Novice, Intermediate, Advanced
-private val standards = listOf(
-    setOf("flat barbell bench press", "bench press", "barbell bench press") to listOf(0.5, 0.75, 1.25, 1.75),
-    setOf("incline barbell bench press", "incline bench press") to listOf(0.4, 0.6, 1.0, 1.4),
-    setOf("barbell squat", "squat", "back squat", "barbell back squat") to listOf(0.75, 1.25, 1.5, 2.25),
-    setOf("deadlift", "barbell deadlift", "sumo deadlift") to listOf(1.0, 1.5, 2.0, 2.5),
-    setOf("overhead press", "barbell overhead press", "military press") to listOf(0.35, 0.55, 0.8, 1.05)
-)
-
-data class Strength(val rank: String, val progress: Float, val level: Int, val weekSessions: Int, val pr: String) {
-    val ranked get() = rank != UNRANKED
-}
-const val UNRANKED = "Unranked"
-
 /** Days with at least one finished set, oldest first. */
 fun workoutDays(sets: List<SetEntry>): List<LocalDate> =
     sets.filter { it.done }.map { it.date }.distinct().sorted().map { LocalDate.parse(it) }
 
 fun workoutsThisWeek(sets: List<SetEntry>, today: LocalDate): Int =
     workoutDays(sets).count { it >= startOfWeek(today) && it <= today }
-
-fun strength(all: List<SetEntry>, bodyweight: Double, today: LocalDate = LocalDate.now()): Strength {
-    val sets = all.filter { it.done && it.reps > 0 }
-    val weekAgo = today.minusDays(6).toString()
-    val byLift = sets.groupBy { plainName(it.exercise).lowercase() }
-    val scores = standards.mapNotNull { (names, t) ->
-        val best = names.flatMap { byLift[it].orEmpty() }.maxOfOrNull { it.e1rm } ?: return@mapNotNull null
-        val ratio = best / bodyweight
-        val k = t.count { ratio >= it }
-        val lower = if (k == 0) 0.0 else t[k - 1]
-        if (k == 4) 4.0 else k + (ratio - lower) / (t[k] - lower)
-    }
-    var pr = "No new e1RM PR in the last 7 days"
-    var bestGain = 0.0
-    for (lift in sets.groupBy { it.exercise.lowercase() }.values) {
-        val (recent, older) = lift.partition { it.date >= weekAgo }
-        val best = recent.maxByOrNull { it.e1rm } ?: continue
-        val previous = older.maxOfOrNull { it.e1rm } ?: continue
-        val gain = best.e1rm - previous
-        if (gain > bestGain) { bestGain = gain; pr = "+%.1f lbs e1RM on %s in the last 7 days".format(gain, plainName(best.exercise)) }
-    }
-    val p = if (scores.isEmpty()) 0.0 else scores.average()
-    val rank = if (scores.isEmpty()) UNRANKED
-        else listOf("Untrained", "Beginner", "Novice", "Intermediate", "Advanced")[p.toInt()]
-    return Strength(rank, p.toFloat(), p.toInt(), workoutsThisWeek(all, today), pr)
-}
 
 /**
  * Ids of sets that were a personal record when performed: more weight than any earlier set of that exercise
@@ -242,9 +202,9 @@ fun planSets(plans: List<RoutineExercise>, all: List<SetEntry>, date: String): L
     }
 }
 
-/** Raw scale reading times the personal multiplier. DEXA results are used as they are. */
-fun calibratedFat(entry: BodyEntry, multiplier: Double): Double? =
-    entry.fat?.let { if (entry.source == DEXA) it else it * multiplier }
+/** Raw scale reading with the personal calibration. DEXA results are used as they are. */
+fun calibratedFat(entry: BodyEntry, t: Targets): Double? =
+    entry.fat?.let { if (entry.source == DEXA) it else (it * t.fatMultiplier + t.fatOffset).coerceIn(1.0, 80.0) }
 
 const val DEXA = "DEXA scan"
 const val MANUAL = "Manual"
@@ -259,8 +219,8 @@ fun goalProgress(start: Double, now: Double, goal: Double): Float {
 
 fun daysBetween(from: LocalDate, to: LocalDate): Int = ChronoUnit.DAYS.between(from, to).toInt()
 
-fun bodyPoints(body: List<BodyEntry>, multiplier: Double, fat: Boolean): List<Point> = body.mapNotNull { e ->
-    (if (fat) calibratedFat(e, multiplier) else e.weight)?.let { Point(LocalDate.parse(e.date), it) }
+fun bodyPoints(body: List<BodyEntry>, t: Targets, fat: Boolean): List<Point> = body.mapNotNull { e ->
+    (if (fat) calibratedFat(e, t) else e.weight)?.let { Point(LocalDate.parse(e.date), it) }
 }
 
 /** Average over the 7 days up to and including `end`. */

@@ -49,12 +49,13 @@ fun ago(then: Long, now: Long): String {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d: Day, t: Targets, status: Pair<String, Color>,
-    insight: Insight?, hasKey: Boolean, cardio: Boolean, analyze: () -> String?, sync: Sync, changed: () -> Unit, jump: Int?, landed: () -> Unit, go: Go) {
+fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<BodyEntry>, me: Me, d: Day, t: Targets, status: Pair<String, Color>,
+    insights: Map<Mode, Insight>, hasKey: Boolean, cardio: Boolean, analyze: (Mode) -> String?, sync: Sync, changed: () -> Unit, jump: Int?, landed: () -> Unit, go: Go) {
     val context = LocalContext.current
     val today = LocalDate.now()
     var open by rememberSaveable { mutableIntStateOf(0) }
-    val s = remember(sets, t, today) { strength(sets, t.bw, today) }
+    val s = remember(sets, t, today, me) { strength(sets, t.bw, today, me.mapping, me.female) }
+    var standards by remember { mutableStateOf(false) }
     val b = remember(body, t, today) { BodyStats(body, t, today) }
     val minute = rememberMinute()
     val resting = RestTimer.running || RestTimer.paused
@@ -95,17 +96,19 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
             Spacer(Modifier.width(6.dp))
             OnLight { Avatar(name, 52.dp, Modifier.semantics { contentDescription = "Settings" }.clip(CircleShape).clickable(onClick = go.settings)) }
         }
-        CoachCard(insight, hasKey, trainingFacts(sets, t.gym, today), today, analyze, go.settings) { question, withBody ->
-            chatPrompt(question, d, t, sets, if (withBody) b else null, today, sync.live, minute)
+        CoachCard(insights, hasKey, { if (it == Mode.Today) todayFacts(d, t) else trainingFacts(sets, t.gym, today) }, today, analyze, go.settings) { question, withBody ->
+            chatPrompt(question, d, t, sets, if (withBody) b else null, today, sync.live, minute, me.takeIf { withBody }, s)
         }
 
         SectionBar("Fitness")
         StatCard("Strength", "${s.weekSessions}/${t.gym} workouts this week",
-            if (s.ranked) "${s.rank} • Level ${s.level}/4" else "No rank yet",
-            Pink, s.progress, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, open == 0, spots[0], { toggle(0) }, go.log, always = { if (resting) WorkoutWindow(Modifier.padding(top = 14.dp)) }) {
+            if (s.ranked) "${s.rank} • Level ${s.level}/4" else s.rank,
+            Pink, s.progress, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, open == 0, spots[0], { toggle(0) }, go.log, always = { if (resting) WorkoutWindow(Modifier.padding(top = 14.dp)) }, info = { standards = true }) {
             if (!resting) WeekWindow(remember(sets, t, today) { weekStrip(sets, t.gym, today) })
             Text(s.pr, color = Color.White, fontSize = 14.sp)
-            if (!s.ranked) Text("Your rank comes from barbell bench, incline bench, squat, deadlift and overhead press. Log one to get it.", color = Muted, fontSize = 13.sp)
+            Text(if (s.ranked) s.basis + if (s.unmapped.isEmpty()) "." else ". ${s.unmapped.size} exercise${if (s.unmapped.size == 1) " isn't" else "s aren't"} matched to a lift yet."
+                else "Your level comes from bench, incline bench, squat, deadlift or RDL, pulldown or row, and overhead press. Log one to get it.", color = Muted, fontSize = 13.sp)
+            QuietButton("Strength Standards", Modifier.fillMaxWidth(), icon = Ico.Trophy) { standards = true }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MainButton("Open Workout Log", Modifier.weight(1f), onClick = go.log)
                 if (!resting) QuietButton("Rest", icon = Ico.Hourglass) { if (RestTimer.recent) RestTimer.resume() else RestTimer.start(t.restSec, "") }
@@ -163,14 +166,15 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
             }
             QuietButton("Open MyFitnessPal", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, MYFITNESSPAL) }
         }
-        val fatLine = b.fat?.let { "%.1f%% body fat".format(it.value) + if (b.rawFat?.source != DEXA && t.fatMultiplier != 1.0) " (×${fmt(t.fatMultiplier)})" else "" }
+        val fatLine = b.fat?.let { "%.1f%% body fat".format(it.value) + if (b.rawFat?.source == DEXA) " (DEXA)" else " (estimate)" }
         StatCard("Weight", b.weight?.let { "%.1f lbs".format(it.value) + (t.goalWeight?.let { g -> " / ${fmt(g)} lbs" } ?: "") } ?: "No weigh-ins yet",
             fatLine ?: "No body fat yet", Blue, 4f * b.progress, Glyph.Scale, weightFlag(b, t.goalWeight), open == 4, spots[4], { toggle(4) }, go.body) {
             WeightWindow(remember(b) { weightRange(b.weights, today) }, b.change, goalPace(b.average ?: b.weight?.value, b.change, t.goalWeight))
             Fact("7-day average", b.average?.let { "%.1f lbs".format(it) } ?: "No data")
             if (b.weight != null && t.goalWeight != null) Fact("To goal", signed(t.goalWeight - b.weight.value, "lbs"))
             t.goalFat?.let { Fact("Body fat goal", "${fmt(it)}%") }
-            calibrationNote(b.rawFat, t.fatMultiplier)?.let { Text("$it, your own calibration", color = Muted, fontSize = 13.sp) }
+            me.anchor?.let { Fact("DEXA anchor", "%.1f%%, ${scanAge(it, today)}".format(it.fat)) }
+            calibrationNote(b.rawFat, t)?.let { Text("$it, your own calibration", color = Muted, fontSize = 13.sp) }
             MainButton(if (b.weight == null) "Log weight" else "Open Weight & Body Fat", Modifier.fillMaxWidth(), onClick = go.body)
         }
 
@@ -178,6 +182,7 @@ fun DashboardScreen(name: String, sets: List<SetEntry>, body: List<BodyEntry>, d
         AppLaunchers()
     }
     }
+    if (standards) StandardsPanel(dao, sets, s, me) { standards = false }
     if (bedtime) Panel("Bedtime", { bedtime = false }) { BedtimeSettings(t, changed) }
 }
 
@@ -216,11 +221,13 @@ private fun days(n: Int) = if (n == 1) "1 day" else "$n days"
 
 /** One line until it's opened: an Analyze button and a chevron. The status is already under the name above. */
 @Composable
-private fun CoachCard(insight: Insight?, hasKey: Boolean, facts: String, today: LocalDate, analyze: () -> String?, openSettings: () -> Unit, prompt: (String, Boolean) -> String) {
-    val busy = CoachJob.busy
+private fun CoachCard(insights: Map<Mode, Insight>, hasKey: Boolean, facts: (Mode) -> String, today: LocalDate, analyze: (Mode) -> String?, openSettings: () -> Unit, prompt: (String, Boolean) -> String) {
+    val busy = CoachJob.running != null
     var open by rememberSaveable { mutableStateOf(false) }
+    var mode by rememberSaveable { mutableStateOf(Mode.Today) }
+    val insight = insights[mode]
     var problem by remember { mutableStateOf<String?>(null) }
-    val error = problem ?: CoachJob.error
+    val error = problem ?: CoachJob.error?.takeIf { it.first == mode }?.second
     var copying by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().card(open)) {
         Row(Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Collapse" else "Expand") { open = !open }.heightIn(min = 58.dp).padding(start = 16.dp, end = 12.dp),
@@ -230,7 +237,7 @@ private fun CoachCard(insight: Insight?, hasKey: Boolean, facts: String, today: 
                 Text(if (busy) "Analyzing…" else "Analyze", Modifier.clip(SmallShape).background(if (busy) Track else Pink).clickable(enabled = !busy) {
                     open = true
                     problem = null
-                    if (hasKey) problem = analyze()
+                    if (hasKey) problem = analyze(mode)
                 }.padding(horizontal = 13.dp, vertical = 8.dp), color = if (busy) Muted else Bg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.width(8.dp))
@@ -239,17 +246,19 @@ private fun CoachCard(insight: Insight?, hasKey: Boolean, facts: String, today: 
         AnimatedVisibility(open) {
             Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                 Rule()
+                Segments(Mode.entries.map { it.name }, mode.ordinal, Modifier.width(196.dp), compact = true) { mode = Mode.entries[it]; problem = null }
                 error?.let { Text(it, color = Orange, fontSize = 14.sp) }
-                if (busy) Text("Reading your week. You can leave this screen, and it keeps going.", color = Muted, fontSize = 14.sp)
+                CoachJob.running?.let { Text("Reading your ${it.name.lowercase().replace("today", "day")}. You can leave this screen, and it keeps going.", color = Muted, fontSize = 14.sp) }
                 if (insight != null) {
-                    if (insight.date != today.toString()) Text("From ${runCatching { dayTitle(LocalDate.parse(insight.date)).replace("Yesterday", "yesterday") }.getOrDefault(insight.date)}", color = Muted, fontSize = 13.sp)
+                    Text(if (insight.date == today.toString()) "From " + (if (insight.at == 0L) "today" else clock(java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(insight.at), java.time.ZoneId.systemDefault()).let { it.hour * 60 + it.minute }))
+                        else "From ${runCatching { dayTitle(LocalDate.parse(insight.date)).replace("Yesterday", "yesterday") }.getOrDefault(insight.date)}", color = Muted, fontSize = 13.sp)
                     insight.plain?.let { Text(it, color = Color.White, fontSize = 15.sp, lineHeight = 22.sp) }
                     Bullets("On track", insight.good, Ico.Check, Green)
-                    Bullets("Fix this", insight.fixes, Ico.Alert, Orange)
+                    if (mode == Mode.Today) Bullets("Next wins", insight.fixes, Ico.Star, Teal) else Bullets("Adjust", insight.fixes, Ico.Alert, Orange)
                     if (!insight.live) Text("Steps, sleep and food were mock data.", color = Muted, fontSize = 13.sp)
-                } else if (!busy) Text(if (hasKey) "Tap Analyze for a read on your training, steps, sleep, food and weight together."
+                } else if (!busy) Text(if (hasKey) if (mode == Mode.Today) "Tap Analyze for what you can still hit today." else "Tap Analyze for your trends and what to adjust next week."
                     else "Add a free Gemini API key in Settings to use the coach. Copy prompt works without one.", color = Muted, fontSize = 14.sp)
-                Text(facts, color = Muted, fontSize = 13.sp)
+                Text(facts(mode), color = Muted, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (!hasKey) MainButton("Add key", Modifier.weight(1f), onClick = openSettings)
                     QuietButton("Copy prompt", Modifier.weight(1f), icon = Ico.Copy) { copying = true }
@@ -326,7 +335,7 @@ private fun Macro(label: String, grams: Int, goal: Int, color: Color) {
 @Composable
 private fun StatCard(
     title: String, line1: String, line2: String, accent: Color, progress: Float, glyph: Glyph, flag: Flag?,
-    selected: Boolean, spot: BringIntoViewRequester, onTap: () -> Unit, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {},
+    selected: Boolean, spot: BringIntoViewRequester, onTap: () -> Unit, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {}, info: (() -> Unit)? = null,
     detail: @Composable ColumnScope.() -> Unit
 ) {
     Column(Modifier.bringIntoViewRequester(spot).fillMaxWidth().card(selected).combinedClickable(onClick = onTap, onDoubleClick = onDoubleTap).padding(horizontal = 18.dp, vertical = 20.dp)) {
@@ -335,7 +344,12 @@ private fun StatCard(
                 Text(title, color = accent, fontSize = 21.sp, fontWeight = FontWeight.Medium)
                 if (flag != null) Callout(flag)
                 Text(line1, color = Color.White, fontSize = 16.sp)
-                Text(line2, color = Muted, fontSize = 14.sp)
+                if (info == null) Text(line2, color = Muted, fontSize = 14.sp)
+                else Row(Modifier.padding(top = 3.dp).clip(SmallShape).background(accent.copy(alpha = 0.14f)).clickable(onClickLabel = "Strength Standards", onClick = info).padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(line2, color = Color.White, fontSize = 14.sp)
+                    Icon24(Ico.Info, "Strength Standards", accent, 17.dp)
+                }
             }
             // The title keeps the card's own color, and the ring carries the warning
             SegmentedRing(progress, if (flag == null) accent else levelColor(flag.level, accent), glyph, title, alert = flag != null)
