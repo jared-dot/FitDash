@@ -135,22 +135,42 @@ def fill(field, text):
     time.sleep(0.4)
 
 
+def field(label):
+    """Which text field this label belongs to: it's on the field, it's what the field is called, or it stands right above it."""
+    seen = nodes()
+    fields = [x for x in seen if 'EditText' in x[4]]
+    for i, x in enumerate(fields):
+        if x[1] == label:
+            return i
+    for spot in [x for x in seen if x[0] == label and 'EditText' not in x[4]]:
+        for i, x in enumerate(fields):
+            l, t, r, b = x[5]
+            if l <= spot[2] <= r and t - 40 <= spot[3] <= b + 40:
+                return i
+        below = [(x[5][1], i) for i, x in enumerate(fields) if x[5][0] - 20 <= spot[5][0] <= x[5][2] and 0 <= x[5][1] - spot[5][3] < 60]
+        if below:
+            return min(below)[1]
+    return None
+
+
+def hide_keyboard():
+    """Back closes the keyboard, but without one it would leave the screen."""
+    if 'mInputShown=true' in sh('dumpsys input_method | grep mInputShown'):
+        back()
+
+
 def fill_in(label, text, keyboard=False):
     """Fills the field with this label, wherever the screen has scrolled to. Closes the keyboard after, unless asked not to."""
     for swipe in ('', '540 1300 540 900 300', '540 1300 540 900 300', '540 700 540 1500 300', '540 700 540 1500 300'):
         if swipe:
             sh(f'input swipe {swipe}')
             time.sleep(0.8)
-        spot = find(label)
-        fields = [x for x in nodes() if 'EditText' in x[4]]
-        for i, x in enumerate(fields):
-            l, t, r, b = x[5]
-            # The label is on the field, or it's what the field is called when the label stands above it
-            if x[1] == label or spot and l <= spot[2] <= r and t - 40 <= spot[3] <= b + 40:
-                fill(i, text)
-                if not keyboard:
-                    back()
-                return
+        n = field(label)
+        if n is not None:
+            fill(n, text)
+            if not keyboard:
+                hide_keyboard()
+            return
     fail(f'no field called "{label}"')
 
 
@@ -161,17 +181,11 @@ def fill_in_below(label, text):
 
 
 def fill_setting(label, text):
-    """Fills a number in Settings, where the label is above the field instead of on it."""
+    """Fills a number in Settings, with the field clear of the bottom edge."""
     shows(label)
     sh('input swipe 540 1400 540 1100 300')
     time.sleep(0.8)
-    boxes = [x for x in nodes() if 'EditText' in x[4]]
-    for i, box in enumerate(boxes):
-        if box[1] == label:
-            fill(i, text)
-            back()
-            return
-    fail(f'no setting called "{label}": {[x[:2] for x in boxes]}')
+    fill_in(label, text)
 
 
 def type_in(label, text):
@@ -183,7 +197,7 @@ def type_in(label, text):
     # In small pieces, because Android throws away keys that are still waiting ten seconds after the command began, and a slow emulator takes that long
     sh('; '.join("input text '" + text[i:i + 16].replace(' ', '%s') + "'" for i in range(0, len(text), 16)))
     time.sleep(3)
-    back()
+    hide_keyboard()
 
 
 def open_log():
