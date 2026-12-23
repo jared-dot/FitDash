@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 
 /** Everything here saves as it is changed. `changed` tells the rest of the app to re-read the settings. */
 @Composable
-fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: Me, t: Targets, resumes: Int, changed: () -> Unit, back: () -> Unit) {
+fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: Me, t: Targets, resumes: Int, changed: () -> Unit, openImport: () -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var secretEdits by remember { mutableIntStateOf(0) }
@@ -121,11 +121,15 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                 val backup = rememberSaveFile("application/json", "FitDash_Backup.json", "Backup saved") { writeBackup(context) }
                 val restore = rememberOpen { text -> restoreBackup(context, text).also { changed() } }
                 Text("Full backup", color = Color.White, fontSize = 16.sp)
-                Text("Workouts, routines, exercise notes, food diary, recipes, weigh-ins, DEXA scans, your profile and settings. Your API keys and photo aren't included.", color = Muted, fontSize = 13.sp)
+                Text("Workouts, routines, exercise notes, food diary, recipes, imported activities, weigh-ins, DEXA scans, your profile and settings. Your API keys and photo aren't included.", color = Muted, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MainButton("Back up", Modifier.weight(1f), onClick = backup)
                     QuietButton("Restore", Modifier.weight(1f)) { confirming = true }
                 }
+                Rule()
+                Text("Import from other apps", color = Color.White, fontSize = 16.sp)
+                Text("Meals, workouts and weight from Health Connect's history, or from a CSV, JSON or zip file such as MyFitnessPal's export.", color = Muted, fontSize = 13.sp)
+                MainButton("Import Data", Modifier.fillMaxWidth(), onClick = openImport)
                 Rule()
                 Text("FitNotes CSV", color = Color.White, fontSize = 16.sp)
                 Text("Finished sets only. Importing skips sets you already have.", color = Muted, fontSize = 13.sp)
@@ -200,8 +204,12 @@ private fun ColumnScope.Connections(resumes: Int, changed: () -> Unit, back: () 
     }
     Text(label, color = color, fontSize = 15.sp)
     if (missing.isNotEmpty()) {
-        MainButton(if (missing.size == wanted.size) "Connect Health Connect" else "Allow the rest", Modifier.fillMaxWidth(), enabled = available) { connect.launch(wanted) }
+        MainButton(if (missing.size == wanted.size) "Connect Health Connect" else "Allow the rest", Modifier.fillMaxWidth(), enabled = available) { connect.launch(wanted + HealthSync.permissions.values) }
         Text("If no permission screen appears, open Health Connect with the button further down and allow FitDash there.", color = Muted, fontSize = 13.sp)
+    }
+    if (available) {
+        Rule()
+        HealthSyncSettings(granted, { connect.launch(HealthSync.permissions.values.toSet()) }, changed)
     }
     if (live && available) {
         var diagnosing by remember { mutableStateOf(false) }

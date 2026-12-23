@@ -20,7 +20,7 @@ private const val LOADING = "Loading health data"
 class MainActivity : ComponentActivity() {
     private var resumes by mutableIntStateOf(0)
     override fun onResume() { super.onResume(); RestTimer.tick(); CoachJob.onOpen(this); resumes++ }
-    override fun onStop() { super.onStop(); CoachJob.onLeave(); Widgets.refresh(this) }
+    override fun onStop() { super.onStop(); CoachJob.onLeave(); Widgets.refresh(this); HealthSync.later(this) }
     /** The card a widget asked for, until the dashboard has shown it. */
     private var wantedCard by mutableStateOf<Int?>(null)
     private fun readCard(intent: Intent?) { wantedCard = intent?.getIntExtra(Widgets.CARD, -1)?.takeIf { it >= 0 } }
@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
         val myProfile = dao.profile()
         val myMappings = dao.mappings()
         val myFood = database(applicationContext).food().totals()
+        val myDetails = database(applicationContext).sync().details()
         val p = prefs(this)
         setContent {
             AppTheme {
@@ -128,6 +129,9 @@ class MainActivity : ComponentActivity() {
                 }
                 // Workouts, settings and synced data all end up on the widgets
                 LaunchedEffect(sets, body, edits, liveDay, syncedAt, food) { Widgets.refresh(applicationContext) }
+                // Meals and workouts go to Health Connect shortly after they change. The repeat catches a workout ending.
+                val details by myDetails.collectAsState(emptyList())
+                LaunchedEffect(stored, food, details, edits, resumes) { delay(1500); while (true) { HealthSync.push(applicationContext); delay(300_000) } }
                 val card = wantedCard
                 LaunchedEffect(card) { if (card != null) screen = "home" }
                 val home = { screen = "home" }
@@ -136,7 +140,8 @@ class MainActivity : ComponentActivity() {
                     "log" -> LogScreen(dao, sets, t, movements, home)
                     "body" -> BodyScreen(dao, raw, me, bodySync.takeIf { live }, t, changed, home)
                     "food" -> NutritionScreen(reported, t, live, key.isNotBlank(), home)
-                    "settings" -> SettingsScreen(dao, sets, raw, me, t, resumes, changed, home)
+                    "settings" -> SettingsScreen(dao, sets, raw, me, t, resumes, changed, { screen = "import" }, home)
+                    "import" -> ImportScreen { screen = "settings" }
                     else -> DashboardScreen(dao, name, sets, body, me, bodySync.takeIf { live }, day, t, shown, insights, key.isNotBlank(), cardio, { mode ->
                         if (live && problem == LOADING) "Health data is still loading. Try again in a moment."
                         else {

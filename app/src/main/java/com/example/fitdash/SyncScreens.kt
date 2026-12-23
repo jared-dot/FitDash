@@ -1,0 +1,120 @@
+package com.example.fitdash
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** Writing meals and workouts to Health Connect: on or off, how it's going, and a button to do it now. */
+@Composable
+fun HealthSyncSettings(granted: Set<String>?, ask: () -> Unit, changed: () -> Unit) {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(HealthSync.wanted(context)) }
+    val allowed = HealthSync.allowed(granted.orEmpty())
+    val counts by remember { database(context).sync().writtenCounts() }.collectAsState(emptyList())
+    // Keeps "2 min ago" right
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(HealthSync.updates) { while (true) { now = System.currentTimeMillis(); delay(20_000) } }
+    val error = remember(HealthSync.updates) { HealthSync.error(context) }
+    val at = remember(HealthSync.updates) { HealthSync.syncedAt(context) }
+    fun save(value: Boolean) { on = value; prefs(context).edit().putBoolean("hc_write", value).apply(); changed() }
+
+    ToggleRow("Sync to Health Connect", "Shares meals and workouts you log in FitDash, so other apps can read them", on && allowed.isNotEmpty()) { want ->
+        save(want)
+        if (want && allowed.size < SyncKind.entries.size) ask()
+    }
+    if (granted == null) return
+    val status = syncStatus(true, on, allowed, HealthSync.running, error, at, now)
+    Text(status, color = if (allowed.isEmpty() || (on && error != null)) Orange else if (!on) Muted else Green, fontSize = 14.sp)
+    if (on && allowed.size == 1) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(if (SyncKind.FOOD in allowed) "Workouts aren't allowed yet." else "Meals aren't allowed yet.", Modifier.weight(1f), color = Gold, fontSize = 13.sp)
+        QuietButton("Allow", onClick = ask)
+    }
+    fun count(kind: SyncKind) = counts.firstOrNull { it.kind == kind.name }?.count ?: 0
+    if (counts.isNotEmpty()) Text("In Health Connect from FitDash: ${count(SyncKind.FOOD)} foods, ${count(SyncKind.WORKOUT)} workouts.", color = Muted, fontSize = 13.sp)
+    if (on && allowed.isNotEmpty()) QuietButton(if (HealthSync.running) "Syncing…" else "Sync Now", Modifier.fillMaxWidth(), enabled = !HealthSync.running, icon = Ico.Refresh) {
+        HealthSync.scope.launch { HealthSync.push(context.applicationContext, check = true) }
+    }
+}
+
+/** Under a day's exercises: when it was and how hard, or the button to say so. */
+@Composable
+fun FinishCard(day: List<SetEntry>, detail: WorkoutDetail?, today: Boolean, open: () -> Unit) {
+    val zone = ZoneId.systemDefault()
+    val parts = remember(day, detail) { workoutParts(day, listOfNotNull(detail).associateBy { it.date }, Instant.now(), zone) }
+    fun time(i: Instant) = i.atZone(zone).let { clock(it.hour * 60 + it.minute) }
+    val when_ = parts.joinToString(", ") { "${time(it.start)} to ${time(it.end)}" }
+    val more = listOfNotNull(when_.ifEmpty { null }, detail?.rpe?.let { "RPE ${fmt(it)}" }, detail?.notes?.ifBlank { null }).joinToString(". ")
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (more.isNotEmpty()) Text(more, color = Muted, fontSize = 13.sp)
+        if (today && detail?.finished != true) MainButton("Finish Workout", Modifier.fillMaxWidth(), Teal, onClick = open) else QuietButton("Workout Details", Modifier.fillMaxWidth(), onClick = open)
+    }
+}
+
+/** Times, effort and a note for one day's workout. Times start from the ticked sets and only become fixed when you change them. */
+@Composable
+fun WorkoutDetailsPanel(date: String, day: List<SetEntry>, detail: WorkoutDetail?, close: () -> Unit, save: (WorkoutDetail) -> Unit) {
+    val context = LocalContext.current
+    val zone = ZoneId.systemDefault()
+    val auto = remember(day) { workoutParts(day, emptyMap(), Instant.now(), zone) }
+    fun minute(ms: Long?) = ms?.let { Instant.ofEpochMilli(it).atZone(zone) }?.let { it.hour * 60 + it.minute }
+    var start by remember { mutableStateOf(minute(detail?.start ?: auto.firstOrNull()?.start?.toEpochMilli())) }
+    var end by remember { mutableStateOf(minute(detail?.end ?: auto.lastOrNull()?.end?.toEpochMilli())) }
+    var typed by remember { mutableStateOf(detail?.start != null) }
+    var rpe by remember { mutableStateOf(detail?.rpe) }
+    var note by remember { mutableStateOf(detail?.notes.orEmpty()) }
+    var picking by remember { mutableIntStateOf(0) }
+    val efforts = listOf<Double?>(null) + (2..20).map { it / 2.0 }.filter { it >= 6 || it % 1.0 == 0.0 }
+    fun at(minutes: Int, after: Int? = null): Long = LocalDate.parse(date).plusDays(if (after != null && minutes <= after) 1 else 0).atTime(minutes / 60, minutes % 60).atZone(zone).toInstant().toEpochMilli()
+    val halfTyped = typed && (start == null) != (end == null)
+    Panel("Finish Workout", close, listOf("Cancel" to close, "Save" to if (halfTyped) null else ({
+        val s = start; val e = end
+        val fixed = typed && s != null && e != null
+        save(WorkoutDetail(date, if (fixed) at(s!!) else null, if (fixed) at(e!!, s) else null, rpe, note.trim(), finished = true))
+    }))) {
+        TimeRow("Started", start, "Set") { picking = 1 }
+        TimeRow("Ended", end, "Set") { picking = 2 }
+        if (start == null || end == null) Text("These sets have no times, because they were imported or filled in on another day. Set both times if you want this workout in Health Connect.", color = Muted, fontSize = 13.sp)
+        else if (!typed && auto.size > 1) Text("There was a break of over 2 hours, so this is kept as ${auto.size} workouts. Changing a time makes it one.", color = Muted, fontSize = 13.sp)
+        Text("Effort (RPE), optional", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Picker(efforts.map { e -> if (e == null) "Not rated" else fmt(e) + when (e) { 10.0 -> ", nothing left"; 8.0 -> ", 2 more reps in you"; 6.0 -> ", comfortable"; else -> "" } }, efforts.indexOf(rpe).coerceAtLeast(0)) { rpe = efforts[it] }
+        Entry(note, { note = it }, "Note (optional)", singleLine = false)
+        if (!HealthSync.wanted(context)) Text("Sync to Health Connect is off in Settings, so this stays in FitDash.", color = Muted, fontSize = 13.sp)
+    }
+    if (picking != 0) TimePanel(if (picking == 1) "Started" else "Ended", (if (picking == 1) start else end) ?: (17 * 60 + if (picking == 1) 0 else 60), canClear = false, { picking = 0 }) { m ->
+        if (picking == 1) start = m else end = m
+        typed = true
+        picking = 0
+    }
+}
+
+/** Imported walks, runs and classes from that day. */
+@Composable
+fun ActivityList(list: List<PastActivity>, remove: (PastActivity) -> Unit) {
+    val zone = ZoneId.systemDefault()
+    Column(Modifier.fillMaxWidth().padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Also that day", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        list.forEach { a ->
+            Row(Modifier.fillMaxWidth().card().padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(a.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    val at = a.start?.let { Instant.ofEpochMilli(it).atZone(zone) }?.let { clock(it.hour * 60 + it.minute) }
+                    Text(listOfNotNull(hm(a.minutes), at, a.kcal?.let { "%,.0f kcal".format(it) }, a.app.ifBlank { null }).joinToString(", "), color = Muted, fontSize = 13.sp)
+                    if (a.notes.isNotBlank()) Text(a.notes, color = Muted, fontSize = 13.sp, maxLines = 3)
+                }
+                IconBtn(Ico.Trash, "Delete ${a.name}", Muted) { remove(a) }
+            }
+        }
+    }
+}

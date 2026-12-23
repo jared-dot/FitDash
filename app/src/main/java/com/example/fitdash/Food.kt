@@ -11,7 +11,7 @@ enum class Meal { Breakfast, Lunch, Dinner, Snacks }
 fun mealAt(hour: Int): Meal = if (hour < 11) Meal.Breakfast else if (hour < 16) Meal.Lunch else if (hour < 21) Meal.Dinner else Meal.Snacks
 
 /** Where a food's numbers came from. */
-enum class FoodSource(val label: String) { LOCAL("Local"), OFF("OFF"), USDA("USDA"), FATSECRET("FatSecret"), GEMINI("Gemini Est."), PHOTO("Gemini Photo"), PASTE("AI Paste"), RECIPE("Recipe") }
+enum class FoodSource(val label: String) { LOCAL("Local"), OFF("OFF"), USDA("USDA"), FATSECRET("FatSecret"), GEMINI("Gemini Est."), PHOTO("Gemini Photo"), PASTE("AI Paste"), RECIPE("Recipe"), HEALTH("Health Connect"), IMPORT("Imported") }
 
 enum class FoodUnit { GRAM, HUNDRED, SERVING }
 
@@ -83,7 +83,9 @@ data class FoodLogEntry(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val date: String, val meal: Meal, val name: String, val brand: String = "", val source: FoodSource,
     val foodId: Long? = null, val recipeId: Long? = null, val amount: Double, val unit: FoodUnit, val amountText: String, val grams: Double? = null,
-    val kcal: Double, val protein: Double, val carbs: Double, val fat: Double, val note: String = "", val at: Long = 0
+    val kcal: Double, val protein: Double, val carbs: Double, val fat: Double, val note: String = "", val at: Long = 0,
+    /** The import it came with, or 0 for what you logged here. Imported entries are never written to Health Connect. */
+    val run: Long = 0
 ) {
     val macros get() = Macros(kcal, protein, carbs, fat)
 }
@@ -199,7 +201,7 @@ fun foodOf(e: FoodLogEntry): FoodItem {
 
 /** The same entries for another day or meal. */
 fun copyEntries(entries: List<FoodLogEntry>, date: String, meal: Meal?, now: Long): List<FoodLogEntry> =
-    entries.map { it.copy(id = 0, date = date, meal = meal ?: it.meal, at = now) }
+    entries.map { it.copy(id = 0, date = date, meal = meal ?: it.meal, at = now, run = 0) }
 
 /** Foods logged before, newest first. */
 fun recentFoods(foods: List<FoodItem>): List<FoodItem> = foods.filter { it.lastUsed > 0 }.sortedByDescending { it.lastUsed }
@@ -243,7 +245,7 @@ val foodTables = listOf(
         "`note` TEXT NOT NULL, `lastUsed` INTEGER NOT NULL, `uses` INTEGER NOT NULL, `lastAmount` REAL, `lastUnit` TEXT)",
     "CREATE TABLE IF NOT EXISTS `FoodLogEntry` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `date` TEXT NOT NULL, `meal` TEXT NOT NULL, `name` TEXT NOT NULL, `brand` TEXT NOT NULL, `source` TEXT NOT NULL, " +
         "`foodId` INTEGER, `recipeId` INTEGER, `amount` REAL NOT NULL, `unit` TEXT NOT NULL, `amountText` TEXT NOT NULL, `grams` REAL, `kcal` REAL NOT NULL, `protein` REAL NOT NULL, `carbs` REAL NOT NULL, " +
-        "`fat` REAL NOT NULL, `note` TEXT NOT NULL, `at` INTEGER NOT NULL)",
+        "`fat` REAL NOT NULL, `note` TEXT NOT NULL, `at` INTEGER NOT NULL, `run` INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS `SavedRecipe` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `servings` REAL NOT NULL, `lastUsed` INTEGER NOT NULL, `uses` INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS `RecipeIngredient` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `recipeId` INTEGER NOT NULL, `position` INTEGER NOT NULL, `foodId` INTEGER, `name` TEXT NOT NULL, " +
         "`amountText` TEXT NOT NULL, `grams` REAL, `kcal` REAL NOT NULL, `protein` REAL NOT NULL, `carbs` REAL NOT NULL, `fat` REAL NOT NULL)")

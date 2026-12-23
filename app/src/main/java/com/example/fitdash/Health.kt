@@ -8,9 +8,11 @@ import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.BodyFatRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.NutritionRecord
+import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.WeightRecord
+import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
@@ -22,6 +24,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.Period
 import java.time.ZoneId
+import kotlin.reflect.KClass
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -33,6 +36,33 @@ object Health {
     private val fatPerm = HealthPermission.getReadPermission(BodyFatRecord::class)
     private val names = mapOf(stepsPerm to "steps", sleepPerm to "sleep", foodPerm to "nutrition", weightPerm to "weight", fatPerm to "body fat")
     private val activityPerm = HealthPermission.getReadPermission(ExerciseSessionRecord::class)
+    const val HISTORY = HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY
+    /** Whether this phone's Health Connect can share data from more than 30 days before you first connected it. */
+    fun historyOffered(c: Context): Boolean = available(c) && runCatching {
+        HealthConnectClient.getOrCreate(c).features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_HISTORY) == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+    }.getOrDefault(false)
+    /** What importing needs, on top of what's already allowed. */
+    fun importPermissions(c: Context, food: Boolean, workouts: Boolean, old: Boolean): Set<String> =
+        setOfNotNull(foodPerm.takeIf { food }, activityPerm.takeIf { workouts }, HISTORY.takeIf { old && historyOffered(c) })
+
+    /** Other apps' meals and sessions from `from` to `to`, both included, each with its id in Health Connect. FitDash's own are left out. */
+    suspend fun history(c: Context, from: LocalDate, to: LocalDate, food: Boolean, workouts: Boolean): History {
+        val zone = ZoneId.systemDefault()
+        val range = TimeRangeFilter.between(from.atStartOfDay(zone).toInstant(), to.plusDays(1).atStartOfDay(zone).toInstant())
+        suspend fun <T : Record> all(type: KClass<T>): List<T> {
+            val records = mutableListOf<T>()
+            var next: String? = null
+            do {
+                val page = connected(c) { it.readRecords(ReadRecordsRequest(type, range, pageSize = 1000, pageToken = next)) }
+                records += page.records.filter { it.metadata.dataOrigin.packageName != c.packageName }
+                next = page.pageToken
+            } while (!next.isNullOrEmpty())
+            return records
+        }
+        return History(if (food) all(NutritionRecord::class).mapNotNull { r -> foodFrom(r, appName(c, r.metadata.dataOrigin.packageName), zone)?.let { r.metadata.id to it } } else emptyList(),
+            if (workouts) all(ExerciseSessionRecord::class).mapNotNull { r -> activityFrom(r, appName(c, r.metadata.dataOrigin.packageName), zone)?.let { r.metadata.id to it } } else emptyList())
+    }
+
     const val BACKGROUND = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
     /** Whether this phone's Health Connect can share data with apps that aren't open. */
     fun backgroundOffered(c: Context): Boolean = available(c) && runCatching {
@@ -147,8 +177,12 @@ object Health {
             // Runs to midnight tonight, so an entry that covers the whole day is counted in full
             val range = TimeRangeFilter.between(from.atStartOfDay(), today.plusDays(1).atStartOfDay())
             if (foodPerm in have) part("nutrition") { client ->
-                val food = client.aggregateGroupByPeriod(AggregateGroupByPeriodRequest(setOf(NutritionRecord.ENERGY_TOTAL, NutritionRecord.PROTEIN_TOTAL,
-                    NutritionRecord.TOTAL_CARBOHYDRATE_TOTAL, NutritionRecord.TOTAL_FAT_TOTAL), range, Period.ofDays(1))).associate { it.startTime.toLocalDate() to it.result }
+                suspend fun totals(apps: Set<String>) = client.aggregateGroupByPeriod(AggregateGroupByPeriodRequest(setOf(NutritionRecord.ENERGY_TOTAL, NutritionRecord.PROTEIN_TOTAL,
+                    NutritionRecord.TOTAL_CARBOHYDRATE_TOTAL, NutritionRecord.TOTAL_FAT_TOTAL), range, Period.ofDays(1), apps.map { DataOrigin(it) }.toSet()))
+                // Meals FitDash wrote are in here too. They're counted from the diary, so only the other apps' food is asked for again.
+                val all = totals(emptySet())
+                val others = otherApps(all.flatMap { it.result.dataOrigins }.map { it.packageName }.toSet(), c.packageName)
+                val food = (if (others == null) all else if (others.isEmpty()) emptyList() else totals(others)).associate { it.startTime.toLocalDate() to it.result }
                 fun kcal(d: LocalDate): Int = food[d]?.get(NutritionRecord.ENERGY_TOTAL)?.inKilocalories?.toInt() ?: 0
                 fun protein(d: LocalDate): Int = food[d]?.get(NutritionRecord.PROTEIN_TOTAL)?.inGrams?.toInt() ?: 0
                 fun carbs(d: LocalDate): Int = food[d]?.get(NutritionRecord.TOTAL_CARBOHYDRATE_TOTAL)?.inGrams?.toInt() ?: 0
@@ -199,7 +233,7 @@ object Health {
                     pageSize = 5000, pageToken = next))
                 records += page.records.map { StepRecord(it.metadata.dataOrigin.packageName, it.startTime, it.endTime, it.count) }
                 next = page.pageToken
-            } while (next != null)
+            } while (!next.isNullOrEmpty())
             if (to == today) count = records.count { it.end.atZone(zone).toLocalDate() == today }
             val ends = records.groupBy { it.app to it.end.atZone(zone).toLocalDate() }.mapValues { (_, l) -> l.maxOf { it.end }.atZone(zone).let { it.hour * 60 + it.minute } }
             return stepsByDay(records, zone).filterKeys { it in from..to }.mapValues { (day, apps) -> apps.mapValues { (app, n) -> n to (ends[app to day] ?: 1439) } }
@@ -221,13 +255,13 @@ object Health {
     /** Sessions from the last 14 days, such as walks and runs a Fitbit detected. */
     private suspend fun readActivities(c: Context, client: HealthConnectClient, zone: ZoneId): List<Activity> {
         val range = TimeRangeFilter.between(LocalDate.now().minusDays(13).atStartOfDay(zone).toInstant(), Instant.now())
-        return tidyActivities(client.readRecords(ReadRecordsRequest(ExerciseSessionRecord::class, range)).records.map {
+        return tidyActivities(client.readRecords(ReadRecordsRequest(ExerciseSessionRecord::class, range)).records.filter { it.metadata.dataOrigin.packageName != c.packageName }.map {
             Activity(activityNames[it.exerciseType] ?: it.title?.takeIf { s -> s.isNotBlank() } ?: "Workout", it.startTime.atZone(zone).toLocalDateTime(),
                 Duration.between(it.startTime, it.endTime).toMinutes().toInt(), appName(c, it.metadata.dataOrigin.packageName))
         })
     }
 
-    private val activityNames = mapOf(
+    val activityNames = mapOf(
         ExerciseSessionRecord.EXERCISE_TYPE_WALKING to "Walk", ExerciseSessionRecord.EXERCISE_TYPE_RUNNING to "Run",
         ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL to "Treadmill run", ExerciseSessionRecord.EXERCISE_TYPE_HIKING to "Hike",
         ExerciseSessionRecord.EXERCISE_TYPE_BIKING to "Bike ride", ExerciseSessionRecord.EXERCISE_TYPE_BIKING_STATIONARY to "Stationary bike",
@@ -244,7 +278,7 @@ object Health {
 
     private suspend fun lastFood(c: Context, client: HealthConnectClient, range: TimeRangeFilter, zone: ZoneId): FoodEntry? {
         val newest = client.readRecords(ReadRecordsRequest(NutritionRecord::class, range, ascendingOrder = false, pageSize = 50)).records
-            .maxByOrNull { it.metadata.lastModifiedTime } ?: return null
+            .filter { it.metadata.dataOrigin.packageName != c.packageName }.maxByOrNull { it.metadata.lastModifiedTime } ?: return null
         val id = newest.metadata.dataOrigin.packageName
         return FoodEntry(appName(c, id), newest.metadata.lastModifiedTime.atZone(zone).toLocalDateTime())
     }

@@ -8,10 +8,11 @@ import org.json.JSONObject
 private val skipped = setOf("rest_ends", "rest_paused", "rest_used", "coach_waiting", "coach_waiting_live", "coach_waiting_at", "coach_waiting_mode")
 
 /** Added in version 0.6 and later, so older backups don't have them. */
-private val newer = setOf("BodyScan", "BodyProfile", "ExerciseMapping", "ExerciseAlias", "MergeChoice", "FoodItem", "FoodLogEntry", "SavedRecipe", "RecipeIngredient")
+private val newer = setOf("BodyScan", "BodyProfile", "ExerciseMapping", "ExerciseAlias", "MergeChoice", "FoodItem", "FoodLogEntry", "SavedRecipe", "RecipeIngredient",
+    "WorkoutDetail", "PastActivity", "ImportedRecord", "ImportRun")
 private val everyTable = listOf("SetEntry", "Exercise", "Routine", "RoutineDay", "RoutineExercise", "BodyEntry") + newer
 
-/** Everything except the Gemini key and the profile photo, as one JSON file. */
+/** Everything except your keys, the profile photo and the list of what this phone has written to Health Connect, as one JSON file. */
 suspend fun writeBackup(c: Context): String {
     val db = database(c).openHelper.readableDatabase
     val tables = JSONObject()

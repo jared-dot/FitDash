@@ -126,7 +126,7 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
                             val slot = today.firstOrNull()
                             val position = slot?.position ?: ((all.filter { it.date == date }.maxOfOrNull { it.position } ?: 0) + 1)
                             dao.insert(listOf(SetEntry(date = date, exercise = lift.name, category = lift.category, weight = newWeight,
-                                reps = newReps, position = position, superset = slot?.superset ?: 0)))
+                                reps = newReps, position = position, superset = slot?.superset ?: 0, at = setTime(date))))
                             finished(saved = true)
                         }
                     }
@@ -149,7 +149,7 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
                     }.padding(start = 2.dp, end = 4.dp)) {
                     SetLine(set, set.id in won, i + 1, { commenting = set }) {
                         scope.launch {
-                            dao.update(set.copy(done = !set.done))
+                            dao.update(set.copy(done = !set.done, at = if (set.done) null else setTime(date)))
                             if (!set.done) finished(saved = false)
                         }
                     }
@@ -226,7 +226,7 @@ private fun HistoryTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, w
 fun copyToToday(set: SetEntry, all: List<SetEntry>, today: LocalDate): SetEntry {
     val day = all.filter { it.date == today.toString() }
     val same = day.firstOrNull { it.exercise == set.exercise }
-    return set.copy(id = 0, date = today.toString(), notes = "", done = false, rawName = null, sessionRole = (same ?: set).sessionRole, roleFrom = (same ?: set).roleFrom,
+    return set.copy(id = 0, date = today.toString(), notes = "", done = false, rawName = null, at = null, sessionRole = (same ?: set).sessionRole, roleFrom = (same ?: set).roleFrom,
         position = same?.position ?: ((day.maxOfOrNull { it.position } ?: 0) + 1), superset = same?.superset ?: 0)
 }
 

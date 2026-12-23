@@ -84,6 +84,8 @@ class WidgetWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         } catch (e: Exception) {
             // The widgets keep the last numbers that were read
         }
+        // Writing is allowed in the background, so a workout nobody finished by hand still gets there
+        HealthSync.push(c)
         Widgets.draw(c)
         return Result.success()
     }

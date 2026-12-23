@@ -54,6 +54,7 @@ fun Modifier.glassCard(): Modifier = clip(GlassShape).background(Brush.verticalG
 fun sourceColor(s: FoodSource) = when (s) {
     FoodSource.LOCAL -> Pink; FoodSource.OFF -> Orange; FoodSource.USDA -> Green; FoodSource.FATSECRET -> Blue
     FoodSource.GEMINI, FoodSource.PHOTO, FoodSource.PASTE -> Violet; FoodSource.RECIPE -> Teal
+    FoodSource.HEALTH, FoodSource.IMPORT -> Blue
 }
 
 @Composable
@@ -147,7 +148,7 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, hasKey: Boolean, bac
     }
     editing?.let { e ->
         FoodSheet(foodOf(e), e.amount to e.unit, e.meal, "Save", { editing = null }, delete = { scope.launch { dao.deleteEntries(listOf(e)) } }) { a, u, m ->
-            scope.launch { dao.updateEntry(entryOf(foodOf(e), a, u, e.date, m ?: e.meal, e.at).copy(id = e.id, foodId = e.foodId, recipeId = e.recipeId)) }
+            scope.launch { dao.updateEntry(entryOf(foodOf(e), a, u, e.date, m ?: e.meal, e.at).copy(id = e.id, foodId = e.foodId, recipeId = e.recipeId, run = e.run)) }
         }
     }
     copying?.let { m -> CopyMealPanel(dao, iso, m, { copying = null }) { copyFrom(it, m, "That meal") } }

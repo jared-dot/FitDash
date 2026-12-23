@@ -321,13 +321,15 @@ class FoodTest {
             val run = db.createStatement()
             run.execute("CREATE TABLE `BodyScan` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `date` TEXT NOT NULL, `totalWeightLbs` REAL, `leanSoftTissueLbs` REAL, `fatLbs` REAL, `boneLbs` REAL, `notes` TEXT NOT NULL, `oldFatPercent` REAL)")
             run.execute("INSERT INTO BodyScan VALUES (3, '2026-10-10', 152.6, 105.4, 42.4, 4.9, 'Rexall', NULL), (9, '2024-02-02', NULL, NULL, NULL, NULL, '', 31.5)")
-            (dexaScansAside + foodTables).forEach { run.execute(it) }
+            run.execute("CREATE TABLE `SetEntry` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `date` TEXT NOT NULL)"); run.execute("INSERT INTO SetEntry VALUES (1, '2026-12-20')")
+            (dexaScansAside + foodTables + syncTables).forEach { run.execute(it) }
+            val time = run.executeQuery("SELECT at FROM SetEntry"); time.next(); time.getLong(1); assertTrue(time.wasNull())
             val r = run.executeQuery("SELECT weight, fat, lean, notes FROM BodyScan ORDER BY id")
             r.next(); assertEquals(152.6, r.getDouble(1), 0.0); assertEquals(27.785, r.getDouble(2), .001); assertEquals(105.4, r.getDouble(3), 0.0); assertEquals("Rexall", r.getString(4))
             r.next(); r.getDouble(1); assertTrue(r.wasNull()); assertEquals(31.5, r.getDouble(2), 0.0)
             // Bone and the exact pounds wait here for the DEXA build
             val kept = run.executeQuery("SELECT boneLbs FROM BodyScanInPounds WHERE id = 3"); kept.next(); assertEquals(4.9, kept.getDouble(1), 0.0)
-            for (table in listOf("FoodItem", "FoodLogEntry", "SavedRecipe", "RecipeIngredient")) assertFalse(run.executeQuery("SELECT * FROM $table").next())
+            for (table in listOf("FoodItem", "FoodLogEntry", "SavedRecipe", "RecipeIngredient", "WorkoutDetail", "PastActivity", "HealthWrite", "ImportedRecord", "ImportRun")) assertFalse(run.executeQuery("SELECT * FROM $table").next())
         }
     }
 }

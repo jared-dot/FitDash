@@ -217,6 +217,7 @@ fun calibratedFat(entry: BodyEntry, t: Targets): Double? =
 const val DEXA = "DEXA scan"
 const val MANUAL = "Manual"
 const val SYNCED = "Health Connect"
+const val IMPORTED = "Imported"
 
 /** How far from the first recorded value to the goal, 0 to 1. Works for losing and gaining. */
 fun goalProgress(start: Double, now: Double, goal: Double): Float {
