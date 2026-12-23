@@ -265,7 +265,7 @@ object Widgets {
                 if (tall) {
                     val inner = size.height - 26
                     val notes = s.notes.drop(if (s.badge) 1 else 0).take(if (inner >= 124 * font) 2 else 1)
-                    val below = 32 * font + (if (s.bar == null) 0 else 13) + notes.size * 16 * font
+                    val below = 32 * font + (if (s.bar == null) 0 else 13) + (if (s.badge) 11 + 14 * font else 0f) + notes.size * 16 * font
                     val ring = minOf(inner - below, size.width * .43f).coerceIn(40f, 120f)
                     setImageViewBitmap(R.id.ring, ringPicture(kind, s, ring))
                     text(R.id.title, s.title, tone(accents[kind]))

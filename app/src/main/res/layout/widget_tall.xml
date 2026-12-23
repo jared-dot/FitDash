@@ -10,13 +10,13 @@
             <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="8dp">
                 <TextView android:id="@+id/title" style="@style/WidgetLine" android:textSize="13sp" android:textStyle="bold" />
                 <TextView android:id="@+id/flag" style="@style/WidgetLine" android:maxLines="2" android:textSize="12sp" />
-                <TextView android:id="@+id/badge" style="@style/WidgetLine" android:layout_width="wrap_content" android:layout_marginTop="4dp"
-                    android:paddingHorizontal="7dp" android:paddingVertical="3dp" android:textSize="11sp" />
             </LinearLayout>
         </LinearLayout>
         <TextView android:id="@+id/value" style="@style/WidgetLine" android:layout_marginTop="4dp" android:textSize="22sp" android:textStyle="bold" />
         <ImageView android:id="@+id/bar" android:layout_width="match_parent" android:layout_height="6dp" android:layout_marginTop="5dp" android:layout_marginBottom="2dp"
             android:scaleType="fitXY" android:importantForAccessibility="no" />
+        <TextView android:id="@+id/badge" style="@style/WidgetLine" android:layout_width="wrap_content" android:layout_marginTop="5dp"
+            android:paddingHorizontal="8dp" android:paddingVertical="3dp" android:textSize="12sp" />
         <TextView android:id="@+id/note" style="@style/WidgetLine" android:textSize="12sp" />
         <TextView android:id="@+id/note2" style="@style/WidgetLine" android:textSize="12sp" />
     </LinearLayout>
