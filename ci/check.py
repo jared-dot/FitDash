@@ -2,7 +2,6 @@
 import datetime, random, sys, time, traceback
 from phone import *
 
-APK = sys.argv[1]
 BENCH = 'Flat Barbell Bench Press'
 
 
@@ -168,7 +167,7 @@ def reminder():
 
 if __name__ == '__main__':
     boot()
-    print(adb('install', APK))
+    print(adb('install', sys.argv[1]))
     launch()
     for part in (seed, dashboard, history, settings, widgets, reminder):
         try:
