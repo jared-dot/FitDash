@@ -110,6 +110,8 @@ class StoredFoodTest {
                 val kept = "id, date, meal, name, brand, source, foodId, recipeId, amount, unit, amountText, grams, kcal, protein, carbs, fat, note, at, run, basis, confidence" + columns.joinToString("") { ", $it" }
                 old.execSQL("INSERT INTO FoodLogEntry ($kept) SELECT $kept FROM Newer"); old.execSQL("DROP TABLE Newer")
                 if (columns.isNotEmpty()) old.execSQL("UPDATE FoodLogEntry SET wasteGrams = 30")
+                // Scans had their older columns until version 10
+                old.execSQL("DROP TABLE BodyScan"); old.execSQL(dexaScansAside[1]); old.execSQL("INSERT INTO BodyScan VALUES (1, '2026-10-10', 152.6, 27.8, 105.4, 'Rexall')")
                 old.version = version
             }
             val now = openDatabase(app, "old.db")

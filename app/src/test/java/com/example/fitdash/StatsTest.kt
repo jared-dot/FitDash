@@ -321,21 +321,24 @@ class StatsTest {
     }
 
     @Test fun `DEXA scans stay apart from scale readings`() {
-        val old = BodyScan(1, "2026-01-12", 180.0, 29.6, null)
-        val new = BodyScan(2, "2026-12-20", 172.0, 24.1, 131.0)
+        val old = BodyScan(1, "2026-01-12", 180.0, null, 53.28, null)
+        val new = BodyScan(2, "2026-12-20", 172.0, 124.8, 41.5, 5.7)
         val scale = listOf(BodyEntry("2026-01-10", 181.0, 18.5, SYNCED), BodyEntry("2026-01-20", 180.0, 18.3, SYNCED), BodyEntry("2026-12-20", 172.4, 16.0, SYNCED), BodyEntry("2026-12-22", 172.0, 15.9, SYNCED))
-        assertEquals(126.7, old.leanMass!!, .05); assertEquals(131.0, new.leanMass!!, .001)
-        assertEquals("−5.5 points body fat, +4.3 lbs lean, −11.8 lbs fat", scanChange(old, new))
+        assertEquals("−5.5 points body fat, +3.8 lbs fat-free mass, −11.8 lbs fat", scanChange(old, new))
         assertEquals("11 months ago", scanAge(old, tuesday)); assertEquals("2 days ago", scanAge(new, tuesday)); assertEquals("5 ft 10 in", heightText(70.0))
         assertEquals(11.2, scaleGap(old, scale)!!, .001)
         val days = timeline(scale, listOf(old, new))
         assertEquals(listOf("2026-01-10", "2026-01-12", "2026-01-20", "2026-12-20", "2026-12-22"), days.map { it.date })
-        assertEquals(24.1 to DEXA, days[3].fat to days[3].source)
+        assertEquals(24.1, days[3].fat!!, .05); assertEquals(DEXA, days[3].source)
+        // A scan's weight is calculated, so it never joins the scale's: a day with only a scan has none, and one with both keeps the scale's
+        assertEquals(listOf(181.0, null, 180.0, 172.4, 172.0), days.map { it.weight })
+        assertEquals(172.0, bodyweight(scale, listOf(old, new))!!, 0.0); assertEquals(172.0, bodyweight(emptyList(), listOf(new, old))!!, 0.0); assertNull(bodyweight(emptyList(), emptyList()))
         val t = targets.copy(fatOffset = 8.0)
-        assertEquals(23.9, calibratedFat(days[4], t)!!, .001); assertEquals(24.1, calibratedFat(days[3], t)!!, .001)
+        assertEquals(23.9, calibratedFat(days[4], t)!!, .001); assertEquals(24.1, calibratedFat(days[3], t)!!, .05)
         val text = aboutMe(Me(BodyProfile(1, 70.0, "Male", "2023-10-22", "Cut"), listOf(old, new)), t.copy(goalWeight = 165.0), BodyStats(days, t, tuesday), tuesday)
         for (line in listOf("height: 5 ft 10 in", "sex: male", "liftingExperience: 3 years 2 months", "currentPhase: cut", "goalWeight: 165 lbs",
-            "dexaAnchor (GROUND TRUTH): 24.1% body fat, 172.0 lbs, 131.0 lbs lean mass on 2026-12-20 (2 days ago)", "previousDexa (GROUND TRUTH): 29.6% body fat, 180.0 lbs, 126.7 lbs lean mass on 2026-01-12 (11 months ago)",
+            "dexaAnchor (GROUND TRUTH): total weight 172.0 lbs (calculated by the scanner, not weighed), lean soft tissue 124.8 lbs (72.6%), fat 41.5 lbs (24.1%), bone 5.7 lbs (3.3%), fat-free mass 130.5 lbs, on 2026-12-20 (2 days ago)",
+            "previousDexa (GROUND TRUTH): total weight 180.0 lbs (calculated by the scanner, not weighed), lean soft tissue not given, fat 53.3 lbs (29.6%), bone not given, fat-free mass 126.7 lbs, on 2026-01-12 (11 months ago)",
             "scaleBodyFat (ESTIMATE): 23.9% on 2026-12-22 (scale reading 15.9% + 8, my own calibration)")) assertTrue("$line\nmissing from\n$text", line in text)
         assertTrue("sex: not given" in aboutMe(Me(), targets, null, tuesday) && "no scan yet" in aboutMe(Me(), targets, null, tuesday))
     }
@@ -408,7 +411,8 @@ class StatsTest {
     @Test fun `the graph strip names the set behind a point`() {
         val sets = listOf(set("2026-12-01", 105.0, 10), set("2026-12-01", 110.0, 5), set("2026-12-01", 95.0, 12), set("2026-12-08", 200.0, 1))
         val day = LocalDate.parse("2026-12-01")
-        assertEquals("105.0 lbs × 10 reps", pointDetail(sets, Metric.E1rm, 1, day))
+        // 105 x 10 estimates higher, but a set of 3 to 6 reps speaks for the day when there is one
+        assertEquals("110.0 lbs × 5 reps", pointDetail(sets, Metric.E1rm, 1, day))
         assertEquals("110.0 lbs × 5 reps", pointDetail(sets, Metric.MaxWeight, 1, day))
         assertEquals("95.0 lbs × 12 reps", pointDetail(sets, Metric.MaxReps, 1, day))
         assertEquals("105.0 lbs × 10 reps", pointDetail(sets, Metric.Records, 8, day))
@@ -692,5 +696,27 @@ class StatsTest {
         assertEquals("Neck", categoryOf("Neck", "Neck Curl"))
         assertTrue(search(library(emptyList(), emptyList()), "dum press").all { "Dumbbell" in it.name && "Press" in it.name })
         assertEquals("2.5", fmt(2.5)); assertEquals("12.25", fmt(12.25)); assertEquals("135", fmt(135.0))
+    }
+
+    @Test fun `an e1RM trend prefers 3 to 6 reps and never compares across rep ranges`() {
+        val five = set("2026-11-10", 150.0, 5); val eleven = set("2026-11-10", 135.0, 11); val eight = set("2026-12-10", 145.0, 8); val twelve = set("2026-12-10", 135.0, 12)
+        // 135 x 11 estimates higher than 150 x 5, and the five still speaks for the period
+        assertTrue(eleven.e1rm > five.e1rm); assertEquals(five, trendSet(listOf(eleven, five)))
+        assertEquals(eight, trendSet(listOf(eight, twelve))); assertNull(trendSet(emptyList()))
+        assertEquals(listOf(RepRange.LOW, RepRange.LOW, RepRange.STRENGTH, RepRange.STRENGTH, RepRange.HIGH, RepRange.HIGH), listOf(1, 2, 3, 6, 7, 12).map { repRange(it) })
+        assertEquals("175.0 lbs -> 180.8 lbs (up, both from 3-6 reps)", e1rmChange(five, set("2026-12-10", 155.0, 5)))
+        assertEquals("180.1 lbs rough -> 182.8 lbs rough (up, both from 7+ reps)", e1rmChange(eleven, twelve))
+        assertEquals("175.0 lbs from 5 reps -> 182.8 lbs rough from 12 reps (rep range changed from 3-6 reps to 7+ reps, so this isn't a gain or a loss)", e1rmChange(five, twelve))
+        // The coach gets it in those words, and the PR line doesn't call it a record
+        val both = listOf(five, twelve)
+        assertTrue("Flat Barbell Bench Press 175.0 lbs from 5 reps -> 182.8 lbs rough from 12 reps (rep range changed" in weekSummary(Day(), targets, both, tuesday))
+        assertEquals("No new e1RM PR in the last 7 days", strength(listOf(five, twelve.copy(date = "2026-12-20")), 170.0, tuesday).pr)
+        // On the graph each day uses its 3 to 6 rep set, and the change is pointed out
+        val days = listOf(set("2026-10-01", 145.0, 5), five, eleven, twelve)
+        val points = series(days, Metric.E1rm); val ranges = pointRanges(days, points)
+        assertEquals(175.0, points[1].value, .01); assertEquals("150.0 lbs × 5 reps", pointDetail(days, Metric.E1rm, 1, LocalDate.parse("2026-11-10")))
+        assertEquals(listOf(RepRange.STRENGTH, RepRange.STRENGTH, RepRange.HIGH), ranges)
+        assertEquals("Rep range changed on 2026-12-10, from 3-6 reps to 7+ reps. A jump there isn't a real change in strength. The trend line follows your 7+ reps days.", rangeChange(points, ranges) { "$it" })
+        assertNull(rangeChange(points.take(2), ranges.take(2)) { "$it" })
     }
 }

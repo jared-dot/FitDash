@@ -13,11 +13,9 @@ class Me(val profile: BodyProfile = BodyProfile(), val scans: List<BodyScan> = e
     /** The most recent scan. Scale readings are compared with it and never change it. */
     val anchor get() = scans.maxByOrNull { it.date }
     val previous get() = scans.sortedByDescending { it.date }.getOrNull(1)
+    /** From the latest scan: what the goal check is worked out from. */
+    val fatFreeMassLbs get() = anchor?.fatFreeMassLbs
 }
-
-/** Lean mass as reported, or worked out from weight and body fat. */
-val BodyScan.leanMass: Double? get() = lean ?: weight?.let { it * (1 - fat / 100) }
-val BodyScan.fatMass: Double? get() = weight?.let { it * fat / 100 }
 
 fun heightText(inches: Double): String = "${(inches / 12).toInt()} ft ${fmt(Math.round((inches % 12) * 10) / 10.0)} in"
 
@@ -33,23 +31,26 @@ fun lengthOfTime(from: LocalDate, to: LocalDate): String {
 
 fun scanAge(scan: BodyScan, today: LocalDate): String = LocalDate.parse(scan.date).let { if (it >= today) "today" else lengthOfTime(it, today) + " ago" }
 
-/** "−5.5 points body fat, +3.2 lbs lean, −9.1 lbs fat" between two scans. */
+/** "−5.5 points body fat, +3.2 lbs fat-free mass, −9.1 lbs fat" between two scans. Lean soft tissue joins in once both scans have it. */
 fun scanChange(old: BodyScan, new: BodyScan): String = listOfNotNull(
-    signed(new.fat - old.fat, "points") + " body fat",
-    old.leanMass?.let { a -> new.leanMass?.let { signed(it - a, "lbs") + " lean" } },
-    old.fatMass?.let { a -> new.fatMass?.let { signed(it - a, "lbs") + " fat" } }).joinToString(", ")
+    old.fatPercent?.let { a -> new.fatPercent?.let { signed(it - a, "points") + " body fat" } },
+    usableLean(old)?.let { a -> usableLean(new)?.let { signed(it - a, "lbs") + " lean soft tissue" } },
+    old.fatFreeMassLbs?.let { a -> new.fatFreeMassLbs?.let { signed(it - a, "lbs") + " fat-free mass" } },
+    old.fatLbs?.let { a -> new.fatLbs?.let { signed(it - a, "lbs") + " fat" } }).joinToString(", ")
 
-/** Scale readings, with each DEXA scan standing in for that day's reading. */
+private fun usableLean(s: BodyScan) = s.leanSoftTissueLbs?.takeIf { scanProblem(s) == null }
+
+/** Scale readings, with each DEXA scan standing in for that day's body fat. Its weight is calculated, not weighed, so it never joins the scale's. */
 fun timeline(body: List<BodyEntry>, scans: List<BodyScan>): List<BodyEntry> {
     val days = body.associateBy { it.date }
-    return (days + scans.associate { it.date to BodyEntry(it.date, it.weight ?: days[it.date]?.weight, it.fat, DEXA) }).values.sortedBy { it.date }
+    return (days + scans.filter { it.fatPercent != null }.associate { it.date to BodyEntry(it.date, days[it.date]?.weight, it.fatPercent, DEXA) }).values.sortedBy { it.date }
 }
 
 /** How far the scale was from a scan, going by its readings within two weeks of it. */
 fun scaleGap(scan: BodyScan, body: List<BodyEntry>): Double? {
     val day = LocalDate.parse(scan.date)
     return body.filter { it.source != DEXA && it.fat != null && abs(daysBetween(day, LocalDate.parse(it.date))) <= 14 }.mapNotNull { it.fat }
-        .takeIf { it.isNotEmpty() }?.average()?.let { Math.round((scan.fat - it) * 10) / 10.0 }
+        .takeIf { it.isNotEmpty() }?.average()?.let { scale -> scan.fatPercent?.let { Math.round((it - scale) * 10) / 10.0 } }
 }
 
 /** The profile lines both coach prompts start with. */
@@ -61,7 +62,7 @@ fun aboutMe(me: Me, t: Targets, body: BodyStats?, today: LocalDate): String = bu
     appendLine("liftingExperience: ${p.since?.let { lengthOfTime(LocalDate.parse(it), today) } ?: "not given"}")
     appendLine("currentPhase: ${p.phase?.lowercase() ?: "not given"}")
     appendLine("goalWeight: ${t.goalWeight?.let { "${fmt(it)} lbs" } ?: "not set"}" + (t.goalFat?.let { ", goal body fat ${fmt(it)}%" } ?: ""))
-    fun line(s: BodyScan) = "%.1f%% body fat".format(s.fat) + (s.weight?.let { ", %.1f lbs".format(it) } ?: "") + (s.leanMass?.let { ", %.1f lbs lean mass".format(it) } ?: "") + " on ${s.date} (${scanAge(s, today)})"
+    fun line(s: BodyScan) = "${scanExport(s)}, on ${s.date} (${scanAge(s, today)})"
     val anchor = me.anchor
     appendLine("dexaAnchor (GROUND TRUTH): ${anchor?.let { line(it) } ?: "no scan yet"}")
     me.previous?.let { appendLine("previousDexa (GROUND TRUTH): ${line(it)}. Change since: ${scanChange(it, anchor!!)}") }

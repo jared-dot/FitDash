@@ -78,7 +78,7 @@ class MainActivity : ComponentActivity() {
                 val sets = remember(stored, movements) { assignRoles(stored, movements) }
                 LaunchedEffect(stored, mappings) { if (mappings != null) saveRoles(dao, stored, sets) }
                 val body = remember(raw, scans) { timeline(raw, scans) }
-                val t = remember(edits, body) { targets(p, body.lastOrNull { it.weight != null }?.weight) }
+                val t = remember(edits, raw, scans) { targets(p, bodyweight(raw, scans)) }
                 val live = remember(edits) { p.getBoolean("live", false) }
                 val name = remember(edits) { displayName(this) }
                 val aiReady = remember(edits) { AiSetup.first(this) != null }

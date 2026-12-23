@@ -55,10 +55,14 @@ data class RoutineExercise(
 @Entity
 data class BodyEntry(@PrimaryKey val date: String, val weight: Double?, val fat: Double?, val source: String)
 
-/** A DEXA scan, kept exactly as reported. Scale readings live in BodyEntry and never touch these rows. */
+/**
+ * A DEXA scan in pounds, as reported. Percentages and fat-free mass are worked out from these, in DexaScan.kt. Scale readings live in
+ * BodyEntry and never touch these rows. `oldFatPercent` is only for scans from before pounds were kept that had no weight.
+ */
 @Entity
 data class BodyScan(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0, val date: String, val weight: Double?, val fat: Double, val lean: Double?, val notes: String = ""
+    @PrimaryKey(autoGenerate = true) val id: Long = 0, val date: String, val totalWeightLbs: Double?, val leanSoftTissueLbs: Double?, val fatLbs: Double?,
+    val boneLbs: Double?, val notes: String = "", val oldFatPercent: Double? = null
 )
 
 /** One row about you. Height is in inches, and `since` is the date lifting began, so experience keeps counting. Null means not filled in. */
@@ -201,7 +205,22 @@ private val addProfileScansAndMappings = object : Migration(3, 4) {
             "`weight` REAL, `fat` REAL NOT NULL, `lean` REAL, `notes` TEXT NOT NULL)")
         db.execSQL("CREATE TABLE IF NOT EXISTS `BodyProfile` (`id` INTEGER NOT NULL, `height` REAL, `sex` TEXT, `since` TEXT, `phase` TEXT, PRIMARY KEY(`id`))")
         db.execSQL("CREATE TABLE IF NOT EXISTS `ExerciseMapping` (`name` TEXT NOT NULL, `lift` TEXT NOT NULL, `variant` TEXT NOT NULL, `source` TEXT NOT NULL, PRIMARY KEY(`name`))")
-        moveScans(db)
+        db.execSQL("INSERT INTO `BodyScan` (`date`, `weight`, `fat`, `lean`, `notes`) SELECT `date`, `weight`, `fat`, NULL, '' FROM `BodyEntry` WHERE `source` = '$DEXA' AND `fat` IS NOT NULL")
+        clearMovedScans(db)
+    }
+}
+
+private fun clearMovedScans(db: SupportSQLiteDatabase) {
+    db.execSQL("DELETE FROM `BodyEntry` WHERE `source` = '$DEXA' AND `fat` IS NOT NULL")
+    db.execSQL("UPDATE `BodyEntry` SET `source` = '$MANUAL' WHERE `source` = '$DEXA'")
+}
+
+/** Version 10 stores DEXA scans as pounds of lean soft tissue, fat and bone. If they came from version 6, which had that already, its scans are picked up again whole. */
+private val scansInPounds = object : Migration(9, 10) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        scansToPounds.forEach { db.execSQL(it) }
+        val aside = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'BodyScanInPounds'").use { it.moveToFirst() }
+        if (aside) scansPickedUp.forEach { db.execSQL(it) }
     }
 }
 
@@ -220,22 +239,21 @@ private val addRoles = object : Migration(4, 5) {
     }
 }
 
-/** Also used when restoring a backup made before scans had their own table. */
+/** For restoring a backup made before scans had their own table. */
 fun moveScans(db: SupportSQLiteDatabase) {
-    db.execSQL("INSERT INTO `BodyScan` (`date`, `weight`, `fat`, `lean`, `notes`) SELECT `date`, `weight`, `fat`, NULL, '' FROM `BodyEntry` WHERE `source` = '$DEXA' AND `fat` IS NOT NULL")
-    db.execSQL("DELETE FROM `BodyEntry` WHERE `source` = '$DEXA' AND `fat` IS NOT NULL")
-    db.execSQL("UPDATE `BodyEntry` SET `source` = '$MANUAL' WHERE `source` = '$DEXA'")
+    db.execSQL("INSERT INTO `BodyScan` (`date`, `totalWeightLbs`, `fatLbs`, `notes`, `oldFatPercent`) SELECT `date`, `weight`, `weight` * `fat` / 100.0, '', CASE WHEN `weight` IS NULL THEN `fat` END " +
+        "FROM `BodyEntry` WHERE `source` = '$DEXA' AND `fat` IS NOT NULL")
+    clearMovedScans(db)
 }
 
-/** Latest known bodyweight, from the scale or a scan. */
-suspend fun latestWeight(dao: SetDao): Double? = timeline(dao.bodySnapshot(), dao.scanSnapshot()).lastOrNull { it.weight != null }?.weight
+suspend fun latestWeight(dao: SetDao): Double? = bodyweight(dao.bodySnapshot(), dao.scanSnapshot())
 
 @Database(
     entities = [SetEntry::class, Exercise::class, Routine::class, RoutineDay::class, RoutineExercise::class, BodyEntry::class,
         BodyScan::class, BodyProfile::class, ExerciseMapping::class, ExerciseAlias::class, MergeChoice::class,
         FoodItem::class, FoodLogEntry::class, SavedRecipe::class, RecipeIngredient::class, MealDraft::class,
         WorkoutDetail::class, PastActivity::class, HealthWrite::class, ImportedRecord::class, ImportRun::class],
-    version = 9, exportSchema = false
+    version = 10, exportSchema = false
 )
 abstract class Db : RoomDatabase() {
     abstract fun sets(): SetDao
@@ -266,7 +284,7 @@ private var instance: Db? = null
 fun database(context: Context): Db = instance ?: openDatabase(context, "workouts.db").also { instance = it }
 /** Any version from 1 on is brought up to date without losing anything. */
 fun openDatabase(context: Context, name: String): Db = Room.databaseBuilder(context, Db::class.java, name)
-    .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste, addPhotoIfMissing).build()
+    .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste, addPhotoIfMissing, scansInPounds).build()
 
 fun parseCsv(text: String, by: Char = ','): List<List<String>> {
     val rows = mutableListOf<List<String>>()

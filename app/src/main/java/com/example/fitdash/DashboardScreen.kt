@@ -199,7 +199,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             Fact("7-day average", b.average?.let { "%.1f lbs".format(it) } ?: "No data")
             if (b.weight != null && t.goalWeight != null) Fact("To goal", signed(t.goalWeight - b.weight.value, "lbs"))
             t.goalFat?.let { Fact("Body fat goal", "${fmt(it)}%") }
-            me.anchor?.let { Fact("DEXA anchor", "%.1f%%, ${scanAge(it, today)}".format(it.fat)) }
+            me.anchor?.let { a -> a.fatPercent?.let { Fact("DEXA anchor", "%.1f%% body fat, ${scanAge(a, today)}".format(it)) } }
             bodySync?.let { BodySyncLines(it, today) }
             calibrationNote(b.rawFat, t)?.let { Text("$it, your own calibration", color = Muted, fontSize = 13.sp) }
             if (!glance) MainButton(if (b.weight == null) "Log weight" else "Open Weight & Body Fat", Modifier.fillMaxWidth(), onClick = go.body)

@@ -80,13 +80,13 @@ enum class Metric(val label: String, val unit: String, val needsReps: Boolean = 
 
 data class Point(val date: LocalDate, val value: Double)
 
-/** One point per workout day, oldest first. `reps` is used by the two metrics that ask for a rep count. The e1RM only looks at headline sets. */
+/** One point per workout day, oldest first. `reps` is used by the two metrics that ask for a rep count. The e1RM only looks at headline sets, and at 3 to 6 reps when a day has them. */
 fun series(mine: List<SetEntry>, metric: Metric, reps: Int = 1): List<Point> {
     val days = (if (metric == Metric.E1rm) headline(mine) else mine).filter { it.done && it.reps > 0 }.groupBy { it.date }.toList().sortedBy { it.first }
     var record = 0.0
     return days.mapNotNull { (date, sets) ->
         val value: Double? = when (metric) {
-            Metric.E1rm -> sets.maxOf { it.e1rm }
+            Metric.E1rm -> trendSet(sets)?.e1rm
             Metric.MaxWeight -> sets.maxOf { it.weight }
             Metric.MaxReps -> sets.maxOf { it.reps }.toDouble()
             Metric.MaxVolume -> sets.maxOf { it.weight * it.reps }
@@ -100,12 +100,24 @@ fun series(mine: List<SetEntry>, metric: Metric, reps: Int = 1): List<Point> {
     }
 }
 
+/** The rep range behind each point of an e1RM graph. */
+fun pointRanges(mine: List<SetEntry>, points: List<Point>): List<RepRange> {
+    val days = headline(mine).filter { it.done && it.reps > 0 }.groupBy { it.date }
+    return points.map { p -> repRange(trendSet(days.getValue(p.date.toString()))!!.reps) }
+}
+
+/** Says when the rep range last changed, so a jump there isn't read as strength. Null when every point is from the same one. */
+fun rangeChange(points: List<Point>, ranges: List<RepRange>, day: (LocalDate) -> String): String? {
+    val at = ranges.indices.lastOrNull { it > 0 && ranges[it] != ranges[it - 1] } ?: return null
+    return "Rep range changed on ${day(points[at].date)}, from ${ranges[at - 1].label} to ${ranges[at].label}. A jump there isn't a real change in strength. The trend line follows your ${ranges.last().label} days."
+}
+
 /** The set behind a point on the graph, such as "105.0 lbs × 10 reps", or how many sets a total adds up. */
 fun pointDetail(mine: List<SetEntry>, metric: Metric, reps: Int, date: LocalDate): String {
     val sets = (if (metric == Metric.E1rm) headline(mine) else mine).filter { it.done && it.reps > 0 && it.date == date.toString() }
     val heaviest = compareBy<SetEntry> { it.weight }.thenBy { it.reps }
     val set = when (metric) {
-        Metric.E1rm -> sets.maxByOrNull { it.e1rm }
+        Metric.E1rm -> trendSet(sets)
         Metric.MaxWeight -> sets.maxWithOrNull(heaviest)
         Metric.MaxReps -> sets.maxWithOrNull(compareBy({ it.reps }, { it.weight }))
         Metric.MaxVolume -> sets.maxByOrNull { it.weight * it.reps }

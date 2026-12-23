@@ -81,6 +81,23 @@ def strength():
     alive('strength')
 
 
+def fill_in(label, text, keyboard=False):
+    """Fills the field with this label, wherever the panel has scrolled to. Closes the keyboard after, unless asked not to."""
+    for swipe in ('', '540 1300 540 900 300', '540 1300 540 900 300', '540 700 540 1500 300', '540 700 540 1500 300'):
+        if swipe:
+            sh(f'input swipe {swipe}')
+            time.sleep(0.8)
+        spot = find(label)
+        boxes = [x[5] for x in nodes() if 'EditText' in x[4]]
+        for i, (l, t, r, b) in enumerate(boxes):
+            if spot and l <= spot[2] <= r and t - 40 <= spot[3] <= b + 40:
+                fill(i, text)
+                if not keyboard:
+                    back()
+                return
+    fail(f'no field called "{label}"')
+
+
 def profile():
     sh(f'am force-stop {PKG}')
     launch()
@@ -102,17 +119,27 @@ def profile():
     tap('Log DEXA scan')
     tap(sh('date +%Y').strip(), scroll=False)
     tap(str(int(sh('date +%Y')) - 1), scroll=False)
-    fill(0, '29.6')
-    fill(1, '180')
-    time.sleep(1)
-    shot('09b_dexa')
+    # 69.1 is a percentage typed as pounds
+    for label, number in (('Total weight on the report', '152.6'), ('Fat', '42.4'), ('Lean soft tissue', '69.1'), ('Bone', '4.9')):
+        fill_in(label, number)
     tap('Save', scroll=False)
+    time.sleep(1)
+    expect(shows('Did you mean 69.1%? That', False), 'a percentage typed as pounds is caught')
+    expect(sql('SELECT count(*) FROM BodyScan') == '0', "a scan that doesn't add up isn't saved")
+    shot('09b_dexa')
+    tap('Yes, use 69.1%', scroll=False)
+    expect(shows('Fat-free mass: 110.3 lbs', False), 'saying yes makes it add up')
+    shot('09b_dexa_fixed')
+    tap('Save', scroll=False)
+    expect(sql('SELECT totalWeightLbs,leanSoftTissueLbs,fatLbs,boneLbs FROM BodyScan') == '152.6|105.4|42.4|4.9', 'the scan is saved in pounds')
     tap('Log follow-up DEXA')
-    fill(0, '24.1')
-    fill(1, '172')
+    for label, number in (('Total weight on the report', '150'), ('Fat', '36'), ('Lean soft tissue', '109'), ('Bone', '5')):
+        fill_in(label, number)
+    sh('input swipe 540 1300 540 800 300')
     time.sleep(1)
     # The keyboard is still open here, so this also checks that Save stays above it
     expect(shows('points body fat', False), 'a follow-up compares itself with the last scan')
+    fill_in('Notes, optional', 'ok', keyboard=True)
     shot('09c_follow_up')
     tap('Save', scroll=False)
     expect(sql('SELECT count(*) FROM BodyScan') == '2', 'both scans are kept')

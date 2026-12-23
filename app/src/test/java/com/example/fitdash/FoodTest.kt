@@ -329,6 +329,13 @@ class FoodTest {
             r.next(); r.getDouble(1); assertTrue(r.wasNull()); assertEquals(31.5, r.getDouble(2), 0.0)
             // Bone and the exact pounds wait here for the DEXA build
             val kept = run.executeQuery("SELECT boneLbs FROM BodyScanInPounds WHERE id = 3"); kept.next(); assertEquals(4.9, kept.getDouble(1), 0.0)
+            // One scan is corrected in the main build, then the DEXA build is installed again
+            run.execute("INSERT INTO BodyScanInPounds VALUES (12, '2025-05-05', 160.0, 100.0, 50.0, 5.0, '', NULL)"); run.execute("INSERT INTO BodyScan VALUES (12, '2025-05-05', 161.0, 31.0, 100.0, '')")
+            (scansToPounds + scansPickedUp).forEach { run.execute(it) }
+            val whole = run.executeQuery("SELECT totalWeightLbs, leanSoftTissueLbs, fatLbs, boneLbs, notes FROM BodyScan ORDER BY id")
+            whole.next(); assertEquals(listOf(152.6, 105.4, 42.4, 4.9), (1..4).map { whole.getDouble(it) }); assertEquals("Rexall", whole.getString(5))
+            whole.next(); whole.getDouble(1); assertTrue(whole.wasNull()); whole.next(); assertEquals(161.0, whole.getDouble(1), 0.0); whole.getDouble(4); assertTrue(whole.wasNull())
+            assertFalse(run.executeQuery("SELECT 1 FROM sqlite_master WHERE name = 'BodyScanInPounds'").next())
             for (table in listOf("FoodItem", "FoodLogEntry", "SavedRecipe", "RecipeIngredient", "WorkoutDetail", "PastActivity", "HealthWrite", "ImportedRecord", "ImportRun")) assertFalse(run.executeQuery("SELECT * FROM $table").next())
         }
     }

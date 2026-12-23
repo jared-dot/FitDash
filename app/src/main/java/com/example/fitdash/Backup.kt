@@ -52,7 +52,7 @@ suspend fun restoreBackup(c: Context, text: String): String {
             val columns = raw.query("SELECT * FROM `$table` LIMIT 0").use { it.columnNames.toSet() }
             val rows = if (table in newer) tables.optJSONArray(table) ?: continue else tables.getJSONArray(table)
             for (i in 0 until rows.length()) {
-                val row = rows.getJSONObject(i)
+                val row = rows.getJSONObject(i).let { if (table == "BodyScan") scanRowToPounds(it) else it }
                 val names = row.keys().asSequence().filter { it in columns }.toList()
                 raw.execSQL("INSERT INTO `$table` (${names.joinToString { "`$it`" }}) VALUES (${names.joinToString { "?" }})",
                     names.map { row.get(it) }.toTypedArray())

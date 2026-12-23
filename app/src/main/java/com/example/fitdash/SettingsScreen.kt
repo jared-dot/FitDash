@@ -73,6 +73,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                     }
                     SettingsPage.WEIGHT -> Group {
                         TwoSettings("goal_weight", "Goal weight (lbs)", "None", changed, "goal_fat", "Goal body fat (%)", "None")
+                        goalCheck(t.goalWeight, t.goalFat, me.fatFreeMassLbs)?.let { Text(it, color = Gold, fontSize = 13.sp) }
                         Rule()
                         TwoSettings("pace_low", "Slowest cut (lb/wk)", "0.5", changed, "pace_high", "Fastest cut (lb/wk)", "1")
                         Help("How the pace is used", "The Week check-in compares your two-week weight trend with this band before it says to raise, hold or lower calories. A recomp aims to stay level, and a lean bulk for +0.25 to +0.5 lb a week.")
