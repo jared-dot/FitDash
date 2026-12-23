@@ -66,9 +66,28 @@ object MealPromptBuilder {
         if (weights.note.isNotBlank()) appendLine("My note, which counts over what you see: ${weights.note.trim().replace(Regex("\\s+"), " ")}")
     }
 
-    fun rules(photo: Boolean, eachAssumes: Boolean): String = buildString {
+    /** For one food that's in the diary already, out of whatever else was on the plate. Its weight, if there is one, is in `meat`. */
+    fun one(name: String, w: MealWeights, photo: Boolean): String = buildString {
+        appendLine(if (photo) "Look at the attached photo of my meal and estimate the nutrition of only this food in it: $name." else "I have no photo. Estimate the nutrition of this food: $name.")
+        appendLine()
+        val grams = w.meat?.takeIf { it > 0 }
+        if (grams != null) appendLine("I weighed it on a kitchen scale, cooked: ${fmt(grams)} g. That weight is exact, so use it instead of judging by eye.")
+        else if (w.reference == null) appendLine("I didn't weigh it, so judge its weight ${if (photo) "from the photo" else "from what's usual and my note"}.")
+        w.reference?.let { append(referencePrompt(it, if (grams != null) setOf(MealPart.MEAT) else emptySet(), photo, name)) }
+        if (w.note.isNotBlank()) appendLine("My note, which counts over what you see: ${w.note.trim().replace(Regex("\\s+"), " ")}")
+        appendLine()
+        append(rules(photo, true, only = true))
+        appendLine()
+        appendLine("Return ONLY valid JSON in exactly this form, with no other text:")
+        append("""{"assumptions":"...","items":[${item(true)}]}""")
+    }
+
+    fun rules(photo: Boolean, eachAssumes: Boolean, only: Boolean = false): String = buildString {
         appendLine("Rules:")
-        if (photo) {
+        if (only) {
+            appendLine("- Answer with exactly one item, for this food. Leave out everything else on the plate.")
+            if (photo) appendLine("- Look for visible fat, skin, breading, frying oil, and how thick or oily the sauce is, and count them.")
+        } else if (photo) {
             appendLine("- List each separate food in the photo as its own item. Don't add food you can't see, unless my note says it's there.")
             appendLine("- Look for visible fat, skin, breading, frying oil, and how thick or oily the sauce or broth is, and count them.")
         } else appendLine("- List each separate food in my note as its own item, and add nothing that isn't in it.")
@@ -183,10 +202,10 @@ fun mealJson(items: List<MealItem>, assumptions: String, cutOff: Boolean = false
 fun mealTotal(items: List<MealItem>): Macros = items.map { it.eaten }.total()
 
 /** The reviewed items as diary entries, with what was assumed kept as a note. */
-fun mealEntries(items: List<MealItem>, source: FoodSource, date: String, meal: Meal, now: Long): List<FoodLogEntry> = items.map { x ->
+fun mealEntries(items: List<MealItem>, source: FoodSource, date: String, meal: Meal, now: Long, photo: String? = null): List<FoodLogEntry> = items.map { x ->
     FoodLogEntry(date = date, meal = meal, name = x.name, source = source, amount = tenth(x.grams), unit = FoodUnit.GRAM, amountText = "${fmt(tenth(x.grams))} g", grams = x.grams,
         kcal = x.macros.kcal, protein = x.macros.protein, carbs = x.macros.carbs, fat = x.macros.fat, note = x.assumptions, at = now,
-        basis = x.basis, confidence = x.confidence.takeIf { !x.typed }).withWaste(x.waste, x.wasteNote) }
+        basis = x.basis, confidence = x.confidence.takeIf { !x.typed }, localImageUri = photo).withWaste(x.waste, x.wasteNote) }
 
 fun mealIngredients(items: List<MealItem>): List<RecipeIngredient> = items.mapIndexed { i, x ->
     RecipeIngredient(recipeId = 0, position = i, name = x.name, amountText = "${fmt(tenth(x.net))} g", grams = x.net, kcal = x.eaten.kcal, protein = x.eaten.protein, carbs = x.eaten.carbs, fat = x.eaten.fat) }
@@ -238,16 +257,17 @@ object MealScan {
     var source = FoodSource.PHOTO
         private set
 
-    fun start(c: Context, weights: MealWeights) {
+    /** `prompt` is for asking something else than the usual question about a whole meal, and `finish` settles the answer against what was weighed. */
+    fun start(c: Context, weights: MealWeights, prompt: String? = null, finish: (MealReading) -> MealReading = { holdToScale(it, weights) }) {
         val app = c.applicationContext
         if (running) return
         running = true; error = null; reading = null
         job = scope.launch {
             try {
-                val image = withContext(Dispatchers.IO) { Base64.encodeToString(MealPhoto.file(app).readBytes(), Base64.NO_WRAP) }
-                val (ai, answer) = MealAi.estimate(app, image, weights)
+                val image = withContext(Dispatchers.IO) { MealPhoto.file(app).takeIf { it.exists() }?.let { Base64.encodeToString(it.readBytes(), Base64.NO_WRAP) } }
+                val (ai, answer) = MealAi.estimate(app, image, weights, prompt)
                 source = ai.preset.source
-                reading = holdToScale(answer, weights)
+                reading = finish(answer)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {

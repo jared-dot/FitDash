@@ -49,6 +49,14 @@ fun MealAiSettings(version: Int, changed: () -> Unit) {
         }
         Text("Copy Prompt + Paste JSON is always there as well, whatever is chosen here.", color = Muted, fontSize = 13.sp)
     }
+    Rule()
+    var keep by remember { mutableStateOf(keepsPhotos(context)) }
+    ToggleRow("Keep Meal Photos", "A small copy stays on this phone for $PHOTO_DAYS days after logging, so a food can be estimated again", keep) { on ->
+        keep = on
+        prefs(context).edit().putBoolean("keep_photos", on).apply()
+        val app = context.applicationContext
+        if (!on) HealthSync.scope.launch { DraftPhotos.tidy(app) }
+    }
 }
 
 /** `simple` leaves out the address and the model, which the preset already fills in. */

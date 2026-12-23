@@ -91,6 +91,9 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                 Text("These are the workout defaults. Any exercise can have its own under its info button.", color = Muted, fontSize = 13.sp)
             }
 
+            SectionBar("Steps & Pace")
+            Group { StepPaceSettings(t, changed) }
+
             SectionBar("Sleep & Bedtime")
             Group { BedtimeSettings(t, changed) }
 

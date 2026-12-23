@@ -65,13 +65,13 @@ data class MealReference(val anchors: Map<Anchor, String> = emptyMap(), val port
     }
 }
 
-/** The part of the prompt that takes the scale's place. Parts that were weighed are left to the scale. */
-fun referencePrompt(r: MealReference, weighed: Set<MealPart>, photo: Boolean): String = buildString {
+/** The part of the prompt that takes the scale's place. Parts that were weighed are left to the scale. `one` is the food's name when there's only one. */
+fun referencePrompt(r: MealReference, weighed: Set<MealPart>, photo: Boolean, one: String? = null): String = buildString {
     appendLine(if (weighed.isEmpty()) "I had no kitchen scale. Estimate the weights from these references:" else "I couldn't weigh everything. For the rest, estimate the weights from these references:")
     if (photo) r.anchors.forEach { (a, size) ->
         appendLine("- In the photo for scale: " + if (a == Anchor.OTHER) size.ifBlank { a.said } else a.said + (if (size.isBlank()) (if (a == Anchor.HAND) ", which I haven't measured, so assume an average adult's" else "") else " ($size)"))
     }
-    r.portions.filterKeys { it !in weighed }.forEach { (part, text) -> appendLine("- ${part.said.replaceFirstChar { it.uppercase() }}: ${text.trim()}") }
+    r.portions.filterKeys { it !in weighed }.forEach { (part, text) -> appendLine("- ${one ?: part.said.replaceFirstChar { it.uppercase() }}: ${text.trim()}") }
     if (!photo) r.anchors[Anchor.HAND]?.takeIf { it.isNotBlank() }?.let { appendLine("- My hand: $it") }
     if (photo && r.anchors.isNotEmpty()) appendLine("Measure each food against the reference first: compare width, length and height, allowing for what's closer to or further from the camera. Then work out its volume, and only then its cooked weight. If the reference isn't in the photo, say so in assumptions.")
     appendLine("Be careful with these weights. Prefer a middle estimate, never use \"high\" confidence for a food that wasn't on a scale, and use \"low\" when it's partly hidden or its depth can't be seen. In assumptions, name the reference you used and the size you read from it.")

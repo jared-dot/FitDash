@@ -96,7 +96,9 @@ data class FoodLogEntry(
      * What the portion weighed as it was served, and what of it wasn't eaten, such as bones. The numbers above stay as they were logged.
      * `originalGrams` is the same as `grams`, except for foods that come without a weight, where you typed it in.
      */
-    val originalGrams: Double? = grams, @ColumnInfo(defaultValue = "0") val wasteGrams: Double = 0.0, val wasteNote: String? = null
+    val originalGrams: Double? = grams, @ColumnInfo(defaultValue = "0") val wasteGrams: Double = 0.0, val wasteNote: String? = null,
+    /** The meal's photo, by its file name in the app's own folder. Foods from one meal share it. Null when there was none, or it isn't kept any more. */
+    val localImageUri: String? = null
 ) {
     /** Null for entries without a weight. */
     val served get() = originalGrams ?: grams
@@ -199,6 +201,8 @@ interface FoodDao {
     @Query("SELECT COUNT(*) FROM MealDraft WHERE status != 'LOGGED'") fun draftCount(): Flow<Int>
     @Query("SELECT * FROM MealDraft WHERE id = :id") suspend fun draft(id: Long): MealDraft?
     @Query("SELECT photo FROM MealDraft WHERE photo IS NOT NULL") suspend fun draftPhotos(): List<String>
+    @Query("SELECT localImageUri FROM FoodLogEntry WHERE localImageUri IS NOT NULL") suspend fun loggedPhotos(): List<String>
+    @Query("UPDATE FoodLogEntry SET localImageUri = NULL WHERE localImageUri IS NOT NULL AND at < :before") suspend fun forgetPhotos(before: Long)
     @Insert suspend fun addDraft(draft: MealDraft): Long
     @Update suspend fun updateDraft(draft: MealDraft)
     @Query("DELETE FROM MealDraft WHERE id = :id") suspend fun deleteDraft(id: Long)
@@ -210,9 +214,9 @@ interface FoodDao {
 
     /** Moves a checked draft into the diary. False if it's gone or was logged already, so a double tap can't log it twice. */
     @Transaction
-    suspend fun logDraft(id: Long, items: List<MealItem>, meal: Meal, recipe: SavedRecipe?, now: Long): Boolean {
+    suspend fun logDraft(id: Long, items: List<MealItem>, meal: Meal, recipe: SavedRecipe?, now: Long, keepPhoto: Boolean): Boolean {
         val d = draft(id)?.takeIf { it.status == DraftStatus.PARSED } ?: return false
-        logMeal(draftEntries(d, items, meal), recipe, mealIngredients(items))
+        logMeal(draftEntries(d, items, meal, d.photo.takeIf { keepPhoto }), recipe, mealIngredients(items))
         updateDraft(d.copy(meal = meal).logged(now))
         return true
     }
@@ -249,7 +253,7 @@ fun ingredientOf(e: FoodLogEntry): RecipeIngredient = e.macros.let { m ->
 
 /** The same entries for another day or meal. */
 fun copyEntries(entries: List<FoodLogEntry>, date: String, meal: Meal?, now: Long): List<FoodLogEntry> =
-    entries.map { it.copy(id = 0, date = date, meal = meal ?: it.meal, at = now, run = 0) }
+    entries.map { it.copy(id = 0, date = date, meal = meal ?: it.meal, at = now, run = 0, localImageUri = null) }
 
 /** Foods logged before, newest first. */
 fun recentFoods(foods: List<FoodItem>): List<FoodItem> = foods.filter { it.lastUsed > 0 }.sortedByDescending { it.lastUsed }

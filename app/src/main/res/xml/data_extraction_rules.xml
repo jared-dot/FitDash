@@ -3,6 +3,7 @@
     <cloud-backup>
         <exclude domain="sharedpref" path="secrets.xml" />
         <exclude domain="sharedpref" path="health_cache.xml" />
+        <exclude domain="file" path="drafts/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="secrets.xml" />

@@ -387,7 +387,7 @@ private fun StatCard(
                 }
             }
             // The title keeps the card's own color, and the ring carries the warning
-            SegmentedRing(progress, if (flag == null) accent else levelColor(flag.level, accent), glyph, title, alert = flag != null, segments = segments)
+            SegmentedRing(progress, if (flag == null) accent else levelColor(flag.level, accent), glyph, title, alert = flag?.calm == false, segments = segments)
         }
         always()
         AnimatedVisibility(selected) {

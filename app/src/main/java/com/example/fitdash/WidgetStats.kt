@@ -43,7 +43,7 @@ fun widgetStats(sets: List<SetEntry>, d: Day?, t: Targets, today: LocalDate, now
     val balance = sleepBalance(d, t.sleepMin)
     return listOf(strength,
         Stat("Steps", "%,d".format(d.steps), "of $steps", " / $steps", listOfNotNull(if (d.stepStreak == 0) "No streak" else "${d.stepStreak}-day streak", late),
-            4f * d.steps / t.steps, stepsFlag(d, t, now), d.steps / t.steps.toFloat(), d.stepStreak > 0),
+            4f * d.steps / t.steps, stepsFlag(d, t, now)?.takeUnless { it.calm }, d.steps / t.steps.toFloat(), d.stepStreak > 0),
         Stat("Sleep", if (d.sleepMin > 0) hm(d.sleepMin) else "–", "of ${hm(t.sleepMin)}", " / ${hm(t.sleepMin)}",
             listOfNotNull(if (d.nights.isEmpty()) "No nights recorded" else if (balance < 0) "${hm(balance)} weekly debt" else "No sleep debt", t.bedTarget?.let { "Bed at ${clock(it)}" }),
             4f * d.sleepMin / t.sleepMin, sleepFlag(d, t)),

@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.time.LocalDate
@@ -72,7 +73,7 @@ private fun SourceBadges(f: FoodItem) = Row(horizontalArrangement = Arrangement.
 
 private fun kcalText(x: Double) = "%,d".format(x.roundToInt())
 
-private enum class FoodPage { Diary, Add, Scan, Paste, Queue, Draft }
+private enum class FoodPage { Diary, Add, Scan, Paste, Queue, Draft, Again }
 
 /** The food diary and everything reached from it. `health` is the day as Health Connect reported it, without the diary. */
 @Composable
@@ -94,6 +95,7 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, ba
     val drafts by remember { dao.drafts() }.collectAsState(null)
     var draftId by rememberSaveable { mutableLongStateOf(0L) }
     // A draft opens from the queue or straight from the diary, and closes to where it was opened
+    var againId by rememberSaveable { mutableLongStateOf(0L) }
     var fromQueue by rememberSaveable { mutableStateOf(false) }
     val waiting = drafts.orEmpty()
     fun open(d: MealDraft, queue: Boolean) { draftId = d.id; fromQueue = queue; page = FoodPage.Draft }
@@ -115,6 +117,14 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, ba
             val close = { page = if (fromQueue && waiting.size > 1) FoodPage.Queue else FoodPage.Diary }
             // Nothing to show for a moment while the list loads
             waiting.firstOrNull { it.id == draftId }?.let { d -> key(d.id) { DraftScreen(dao, d, aiReady, close) } } ?: LaunchedEffect(drafts) { if (drafts != null) close() }
+            return
+        }
+        FoodPage.Again -> {
+            entries.firstOrNull { it.id == againId }?.let { e -> key(e.id) { ReEstimateScreen(dao, e, aiReady, diary) } } ?: run {
+                // The day's foods take a moment to load after the app was closed. If it still isn't there, it's gone.
+                Box(Modifier.fillMaxSize().glassBackdrop())
+                LaunchedEffect(Unit) { delay(2000); diary() }
+            }
             return
         }
         FoodPage.Diary -> {}
@@ -168,8 +178,8 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, ba
         }
     }
     editing?.let { e ->
-        FoodSheet(foodOf(e), e.amount to e.unit, e.meal, "Save", { editing = null }, delete = { scope.launch { dao.deleteEntries(listOf(e)) } }, wasted = e.waste) { a, u, m, w ->
-            scope.launch { dao.updateEntry(e.edited(a, u, m ?: e.meal, w)) }
+        FoodSheet(foodOf(e), e.amount to e.unit, e.meal, "Save", { editing = null }, delete = { scope.launch { dao.deleteEntries(listOf(e)); DraftPhotos.drop(context, e.localImageUri) } }, logged = e, again = { editing = null; againId = e.id; page = FoodPage.Again }) { a, u, m, w, weighed ->
+            scope.launch { dao.updateEntry(e.edited(a, u, m ?: e.meal, w, weighed)) }
         }
     }
     copying?.let { m -> CopyMealPanel(dao, iso, m, { copying = null }) { copyFrom(it, m, "That meal") } }
@@ -243,10 +253,10 @@ private fun MealCard(meal: Meal, entries: List<FoodLogEntry>, drafts: List<MealD
                     val ai = e.source.byAi
                     val byReference = e.basis == WeightBasis.REFERENCE_ESTIMATE
                     val wasted = wasteTag(e.wasteGrams, if (foodOf(e).ml) "ml" else "g")
-                    if (ai || byReference || wasted != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (ai || e.basis != null || wasted != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (wasted != null) Badge(wasted, Muted)
                         if (ai) Badge(e.source.label, sourceColor(e.source))
-                        if (byReference) BasisBadge(e.basis)
+                        BasisBadge(e.basis)
                         // A weighed part leaves little to doubt
                         if (byReference && e.confidence != null) ConfidenceBadge(e.confidence)
                     }
@@ -381,7 +391,7 @@ private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Rec
         }
     }
     chosen?.let { f ->
-        FoodSheet(f, f.usual, if (mealChanged == null) null else meal, "Add", { chosen = null }, edit = { chosen = null; editing = f }) { a, u, m, _ -> if (m != null) mealChanged?.invoke(m); pick(f, a, u) }
+        FoodSheet(f, f.usual, if (mealChanged == null) null else meal, "Add", { chosen = null }, edit = { chosen = null; editing = f }) { a, u, m, _, _ -> if (m != null) mealChanged?.invoke(m); pick(f, a, u) }
     }
     editing?.let { f ->
         FoodEditor(f, { editing = null }, if (f.id > 0) ({ scope.launch { dao.deleteFood(f) } }) else null) { done -> scope.launch { chosen = dao.keep(done.copy(mine = true)) } }
@@ -427,29 +437,36 @@ private fun SourceStates(states: Map<FoodSource, SourceState>) {
     }
 }
 
-/** The logging sheet: how much, in which unit, for which meal, with the numbers following along. `wasted` is set for a food that's been logged, which can still lose its bones. */
+/**
+ * The logging sheet: how much, in which unit, for which meal, with the numbers following along. `logged` is set for
+ * a food that's in the diary already, which can also lose its bones or be estimated `again`. The last value for `done` says if it was weighed, or null. */
 @Composable
-fun FoodSheet(food: FoodItem, start: Pair<Double, FoodUnit>, meal: Meal?, action: String, close: () -> Unit, delete: (() -> Unit)? = null, edit: (() -> Unit)? = null, wasted: Waste? = null, done: (Double, FoodUnit, Meal?, Waste) -> Unit) {
+fun FoodSheet(food: FoodItem, start: Pair<Double, FoodUnit>, meal: Meal?, action: String, close: () -> Unit, delete: (() -> Unit)? = null, edit: (() -> Unit)? = null, logged: FoodLogEntry? = null, again: (() -> Unit)? = null, done: (Double, FoodUnit, Meal?, Waste, Boolean?) -> Unit) {
     var unit by remember { mutableStateOf(start.second.takeIf { it in food.units } ?: food.units.first()) }
     var text by remember { mutableStateOf(fmt(start.first)) }
     var into by remember { mutableStateOf(meal) }
     val amount = number(text)?.takeIf { it > 0 && it <= 100_000 }
     val full = food.macros(amount ?: 0.0, unit)
-    var waste by remember { mutableStateOf(wasted ?: Waste()) }
+    var waste by remember { mutableStateOf(logged?.waste ?: Waste()) }
     // A food without a weight keeps what you typed for one portion, so it follows the amount
-    var each by remember { mutableStateOf(wasted?.served?.div(start.first.takeIf { it > 0 } ?: 1.0)) }
+    var each by remember { mutableStateOf(logged?.served?.div(start.first.takeIf { it > 0 } ?: 1.0)) }
     val known = food.grams(amount ?: 0.0, unit)
     val served = known ?: each?.times(amount ?: 0.0)
     val m = full * eatenShare(served, waste.grams)
-    fun finish() { if (amount != null) { done(amount, unit, into, waste.copy(served = served)); close() } }
+    // Whether it was weighed only matters for estimates. Typing in grams for one that was judged by a hand or an object says it has been now.
+    val estimate = logged != null && known != null && (logged.source.byAi || logged.basis != null)
+    var weighed by remember { mutableStateOf(logged?.basis == WeightBasis.SCALE_GRAMS) }
+    fun typed(s: String) { text = s; if (logged?.basis == WeightBasis.REFERENCE_ESTIMATE && unit != FoodUnit.SERVING) weighed = true }
+    fun finish() { if (amount != null) { done(amount, unit, into, waste.copy(served = served), weighed.takeIf { estimate }); close() } }
     Panel(food.name, close, listOfNotNull("Cancel" to close, delete?.let { "Delete" to { it(); close() } }, action to if (amount == null) null else ::finish)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (food.brand.isNotBlank()) Text(food.brand, Modifier.weight(1f, fill = false), color = Muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             SourceBadges(food)
         }
-        Stepper("Amount", text, { text = it }, KeyboardType.Decimal) { up ->
+        if (logged != null) Text("Update Weight / Size", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Stepper("Amount", text, ::typed, KeyboardType.Decimal) { up ->
             val step = if (unit == FoodUnit.GRAM) 10.0 else 0.5
-            text = fmt(((amount ?: 0.0) + if (up) step else -step).coerceAtLeast(if (unit == FoodUnit.GRAM) 1.0 else 0.5))
+            typed(fmt(((amount ?: 0.0) + if (up) step else -step).coerceAtLeast(if (unit == FoodUnit.GRAM) 1.0 else 0.5)))
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Serving", color = Muted, fontSize = 14.sp)
@@ -462,6 +479,7 @@ fun FoodSheet(food: FoodItem, start: Pair<Double, FoodUnit>, meal: Meal?, action
                 unit = next
             }
         }
+        if (estimate) CheckRow("Weighed on a scale", weighed, if (logged?.basis == WeightBasis.REFERENCE_ESTIMATE) "Changes its badge from Ref Est. to Scale" else null) { weighed = it }
         if (into != null) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Meal", color = Muted, fontSize = 14.sp)
             Picker(Meal.entries.map { it.name }, into!!.ordinal) { into = Meal.entries[it] }
@@ -470,10 +488,12 @@ fun FoodSheet(food: FoodItem, start: Pair<Double, FoodUnit>, meal: Meal?, action
             Sum(kcalText(m.kcal), "kcal", Gold)
             Sum(food.protein?.let { "${fmt(tenth(m.protein))} g" } ?: "?", "Protein", Pink); Sum(food.carbs?.let { "${fmt(tenth(m.carbs))} g" } ?: "?", "Carbs", Teal); Sum(food.fat?.let { "${fmt(tenth(m.fat))} g" } ?: "?", "Fat", Violet)
         }
-        if (wasted != null) WasteSection(served?.takeIf { it > 0 }, full, waste, { w ->
+        if (logged != null && m.short() != logged.macros.short()) Text("Was ${logged.macros.short()}", color = Muted, fontSize = 13.sp)
+        if (logged != null) WasteSection(served?.takeIf { it > 0 }, full, waste, { w ->
             if (known == null && w.served != waste.served) each = w.served?.div(amount ?: 1.0)
             waste = w
         }, if (food.ml) "ml" else "g", askServed = known == null, save = ::finish)
+        if (again != null) QuietButton("Re-estimate (AI / Paste)", Modifier.fillMaxWidth(), onClick = again)
         if (!food.complete) Text("This entry doesn't list every macro. The missing ones count as 0.", color = Orange, fontSize = 13.sp)
         if (food.source.byAi) Text("An AI estimate." + if (food.note.isBlank()) "" else " Assumed: ${food.note}", color = Violet, fontSize = 13.sp)
         else if (food.note.isNotBlank()) Text(food.note, color = Violet, fontSize = 13.sp)

@@ -245,7 +245,46 @@ def references():
     expect(sql('SELECT name,basis,confidence FROM FoodLogEntry ORDER BY id DESC LIMIT 2') == 'Bok Choy|REFERENCE_ESTIMATE|Medium\nPork Adobo|REFERENCE_ESTIMATE|Medium', 'the diary keeps how it was measured')
     expect(shows('Ref Est.') and shows('Medium confidence'), 'and shows it')
     shot('30e_reference_diary')
+    # The scale turned up after all
+    kept = sql("SELECT id FROM FoodLogEntry WHERE basis='REFERENCE_ESTIMATE' AND name='Pork Adobo'")
+    calories = float(sql(f'SELECT kcal/grams FROM FoodLogEntry WHERE id={kept}'))
+    hits = [x for x in nodes() if x[0] == 'Pork Adobo']
+    touch(hits[-1][2], hits[-1][3])
+    fill(0, '180')
+    back()
+    expect(shows('Weighed on a scale') and shows('Was ', False), 'typing in grams says it was weighed, and shows the old numbers')
+    shot('30f_update_weight')
+    tap('Save', scroll=False)
+    time.sleep(1.5)
+    row = sql(f'SELECT basis,originalGrams,kcal FROM FoodLogEntry WHERE id={kept}').split('|')
+    expect(row[:2] == ['SCALE_GRAMS', '180.0'] and abs(float(row[2]) - calories * 180) < 0.1, f'the badge changes and the numbers follow: {row}')
     alive('references')
+
+
+def again():
+    """A second estimate for something that's already in the diary."""
+    open_diary()
+    before = sql("SELECT id,at,(SELECT count(*) FROM FoodLogEntry) FROM FoodLogEntry WHERE name='Pork Adobo' ORDER BY id LIMIT 1").split('|')
+    expect(shows('Scale'), 'a weighed food says so')
+    tap('Pork Adobo')
+    tap('Re-estimate (AI / Paste)')
+    time.sleep(1)
+    expect(shows('In your diary now', False) and shows('Copy Prompt'), 'the entry opens for another estimate')
+    up()
+    fill_in_below('Weight (g), if you know it', '200')
+    shot('39e_reestimate')
+    shows('Paste AI Response')
+    type_in('Paste AI Response', json.dumps({'assumptions': '', 'items': [{'name': 'Adobo', 'category': 'meat', 'grams': 100, 'calories': 210, 'protein': 24, 'carbs': 2, 'fat': 12, 'confidence': 'high', 'assumptions': 'Lean'}]}, separators=(',', ':')))
+    tap('Review')
+    time.sleep(1.5)
+    expect(shows('Review Estimate') and shows('420 kcal', False), 'the answer is scaled to the new weight')
+    shot('39f_reestimate_review')
+    tap('Update', scroll=False)
+    time.sleep(1.5)
+    after = sql(f'SELECT id,at,(SELECT count(*) FROM FoodLogEntry),name,kcal,source,basis FROM FoodLogEntry WHERE id={before[0]}').split('|')
+    expect(after == before + ['Pork Adobo', '420.0', 'PASTE', 'SCALE_GRAMS'], f'the same row has the new numbers, and nothing was added: {after}')
+    shot('39g_reestimated')
+    alive('estimating again')
 
 
 def store(query):

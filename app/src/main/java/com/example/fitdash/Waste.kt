@@ -42,9 +42,13 @@ const val DAY_TOTALS = "SELECT date, SUM(kcal * $EATEN) AS kcal, SUM(protein * $
 fun FoodLogEntry.withWaste(grams: Double, note: String? = null): FoodLogEntry =
     copy(wasteGrams = grams.coerceAtLeast(0.0), wasteNote = note?.trim()?.take(60)?.takeIf { it.isNotEmpty() && grams > 0 })
 
-/** The entry with another amount, meal or adjustment. Everything else about it stays. */
-fun FoodLogEntry.edited(amount: Double, unit: FoodUnit, meal: Meal, waste: Waste): FoodLogEntry =
-    entryOf(foodOf(this), amount, unit, date, meal, at).copy(id = id, foodId = foodId, recipeId = recipeId, run = run, basis = basis, confidence = confidence)
+/**
+ * The entry with another amount, meal or adjustment. The numbers follow the amount at the same rate per gram, and the waste comes off again.
+ * `weighed` says whether the amount is from a scale, and null leaves that as it was. Everything else about the entry stays.
+ */
+fun FoodLogEntry.edited(amount: Double, unit: FoodUnit, meal: Meal, waste: Waste, weighed: Boolean? = null): FoodLogEntry =
+    entryOf(foodOf(this), amount, unit, date, meal, at).copy(id = id, foodId = foodId, recipeId = recipeId, run = run, confidence = confidence, localImageUri = localImageUri,
+        basis = when (weighed) { null -> basis; true -> WeightBasis.SCALE_GRAMS; false -> basis.takeIf { it != WeightBasis.SCALE_GRAMS } })
         .let { it.copy(originalGrams = it.grams ?: waste.served) }.withWaste(waste.grams, waste.note)
 
 /** "280 g − 65 g bones = 215 g eaten" */
@@ -58,6 +62,7 @@ val versionEight = listOf(
     "ALTER TABLE `FoodLogEntry` ADD COLUMN `originalGrams` REAL",
     "ALTER TABLE `FoodLogEntry` ADD COLUMN `wasteGrams` REAL NOT NULL DEFAULT 0",
     "ALTER TABLE `FoodLogEntry` ADD COLUMN `wasteNote` TEXT",
+    "ALTER TABLE `FoodLogEntry` ADD COLUMN `localImageUri` TEXT",
     "UPDATE `FoodLogEntry` SET `originalGrams` = `grams`")
 
 /**

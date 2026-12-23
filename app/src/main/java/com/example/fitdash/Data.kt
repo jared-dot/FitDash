@@ -232,7 +232,7 @@ private val addFood = object : Migration(5, 7) {
 private val addFoodAfterDexa = object : Migration(6, 7) {
     override fun migrate(db: SupportSQLiteDatabase) { (dexaScansAside + foodTables + syncTables).forEach { db.execSQL(it) } }
 }
-/** Version 8 can take bones and leftovers off a logged food. */
+/** Version 8 can take bones and leftovers off a logged food, and keep its photo for another estimate. */
 private val addWaste = object : Migration(7, 8) {
     override fun migrate(db: SupportSQLiteDatabase) = versionEight.forEach { db.execSQL(it) }
 }

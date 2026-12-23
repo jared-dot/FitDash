@@ -82,7 +82,7 @@ fun MealDraft.logged(now: Long): MealDraft {
 }
 
 /** Diary entries on the draft's own date, whenever it's confirmed. They keep the time the meal was captured. */
-fun draftEntries(d: MealDraft, items: List<MealItem>, meal: Meal = d.meal): List<FoodLogEntry> = mealEntries(items, d.source ?: FoodSource.PASTE, d.date, meal, d.createdAt)
+fun draftEntries(d: MealDraft, items: List<MealItem>, meal: Meal = d.meal, photo: String? = null): List<FoodLogEntry> = mealEntries(items, d.source ?: FoodSource.PASTE, d.date, meal, d.createdAt, photo)
 
 /** "150 g meat, 1.5 palms of vegetables, measured against my hand" */
 fun MealDraft.measured(): String {
@@ -141,7 +141,11 @@ fun batchRepair(problem: String, drafts: List<MealDraft>): String = "Your last a
 
 // ---- Photos ----
 
-/** Files no draft points to any more. New ones are left alone, because a draft being saved right now may not be listed yet. */
+/** How long a logged meal's photo stays, for estimating it again. */
+const val PHOTO_DAYS = 30
+fun keepsPhotos(c: Context) = prefs(c).getBoolean("keep_photos", true)
+
+/** Files no draft or logged food points to any more. New ones are left alone, because a draft being saved right now may not be listed yet. */
 fun orphanPhotos(files: Map<String, Long>, used: Collection<String>, now: Long): List<String> = files.filter { (name, at) -> name !in used && now - at > 10 * 60_000 }.keys.toList()
 
 object DraftPhotos {
@@ -152,20 +156,22 @@ object DraftPhotos {
         val from = MealPhoto.file(c)
         if (!from.exists()) null else "${UUID.randomUUID()}.jpg".also { from.copyTo(file(c, it)) }
     }
-    /** Deletes a picture once no other draft uses it. */
-    suspend fun drop(c: Context, name: String?) = withContext(Dispatchers.IO) { if (name != null && name !in database(c).food().draftPhotos()) file(c, name).delete() }
-    /** Clears up after anything that went wrong halfway, and forgets drafts that were logged over a week ago. */
+    /** Deletes a picture once no other draft or logged food uses it. */
+    suspend fun drop(c: Context, name: String?) = withContext(Dispatchers.IO) { if (name != null) database(c).food().let { if (name !in it.draftPhotos() && name !in it.loggedPhotos()) file(c, name).delete() } }
+    /** Clears up after anything that went wrong halfway, and forgets drafts that were logged over a week ago and photos past their time. */
     suspend fun tidy(c: Context) = withContext(Dispatchers.IO) {
         val dao = database(c).food()
         val now = System.currentTimeMillis()
         dao.dropLogged(now - 7 * 86_400_000L)
-        orphanPhotos(folder(c).listFiles().orEmpty().associate { it.name to it.lastModified() }, dao.draftPhotos(), now).forEach { file(c, it).delete() }
+        dao.forgetPhotos(if (keepsPhotos(c)) now - PHOTO_DAYS * 86_400_000L else Long.MAX_VALUE)
+        orphanPhotos(folder(c).listFiles().orEmpty().associate { it.name to it.lastModified() }, dao.draftPhotos() + dao.loggedPhotos(), now).forEach { file(c, it).delete() }
     }
 }
 
 /** Opens Android's share sheet with the drafts' photos and the prompt, because a photo taken in this app isn't in your gallery. */
-fun shareDrafts(c: Context, drafts: List<MealDraft>, prompt: String) {
-    val photos = drafts.mapNotNull { it.photo }.map { DraftPhotos.file(c, it) }.filter { it.exists() }.map { FileProvider.getUriForFile(c, "${c.packageName}.files", it) }
+fun shareDrafts(c: Context, drafts: List<MealDraft>, prompt: String) = sharePhotos(c, drafts.mapNotNull { it.photo }.map { DraftPhotos.file(c, it) }, prompt)
+fun sharePhotos(c: Context, files: List<File>, prompt: String) {
+    val photos = files.filter { it.exists() }.map { FileProvider.getUriForFile(c, "${c.packageName}.files", it) }
     if (photos.isEmpty()) { toast(c, "There's no photo to share"); return }
     val intent = if (photos.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, photos[0]) else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList<Uri>(photos))
     intent.setType("image/jpeg").putExtra(Intent.EXTRA_TEXT, prompt).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

@@ -206,9 +206,9 @@ object MealAi {
     /** The one that's asked first, or null when nothing is set up. */
     fun first(c: Context): AiConfig? = chain(c).firstOrNull()
 
-    suspend fun estimate(c: Context, image: String?, weights: MealWeights): Pair<AiConfig, MealReading> {
-        val prompt = MealPromptBuilder.build(weights, null, eachAssumes = true, photo = image != null)
-        return firstThatWorks(chain(c)) { readMeal(AiClient.ask(it, prompt, image, mealSchema())) }
+    suspend fun estimate(c: Context, image: String?, weights: MealWeights, prompt: String? = null): Pair<AiConfig, MealReading> {
+        val asked = prompt ?: MealPromptBuilder.build(weights, null, eachAssumes = true, photo = image != null)
+        return firstThatWorks(chain(c)) { readMeal(AiClient.ask(it, asked, image, mealSchema())) }
     }
 }
 
