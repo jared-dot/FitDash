@@ -303,7 +303,7 @@ def waste():
     tap('Adjust Leftovers / Bones')
     fill_in('Waste / Bones (g)', '50')
     tap('Bones')
-    expect(shows('150 g − 50 g bones = 100 g eaten') and shows('235 kcal, P 25 g', False), 'the preview shows what was eaten')
+    expect(shows('150 g − 50 g bones = 100 g eaten') and shows('235 kcal, P 25 g'), 'the preview shows what was eaten')
     shot('39_waste')
     tap('Save Adjustment')
     time.sleep(1.5)
