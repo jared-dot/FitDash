@@ -140,7 +140,7 @@ class StatsTest {
         val text = todaySummary(d, t, sets, tuesday, 14 * 60, null, Me())
         for (line in listOf("calories: 420 of 1700 (1280 left)", "protein: 31 g of 128 g (97 g left)", "steps: 588 of 6500 (5912 left), about 59 min of walking", "lastNight: 6h 25m (goal 8h)",
             "tonightTargetBedtime: 11:00 pm, in 9h", "day: workout day, nothing logged yet", "loggedToday: nothing")) assertTrue("$line\nmissing from\n$text", line in text)
-        for (word in listOf("2026-12-16", "average", "debt", "Overdue", "streak", "daysSince")) assertFalse("$word is in\n$text", word in text.substringAfter("NUTRITION TODAY"))
+        for (word in listOf("2026-12-16", "average", "debt", "Overdue", "streak", "daysSince")) assertFalse("$word is in\n$text", word in text.substringAfter("NUTRITION TODAY").substringBefore("TREND BACKGROUND"))
         val done = todaySummary(d.copy(kcal = 1800), t, sets + set("2026-12-22", 105.0, 10) + set("2026-12-22", 200.0, 8, "Hack Squat", done = false), tuesday, 23 * 60 + 30, null, Me())
         assertTrue(done, "calories: 1800 of 1700 (100 over)" in done && "11:00 pm, already past" in done && "workout under way, 1 planned sets left" in done && "loggedToday: Flat Barbell Bench Press 105x10" in done)
         assertTrue("rest day, next workout tomorrow" in todaySummary(d, t, listOf(set("2026-12-21", 100.0, 5)), tuesday, 600, null, Me()))
@@ -336,6 +336,40 @@ class StatsTest {
             "coreLiftsNotLogged: Incline Bench, Squat / Hack Squat, Deadlift / RDL, Pulldown / Row, Overhead Press", "exercisesNotMatchedToALift: Zercher Thing"))
             assertTrue("$line\nmissing from\n$text", line in text)
         assertFalse("ABOUT ME" in weekSummary(d, t, emptyList(), tuesday))
+    }
+
+    @Test fun `the calorie call follows the two-week trend`() {
+        val cut = Me(BodyProfile(phase = "Cut", sex = "Male"))
+        val full = Day(kcalDays = List(7) { 1690 } + 400, proteinDays = List(7) { 128 } + 30)
+        // Weigh-ins that change by `perWeek` pounds a week
+        fun body(perWeek: Double, start: Double = 180.0) = BodyStats((0..20).map { BodyEntry(tuesday.minusDays(20L - it).toString(), start + perWeek * it / 7, null, SYNCED) }, targets, tuesday)
+        fun call(perWeek: Double, d: Day = full, t: Targets = targets, me: Me = cut) = calorieCall(d, t, body(perWeek), me)
+        assertEquals(CalorieCall(HOLD, "", "On track, losing 0.8 lb/wk."), call(-0.8))
+        assertEquals(CalorieCall(INCREASE, "~+200–300 kcal", "Losing 1.4 lb/wk, faster than your band, which risks muscle.", "", true), call(-1.4))
+        // 1,700 leaves 200 above the 1,500 floor
+        assertEquals(CalorieCall(DECREASE, "~−150–200 kcal", "Weight has been flat for two weeks.", "", true), call(0.0))
+        assertEquals("~−50–150 kcal" to false, call(-0.42).let { it.delta to it.clear })
+        assertEquals("~−200–250 kcal", call(0.0, full.copy(kcalDays = List(7) { 2200 } + 0), targets.copy(kcal = 2200)).delta)
+        assertTrue("add steps" in call(0.0, full.copy(kcalDays = List(7) { 1550 } + 0), targets.copy(kcal = 1550)).why)
+        // Gaps in the log, or a target that isn't being hit, come before any cut
+        val gaps = call(0.0, full.copy(kcalDays = listOf(1700, 0, 0, 1700, 0, 1700, 0, 400)))
+        assertEquals(HOLD, gaps.call); assertTrue(gaps.note, "3 of the last 7 days" in gaps.note)
+        assertTrue("hit the current target first" in call(0.0, full.copy(kcalDays = List(7) { 1900 } + 0)).why)
+        assertEquals("~+250 kcal", call(-1.4, full.copy(kcalDays = List(7) { 1450 } + 0)).delta)
+        assertTrue("Protein first: you're 28 g a day short." in call(-0.8, full.copy(proteinDays = List(7) { 100 } + 0)).why)
+        assertEquals(HOLD, calorieCall(full, targets, BodyStats(listOf(BodyEntry("2026-12-22", 172.0, null, MANUAL)), targets, tuesday), cut).call)
+        assertEquals(HOLD, call(0.0, me = Me(BodyProfile(phase = "Recomp"))).call); assertEquals(INCREASE, call(0.0, me = Me(BodyProfile(phase = "Lean bulk"))).call)
+        assertEquals(DECREASE, call(1.0, full.copy(kcalDays = List(7) { 2800 } + 0), targets.copy(kcal = 2800), Me(BodyProfile(phase = "Lean bulk"))).call)
+        assertEquals("cut", paceBand(targets.copy(goalWeight = 165.0), Me(), 172.0)!!.phase); assertNull(paceBand(targets, Me(), 172.0))
+
+        val text = callSummary(full, targets, body(-1.4), cut)
+        for (line in listOf("dailyCalorieTarget: 1700", "averageIntakeLast7FullDays: 1690", "loggingCompleteness: 7 of 7 days", "weightChangeRate: −1.4 lb/wk", "targetPaceBand: −1.0 to −0.5 lb/wk", "activePhase: cut",
+            "calorieCall (computed by the app, final): Increase, ~+200–300 kcal | Losing 1.4 lb/wk")) assertTrue("$line\nmissing from\n$text", line in text)
+        assertEquals("Increase" to "~+200–300 kcal", callFrom(text)!!.let { it.call to it.delta }); assertNull(callFrom("nothing here"))
+        // Gemini's words, the app's numbers
+        val shown = Insight("Healthy", withCall(bullets(listOf("Good."), emptyList()), callFrom(text), "You're shedding too fast."), "2026-12-22", true)
+        assertEquals(CalorieCall(INCREASE, "~+200–300 kcal", "You're shedding too fast."), shown.call); assertEquals(listOf("Good."), shown.good)
+        assertTrue("pendingCalorieAdjustment: Increase ~+200–300 kcal" in pendingCall(full, targets, body(-1.4), cut)); assertTrue("pendingCalorieAdjustment: none" in pendingCall(full, targets, body(-1.1), cut))
     }
 
     @Test fun `coach bullets split into on track and fixes`() {

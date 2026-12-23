@@ -24,14 +24,19 @@ fun secrets(c: Context): SharedPreferences = c.getSharedPreferences("secrets", C
 enum class Mode(val key: String) { Today("coach_today"), Week("coach") }
 
 data class Insight(val status: String, val text: String, val date: String, val live: Boolean, val at: Long = 0) {
-    /** One bullet per line. "+" marks what's on track and "!" marks something to do. Older insights are plain sentences. */
+    /** One bullet per line. "+" marks what's on track, "!" something to do, and "=" the calorie call. Older insights are plain sentences. */
     val good get() = text.lines().filter { it.startsWith("+") }.map { it.drop(1).trim() }
     val fixes get() = text.lines().filter { it.startsWith("!") }.map { it.drop(1).trim() }
     val plain get() = text.takeIf { good.isEmpty() && fixes.isEmpty() }
+    val call get() = text.lines().firstOrNull { it.startsWith("= ") }?.drop(2)?.split(" | ")?.let { CalorieCall(it[0], it.getOrElse(1) { "" }, it.getOrElse(2) { "" }, it.getOrElse(3) { "" }) }
 }
 
 fun bullets(good: List<String>, fixes: List<String>): String =
     (good.map { "+ $it" } + fixes.map { "! $it" }).joinToString("\n") { it.replace("\n", " ") }
+
+/** Adds the app's call to an answer. Gemini's reason is used when there is one, and the call and the numbers never change. */
+fun withCall(text: String, call: CalorieCall?, why: String): String =
+    if (call == null) text else listOf(call.call, call.delta, why.ifBlank { call.why }, call.note).joinToString(" | ", "= ") { it.replace("\n", " ").replace("|", ",") } + "\n" + text
 
 /** Each mode keeps its own last answer, so switching between them never needs another request. */
 fun loadInsight(p: SharedPreferences, mode: Mode): Insight? {
@@ -101,6 +106,7 @@ fun todaySummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, now:
     })
     append("loggedToday: ${setsLine(done).ifEmpty { "nothing" }}")
     if (planned.isNotEmpty()) append("\nplannedToday: ${planned.map { plainName(it.exercise) }.distinct().joinToString()}")
+    append("\n\n" + pendingCall(d, t, body, me))
 }
 
 /** The week behind the Week insight and the copied prompt. This text, plus the rules below, is all that gets sent. */
@@ -186,6 +192,7 @@ fun weekSummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, body:
         appendLine(gap("protein", d.avgProtein, t.protein, d.protein))
         appendLine(gap("carbs", d.avgCarbs, t.carbs, d.carbs))
         append(gap("fat", d.avgFat, t.fat, d.fat))
+        if (me != null) append("\n\n" + callSummary(d, t, body, me))
     }
 }
 
@@ -233,13 +240,14 @@ Style: short and punchy, under 25 words a bullet, in the voice of a dry, street-
 
 Body data: DEXA values are ground truth. Scale body fat is an estimate even when calibrated, so use it only for direction and never let it overrule the scan. Fit advice to my phase (cut, recomp or lean bulk), sex and lifting experience.
 Use only numbers from the summary. "no data", "not given" and "not set" mean not recorded, not zero, and aren't problems.
-Never suggest eating below the calorie goal, skipping meals or losing weight faster, and give no medical advice."""
+Never suggest skipping meals, crash dieting, making up for food eaten or eating below the daily calorie target, and give no medical advice."""
 
     private const val TODAY = """
 This is the TODAY check-in. Talk only about today and tonight, and what can still be done before bed.
 on_track: 1 bullet on something already going well today, with its number.
 fixes: 1 or 2 small wins I can start right now, each with the exact amount left and one concrete way to get it, such as a specific food for the protein left, a walk of a given length, the next exercise, or when to start winding down for the target bedtime.
 Be encouraging. Never mention missed workouts, earlier days, weekly averages, sleep debt or broken streaks, and never make me feel behind.
+Never suggest changing the daily calorie target, and never react to a single day's weigh-in. Only if pendingCalorieAdjustment isn't "none", you may add half a sentence that the weekly trend points to a change worth checking in Week. Keep the focus on the calories and protein left today.
 Check timeNow: suggest only what fits in the time left. On a rest day, don't push a workout. If calories are over the goal, don't tell me to make up for it.
 If nothing is logged yet, treat it as a fresh start, not a failure."""
 
@@ -251,12 +259,13 @@ Where two problems feed each other, such as short sleep and a stalled lift, say 
 - "This week" means startOfWeek..today and nothing else. If workoutsThisWeek is 0, never say or imply there was a workout this week.
 - For anything before startOfWeek, say "last week" or how many days ago it was, using daysSinceLastWorkout. Only mention workouts on the dates listed.
 - Today isn't over at timeNow, so judge steps, calories and macros on the averages.
+- calorieCall is worked out by the app from the two-week trend. Add "calorie_call" to the JSON: one sentence under 30 words saying why, in plain cause and effect, such as muscle-loss risk, a two-week plateau or being on track. Put protein first, and if loggingCompleteness is LOW, say to log every day before cutting further. Don't restate or change the call or its numbers, and don't suggest any other calorie change in the bullets.
 - strengthTier and the tier of each lift are computed by the app. Quote them as they are. Never work out, change or dispute a level.
 - If exercisesNotMatchedToALift isn't "none", you may use one bullet to say which core lift one of them belongs to, to be set under Exercise Mapping."""
 
     /** Returns the status label and the insight. Throws IOException with a message that can be shown. */
     suspend fun analyze(key: String, mode: Mode, summary: String): Pair<String, String> =
-        parse(ask(key, "$VOICE\n${if (mode == Mode.Today) TODAY else WEEK}\n\nSummary:\n$summary"))
+        parse(ask(key, "$VOICE\n${if (mode == Mode.Today) TODAY else WEEK}\n\nSummary:\n$summary"), if (mode == Mode.Week) callFrom(summary) else null)
 
     /** Sorts exercise names the rules don't know. Only the names are sent. Names it can't place are left out. */
     suspend fun classify(key: String, names: List<String>): List<ExerciseMapping> {
@@ -330,13 +339,13 @@ Use lift $OTHER with an empty variant for anything else, such as isolation, body
         throw IOException("Gemini sent an answer the app couldn't read. Try again.")
     }
 
-    private fun parse(text: String): Pair<String, String> = try {
+    private fun parse(text: String, call: CalorieCall?): Pair<String, String> = try {
         val json = JSONObject(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1))
         val status = listOf("Healthy", "Recovering", "Fatigued")
             .first { it.equals(json.getString("status").trim(), ignoreCase = true) }
         fun list(name: String): List<String> = json.optJSONArray(name)?.let { a -> (0 until a.length()).map { a.getString(it).trim() } }.orEmpty().filter { it.isNotEmpty() }.take(3)
         val advice = bullets(list("on_track"), list("fixes")).ifEmpty { json.getString("insight").trim() }
-        status to advice
+        status to withCall(advice, call, json.optString("calorie_call").trim())
     } catch (e: Exception) {
         throw IOException("Gemini sent an answer the app couldn't read. Try again.")
     }

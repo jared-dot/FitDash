@@ -95,7 +95,8 @@ data class Targets(
     val bw: Double, val gym: Int, val steps: Int, val sleepMin: Int, val kcal: Int,
     val protein: Int, val carbs: Int, val fat: Int, val increment: Double, val restSec: Int,
     val goalWeight: Double? = null, val goalFat: Double? = null, val fatMultiplier: Double = 1.0,
-    val bedTarget: Int? = null, val wakeTarget: Int? = null, val fatOffset: Double = 0.0
+    val bedTarget: Int? = null, val wakeTarget: Int? = null, val fatOffset: Double = 0.0,
+    val paceLow: Double = 0.5, val paceHigh: Double = 1.0
 ) {
     val calibrated get() = fatMultiplier != 1.0 || fatOffset != 0.0
 }
@@ -113,7 +114,8 @@ fun targets(p: SharedPreferences, latestWeight: Double? = null): Targets {
         (num("sleep", 8.0) * 60).toInt().coerceAtLeast(1), kcal,
         whole("protein", kcal * 0.30 / 4), whole("carbs", kcal * 0.40 / 4), whole("fat", kcal * 0.30 / 9),
         num("inc", 5.0), whole("rest", 90.0), set("goal_weight"), set("goal_fat"), num("fatmult", 1.0),
-        Bedtime.target(p), Bedtime.wake(p), p.getString("fat_offset", null)?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it in -40.0..40.0 } ?: 0.0)
+        Bedtime.target(p), Bedtime.wake(p), p.getString("fat_offset", null)?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it in -40.0..40.0 } ?: 0.0,
+        num("pace_low", 0.5).coerceAtMost(2.0), num("pace_high", 1.0).coerceAtMost(2.0))
 }
 
 fun statusColor(label: String) = when (label) {

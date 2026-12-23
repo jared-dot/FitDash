@@ -252,6 +252,15 @@ private fun CoachCard(insights: Map<Mode, Insight>, hasKey: Boolean, facts: (Mod
                 if (insight != null) {
                     Text(if (insight.date == today.toString()) "From " + (if (insight.at == 0L) "today" else clock(java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(insight.at), java.time.ZoneId.systemDefault()).let { it.hour * 60 + it.minute }))
                         else "From ${runCatching { dayTitle(LocalDate.parse(insight.date)).replace("Yesterday", "yesterday") }.getOrDefault(insight.date)}", color = Muted, fontSize = 13.sp)
+                    insight.call?.let { c ->
+                        val tone = when (c.call) { INCREASE -> Teal; DECREASE -> Orange; else -> Green }
+                        Column(Modifier.fillMaxWidth().clip(SmallShape).background(tone.copy(alpha = 0.12f)).border(1.dp, tone.copy(alpha = 0.5f), SmallShape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Calorie Call", color = Muted, fontSize = 13.sp)
+                            Text(c.call + if (c.delta.isEmpty()) "" else " ${c.delta}", color = tone, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            Text(c.why, color = Color.White, fontSize = 14.sp, lineHeight = 20.sp)
+                            if (c.note.isNotEmpty()) Text(c.note, color = Gold, fontSize = 13.sp)
+                        }
+                    }
                     insight.plain?.let { Text(it, color = Color.White, fontSize = 15.sp, lineHeight = 22.sp) }
                     Bullets("On track", insight.good, Ico.Check, Green)
                     if (mode == Mode.Today) Bullets("Next wins", insight.fixes, Ico.Star, Teal) else Bullets("Adjust", insight.fixes, Ico.Alert, Orange)

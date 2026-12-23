@@ -30,6 +30,9 @@ class BodyStats(entries: List<BodyEntry>, t: Targets, today: LocalDate) {
     val average = weekAverage(weights, today)
     /** This week's average against the one four weeks earlier. */
     val change = weekAverage(weights, today.minusDays(28))?.let { old -> average?.let { it - old } }
+    /** Pounds a week over the last two weeks: this week's average against the one two weeks earlier. */
+    val rate = weekAverage(weights, today.minusDays(14))?.let { old -> average?.let { (it - old) / 2 } }
+    val enoughWeighIns = listOf(today, today.minusDays(14)).all { end -> weights.count { it.date > end.minusDays(7) && it.date <= end } >= 2 }
     /** This week's average against last week's. */
     val weekChange = weekAverage(weights, today.minusDays(7))?.let { old -> average?.let { it - old } }
     /** Four-week change in scale body fat only, so a scan never looks like a sudden jump. */
