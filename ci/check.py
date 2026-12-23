@@ -273,7 +273,7 @@ if __name__ == '__main__':
         skip_setup()
     # Split up, so each part is done within a quarter of an hour
     parts = {'app': (seed, dashboard, strength, history, profile, settings, widgets, reminder),
-             'food': (seed, check_food.diary, check_food.repair, check_food.drafts, check_food.references),
+             'food': (seed, check_food.diary, check_food.waste, check_food.repair, check_food.drafts, check_food.references),
              'data': (seed, check_food.diary, check_food.scanner, check_food.sharing, check_food.imports),
              'setup': (check_setup.guide,)}
     for part in parts[sys.argv[2]] if len(sys.argv) > 2 else dict.fromkeys(sum((parts[p] for p in ('app', 'food', 'data')), ())):

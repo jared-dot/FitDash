@@ -254,6 +254,36 @@ def store(query):
     return sh(f'sqlite3 {path[0]} "{query}"').strip() if path else 'no database'
 
 
+def waste():
+    """Takes the bones off something that was logged, and puts them back."""
+    open_diary()
+    before = sql("SELECT round(kcal, 1), grams FROM FoodLogEntry WHERE name='Pork Adobo' ORDER BY id LIMIT 1").split('|')
+    expect(before == ['352.5', '150.0'], f'the adobo is there to adjust: {before}')
+    tap('Pork Adobo')
+    tap('Adjust Leftovers / Bones')
+    fill_in('Waste / Bones (g)', '50')
+    tap('Bones')
+    expect(shows('150 g − 50 g bones = 100 g eaten') and shows('235 kcal, P 25 g', False), 'the preview shows what was eaten')
+    shot('39_waste')
+    tap('Save Adjustment')
+    time.sleep(1.5)
+    expect(shows('−50 g waste'), 'the diary marks it')
+    shot('39b_waste_diary')
+    row = "SELECT round(kcal, 1), originalGrams, wasteGrams, wasteNote FROM FoodLogEntry WHERE name='Pork Adobo' ORDER BY id LIMIT 1"
+    expect(sql(row) == '352.5|150.0|50.0|Bones', f'the entry keeps what was logged: {sql(row)}')
+    fresh()
+    tap('Nutrition')
+    expect(shows('649', False), 'the dashboard counts what was eaten')
+    open_diary()
+    tap('Pork Adobo')
+    tap('Adjust Leftovers / Bones')
+    tap('Reset to 0')
+    tap('Save Adjustment')
+    time.sleep(1.5)
+    expect(sql(row) == '352.5|150.0|0.0|' and not find('−50 g waste'), f'undoing brings it all back: {sql(row)}')
+    alive('adjusting waste')
+
+
 FOODS = "SELECT count(*) FROM nutrition_record_table WHERE client_record_id LIKE 'fitdash-food-%'"
 LIFTS = "SELECT client_record_id,title FROM exercise_session_record_table WHERE client_record_id LIKE 'fitdash-workout-%'"
 
@@ -303,6 +333,17 @@ def sharing():
     time.sleep(5)
     energy = store("SELECT count(*),max(energy) FROM nutrition_record_table WHERE meal_name='Garlic Rice'")
     expect(energy.startswith('1|') and '480' in energy, f'an edited food is replaced, not added: {energy}')
+    # Leftovers go the same way: smaller numbers in the same record
+    tap('Garlic Rice')
+    tap('Adjust Leftovers / Bones')
+    if find('Weight as served (g)'):
+        fill_in('Weight as served (g)', '300')
+    fill_in('Waste / Bones (g)', '100')
+    tap('Save Adjustment')
+    time.sleep(5)
+    left = store("SELECT count(*),max(energy) FROM nutrition_record_table WHERE meal_name='Garlic Rice'")
+    row = sql("SELECT kcal,originalGrams,wasteGrams FROM FoodLogEntry WHERE name='Garlic Rice'").split('|')
+    expect(left.startswith('1|') and abs(float(left.split('|')[1]) / 1000 - float(row[0]) * (float(row[1]) - 100) / float(row[1])) < 0.1, f'what was left over comes off the same record: {left} {row}')
     tap('Garlic Rice')
     tap('Delete', scroll=False)
     time.sleep(5)

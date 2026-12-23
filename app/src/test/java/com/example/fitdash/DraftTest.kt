@@ -71,9 +71,9 @@ class DraftTest {
         DriverManager.getConnection("jdbc:sqlite::memory:").use { db ->
             val run = db.createStatement()
             run.execute("CREATE TABLE `SetEntry` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `date` TEXT NOT NULL)")
-            (foodTables + syncTables).forEach { run.execute(it) }
+            (foodTables + syncTables + versionEight).forEach { run.execute(it) }
             // The query the diary, dashboard, widgets and coach all use
-            fun totals(): List<DayFood> = run.executeQuery("SELECT date, SUM(kcal) AS kcal, SUM(protein) AS protein, SUM(carbs) AS carbs, SUM(fat) AS fat, COUNT(*) AS items FROM FoodLogEntry GROUP BY date").let { r ->
+            fun totals(): List<DayFood> = run.executeQuery(DAY_TOTALS).let { r ->
                 buildList { while (r.next()) add(DayFood(r.getString(1), r.getDouble(2), r.getDouble(3), r.getDouble(4), r.getDouble(5), r.getInt(6))) } }
             fun save(d: MealDraft) = db.prepareStatement("INSERT OR REPLACE INTO MealDraft (id, date, meal, photo, meatGrams, note, status, answer, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").apply {
                 setLong(1, d.id); setString(2, d.date); setString(3, d.meal.name); setString(4, d.photo); setObject(5, d.meatGrams); setString(6, d.note); setString(7, d.status.name); setString(8, d.answer); setLong(9, d.createdAt) }.executeUpdate()

@@ -159,8 +159,7 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, ba
                 val mine = entries.filter { it.meal == m }
                 MealCard(m, mine, here.filter { it.meal == m }, { open(it, false) }, { editing = it }, { meal = m; page = FoodPage.Add },
                     { scope.launch { copyFrom(dao.entriesOf(before, m), m, "$m the day before") } }, { copying = m },
-                    { scope.launch { dao.saveRecipe(SavedRecipe(name = mine.sortedByDescending { it.kcal }.take(2).joinToString(" and ") { it.name }, basis = WeightBasis.REFERENCE_ESTIMATE.takeIf { b -> mine.any { it.basis == b } }), mine.map { e ->
-                        RecipeIngredient(recipeId = 0, position = 0, foodId = e.foodId, name = e.name, amountText = e.amountText, grams = e.grams, kcal = e.kcal, protein = e.protein, carbs = e.carbs, fat = e.fat) })
+                    { scope.launch { dao.saveRecipe(SavedRecipe(name = mine.sortedByDescending { it.macros.kcal }.take(2).joinToString(" and ") { it.name }, basis = WeightBasis.REFERENCE_ESTIMATE.takeIf { b -> mine.any { it.basis == b } }), mine.map { ingredientOf(it) })
                         toast(context, "Saved to Recipes") } })
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -170,8 +169,8 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, ba
         }
     }
     editing?.let { e ->
-        FoodSheet(foodOf(e), e.amount to e.unit, e.meal, "Save", { editing = null }, delete = { scope.launch { dao.deleteEntries(listOf(e)) } }) { a, u, m ->
-            scope.launch { dao.updateEntry(entryOf(foodOf(e), a, u, e.date, m ?: e.meal, e.at).copy(id = e.id, foodId = e.foodId, recipeId = e.recipeId, run = e.run, basis = e.basis, confidence = e.confidence)) }
+        FoodSheet(foodOf(e), e.amount to e.unit, e.meal, "Save", { editing = null }, delete = { scope.launch { dao.deleteEntries(listOf(e)) } }, wasted = e.waste) { a, u, m, w ->
+            scope.launch { dao.updateEntry(e.edited(a, u, m ?: e.meal, w)) }
         }
     }
     copying?.let { m -> CopyMealPanel(dao, iso, m, { copying = null }) { copyFrom(it, m, "That meal") } }
@@ -216,13 +215,14 @@ private fun MacroColumn(label: String, grams: Double, goal: Int, color: Color, m
     Bar((grams / goal).toFloat(), color, Modifier.fillMaxWidth().height(6.dp), WindowTrack)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MealCard(meal: Meal, entries: List<FoodLogEntry>, drafts: List<MealDraft>, open: (MealDraft) -> Unit, tap: (FoodLogEntry) -> Unit, add: () -> Unit, yesterday: () -> Unit, copy: () -> Unit, saveRecipe: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().glassCard()) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(meal.name, Modifier.weight(1f), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Text(if (entries.isEmpty()) "" else "${kcalText(entries.sumOf { it.kcal })} kcal", color = Gold, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(if (entries.isEmpty()) "" else "${kcalText(entries.sumOf { it.macros.kcal })} kcal", color = Gold, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             Box {
                 IconBtn(Ico.More, "$meal options", Muted) { menu = true }
                 Menu(menu, { menu = false }) {
@@ -240,14 +240,16 @@ private fun MealCard(meal: Meal, entries: List<FoodLogEntry>, drafts: List<MealD
                     Text(listOf(e.amountText, e.brand).filter { it.isNotBlank() }.joinToString(", "), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val ai = e.source.byAi
                     val byReference = e.basis == WeightBasis.REFERENCE_ESTIMATE
-                    if (ai || byReference) Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    val wasted = wasteTag(e.wasteGrams, if (foodOf(e).ml) "ml" else "g")
+                    if (ai || byReference || wasted != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (wasted != null) Badge(wasted, Muted)
                         if (ai) Badge(e.source.label, sourceColor(e.source))
                         if (byReference) BasisBadge(e.basis)
                         // A weighed part leaves little to doubt
                         if (byReference && e.confidence != null) ConfidenceBadge(e.confidence)
                     }
                 }
-                Text(kcalText(e.kcal), color = Color.White, fontSize = 15.sp)
+                Text(kcalText(e.macros.kcal), color = Color.White, fontSize = 15.sp)
             }
         }
         drafts.forEach { d -> Rule(); DraftRow(d) { open(d) } }
@@ -377,7 +379,7 @@ private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Rec
         }
     }
     chosen?.let { f ->
-        FoodSheet(f, f.usual, if (mealChanged == null) null else meal, "Add", { chosen = null }, edit = { chosen = null; editing = f }) { a, u, m -> if (m != null) mealChanged?.invoke(m); pick(f, a, u) }
+        FoodSheet(f, f.usual, if (mealChanged == null) null else meal, "Add", { chosen = null }, edit = { chosen = null; editing = f }) { a, u, m, _ -> if (m != null) mealChanged?.invoke(m); pick(f, a, u) }
     }
     editing?.let { f ->
         FoodEditor(f, { editing = null }, if (f.id > 0) ({ scope.launch { dao.deleteFood(f) } }) else null) { done -> scope.launch { chosen = dao.keep(done.copy(mine = true)) } }
@@ -423,15 +425,22 @@ private fun SourceStates(states: Map<FoodSource, SourceState>) {
     }
 }
 
-/** The logging sheet: how much, in which unit, for which meal, with the numbers following along. */
+/** The logging sheet: how much, in which unit, for which meal, with the numbers following along. `wasted` is set for a food that's been logged, which can still lose its bones. */
 @Composable
-fun FoodSheet(food: FoodItem, start: Pair<Double, FoodUnit>, meal: Meal?, action: String, close: () -> Unit, delete: (() -> Unit)? = null, edit: (() -> Unit)? = null, done: (Double, FoodUnit, Meal?) -> Unit) {
+fun FoodSheet(food: FoodItem, start: Pair<Double, FoodUnit>, meal: Meal?, action: String, close: () -> Unit, delete: (() -> Unit)? = null, edit: (() -> Unit)? = null, wasted: Waste? = null, done: (Double, FoodUnit, Meal?, Waste) -> Unit) {
     var unit by remember { mutableStateOf(start.second.takeIf { it in food.units } ?: food.units.first()) }
     var text by remember { mutableStateOf(fmt(start.first)) }
     var into by remember { mutableStateOf(meal) }
     val amount = number(text)?.takeIf { it > 0 && it <= 100_000 }
-    val m = food.macros(amount ?: 0.0, unit)
-    Panel(food.name, close, listOfNotNull("Cancel" to close, delete?.let { "Delete" to { it(); close() } }, action to amount?.let { { done(it, unit, into); close() } })) {
+    val full = food.macros(amount ?: 0.0, unit)
+    var waste by remember { mutableStateOf(wasted ?: Waste()) }
+    // A food without a weight keeps what you typed for one portion, so it follows the amount
+    var each by remember { mutableStateOf(wasted?.served?.div(start.first.takeIf { it > 0 } ?: 1.0)) }
+    val known = food.grams(amount ?: 0.0, unit)
+    val served = known ?: each?.times(amount ?: 0.0)
+    val m = full * eatenShare(served, waste.grams)
+    fun finish() { if (amount != null) { done(amount, unit, into, waste.copy(served = served)); close() } }
+    Panel(food.name, close, listOfNotNull("Cancel" to close, delete?.let { "Delete" to { it(); close() } }, action to if (amount == null) null else ::finish)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (food.brand.isNotBlank()) Text(food.brand, Modifier.weight(1f, fill = false), color = Muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             SourceBadges(food)
@@ -459,6 +468,10 @@ fun FoodSheet(food: FoodItem, start: Pair<Double, FoodUnit>, meal: Meal?, action
             Sum(kcalText(m.kcal), "kcal", Gold)
             Sum(food.protein?.let { "${fmt(tenth(m.protein))} g" } ?: "?", "Protein", Pink); Sum(food.carbs?.let { "${fmt(tenth(m.carbs))} g" } ?: "?", "Carbs", Teal); Sum(food.fat?.let { "${fmt(tenth(m.fat))} g" } ?: "?", "Fat", Violet)
         }
+        if (wasted != null) WasteSection(served?.takeIf { it > 0 }, full, waste, { w ->
+            if (known == null && w.served != waste.served) each = w.served?.div(amount ?: 1.0)
+            waste = w
+        }, if (food.ml) "ml" else "g", askServed = known == null, save = ::finish)
         if (!food.complete) Text("This entry doesn't list every macro. The missing ones count as 0.", color = Orange, fontSize = 13.sp)
         if (food.source.byAi) Text("An AI estimate." + if (food.note.isBlank()) "" else " Assumed: ${food.note}", color = Violet, fontSize = 13.sp)
         else if (food.note.isNotBlank()) Text(food.note, color = Violet, fontSize = 13.sp)

@@ -100,7 +100,11 @@ fun mealSchema(): JSONObject {
 enum class Confidence { High, Medium, Low }
 
 /** One food in a photographed meal. `basis` says how its weight came about, and `typed` marks a row you added yourself. */
-data class MealItem(val key: Int, val name: String, val part: MealPart, val grams: Double, val macros: Macros, val confidence: Confidence, val assumptions: String = "", val basis: WeightBasis? = null, val typed: Boolean = false) {
+data class MealItem(val key: Int, val name: String, val part: MealPart, val grams: Double, val macros: Macros, val confidence: Confidence, val assumptions: String = "", val basis: WeightBasis? = null, val typed: Boolean = false,
+    /** What of `grams` wasn't eaten, such as bones. `macros` are for all of it. */
+    val waste: Double = 0.0, val wasteNote: String? = null) {
+    val net get() = netGrams(grams, waste)!!
+    val eaten get() = macros * eatenShare(grams, waste)
     /** Judged by eye, with neither a scale nor a reference. */
     val guessed get() = basis == null && !typed
     /** Everything follows the weight in proportion. */
@@ -134,8 +138,9 @@ fun readMealObject(o: JSONObject): MealReading {
         if (grams <= 0) throw MealProblem("$name has no weight.")
         if (macros.kcal == 0.0 && macros.fromMacros > 20) throw MealProblem("$name has macros but no calories.")
         MealItem(i, name, partOf(x.optString("category")), grams, macros, when (x.optString("confidence").lowercase()) { "high" -> Confidence.High; "low" -> Confidence.Low; else -> Confidence.Medium }, x.optString("assumptions").trim().take(160),
-            // Only this app writes these two, for meals waiting to be checked
-            basis = WeightBasis.entries.firstOrNull { it.name == x.optString("basis") }, typed = x.optBoolean("typed"))
+            // Only this app writes these, for meals waiting to be checked
+            basis = WeightBasis.entries.firstOrNull { it.name == x.optString("basis") }, typed = x.optBoolean("typed"),
+            waste = x.optDouble("waste", 0.0).takeIf { it in 0.0..20_000.0 } ?: 0.0, wasteNote = if (x.isNull("wasteNote")) null else x.optString("wasteNote").trim().take(60).ifEmpty { null })
     }
     return MealReading(items, Meal.entries.firstOrNull { it.name.equals(o.optString("meal").trim(), ignoreCase = true) || it.name.dropLast(1).equals(o.optString("meal").trim(), ignoreCase = true) }, said, if (o.optBoolean("cutOff")) listOf(CUT_OFF) else emptyList(), o.optBoolean("cutOff"))
 }
@@ -172,21 +177,22 @@ fun missingParts(items: List<MealItem>, weights: MealWeights): List<String> =
 /** The items in the same form an answer comes in, so a meal can be put aside and read again. */
 fun mealJson(items: List<MealItem>, assumptions: String, cutOff: Boolean = false): String = JSONObject().put("assumptions", assumptions).put("cutOff", cutOff).put("items", JSONArray(items.map { x ->
     JSONObject().put("name", x.name).put("category", x.part.key).put("grams", x.grams).put("calories", x.macros.kcal).put("protein", x.macros.protein).put("carbs", x.macros.carbs).put("fat", x.macros.fat)
-        .put("confidence", x.confidence.name.lowercase()).put("assumptions", x.assumptions).put("basis", x.basis?.name).put("typed", x.typed) })).toString()
+        .put("confidence", x.confidence.name.lowercase()).put("assumptions", x.assumptions).put("basis", x.basis?.name).put("typed", x.typed).put("waste", x.waste).put("wasteNote", x.wasteNote) })).toString()
 
-fun mealTotal(items: List<MealItem>): Macros = items.map { it.macros }.total()
+/** What was eaten, without bones and leftovers. */
+fun mealTotal(items: List<MealItem>): Macros = items.map { it.eaten }.total()
 
 /** The reviewed items as diary entries, with what was assumed kept as a note. */
 fun mealEntries(items: List<MealItem>, source: FoodSource, date: String, meal: Meal, now: Long): List<FoodLogEntry> = items.map { x ->
     FoodLogEntry(date = date, meal = meal, name = x.name, source = source, amount = tenth(x.grams), unit = FoodUnit.GRAM, amountText = "${fmt(tenth(x.grams))} g", grams = x.grams,
         kcal = x.macros.kcal, protein = x.macros.protein, carbs = x.macros.carbs, fat = x.macros.fat, note = x.assumptions, at = now,
-        basis = x.basis, confidence = x.confidence.takeIf { !x.typed }) }
+        basis = x.basis, confidence = x.confidence.takeIf { !x.typed }).withWaste(x.waste, x.wasteNote) }
 
 fun mealIngredients(items: List<MealItem>): List<RecipeIngredient> = items.mapIndexed { i, x ->
-    RecipeIngredient(recipeId = 0, position = i, name = x.name, amountText = "${fmt(tenth(x.grams))} g", grams = x.grams, kcal = x.macros.kcal, protein = x.macros.protein, carbs = x.macros.carbs, fat = x.macros.fat) }
+    RecipeIngredient(recipeId = 0, position = i, name = x.name, amountText = "${fmt(tenth(x.net))} g", grams = x.net, kcal = x.eaten.kcal, protein = x.eaten.protein, carbs = x.eaten.carbs, fat = x.eaten.fat) }
 
 /** "Pork Adobo and Bok Choy" */
-fun mealName(items: List<MealItem>): String = items.sortedByDescending { it.macros.kcal }.take(3).map { it.name }.let { n -> if (n.size < 2) n.joinToString() else n.dropLast(1).joinToString(", ") + " and " + n.last() }.take(80)
+fun mealName(items: List<MealItem>): String = items.sortedByDescending { it.eaten.kcal }.take(3).map { it.name }.let { n -> if (n.size < 2) n.joinToString() else n.dropLast(1).joinToString(", ") + " and " + n.last() }.take(80)
 
 // ---- The photo ----
 

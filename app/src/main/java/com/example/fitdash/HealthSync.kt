@@ -83,18 +83,21 @@ fun foodTimes(e: FoodLogEntry, zone: ZoneId): Pair<Instant, Instant> {
 
 fun nutritionRecord(e: FoodLogEntry, zone: ZoneId, version: Long): NutritionRecord {
     val (start, end) = foodTimes(e, zone)
+    val m = e.macros
     fun grams(x: Double) = Mass.grams(x.coerceIn(0.0, 10_000.0))
     return NutritionRecord(
         startTime = start, startZoneOffset = zone.rules.getOffset(start), endTime = end, endZoneOffset = zone.rules.getOffset(end),
         metadata = Metadata.manualEntry(clientRecordId = foodRecordId(e), clientRecordVersion = version),
         name = if (e.brand.isBlank() || e.name.contains(e.brand, ignoreCase = true)) e.name else "${e.name}, ${e.brand}",
         mealType = when (e.meal) { Meal.Breakfast -> MealType.MEAL_TYPE_BREAKFAST; Meal.Lunch -> MealType.MEAL_TYPE_LUNCH; Meal.Dinner -> MealType.MEAL_TYPE_DINNER; Meal.Snacks -> MealType.MEAL_TYPE_SNACK },
-        energy = Energy.kilocalories(e.kcal.coerceIn(0.0, 50_000.0)), protein = grams(e.protein), totalCarbohydrate = grams(e.carbs), totalFat = grams(e.fat))
+        energy = Energy.kilocalories(m.kcal.coerceIn(0.0, 50_000.0)), protein = grams(m.protein), totalCarbohydrate = grams(m.carbs), totalFat = grams(m.fat))
 }
 
 /** Foods logged in FitDash. Imported ones are left out, and planned ones wait for their day. */
 fun foodsToSend(entries: List<FoodLogEntry>, now: Instant, zone: ZoneId): List<Outgoing> = entries.filter { it.run == 0L && it.at > 0 && foodTimes(it, zone).second <= now }.map { e ->
-    Outgoing(foodRecordId(e), SyncKind.FOOD, e.date, listOf(e.date, e.meal, e.name, e.brand, tenth(e.kcal), tenth(e.protein), tenth(e.carbs), tenth(e.fat)).joinToString("|")) { nutritionRecord(e, zone, it) }
+    // What was eaten, so taking off bones later replaces the record with smaller numbers
+    val m = e.macros
+    Outgoing(foodRecordId(e), SyncKind.FOOD, e.date, listOf(e.date, e.meal, e.name, e.brand, tenth(m.kcal), tenth(m.protein), tenth(m.carbs), tenth(m.fat)).joinToString("|")) { nutritionRecord(e, zone, it) }
 }
 
 // ---- Workouts ----

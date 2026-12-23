@@ -328,6 +328,7 @@ private fun ItemCard(item: MealItem, change: (MealItem) -> Unit, remove: () -> U
                 BasisBadge(item.basis)
                 if (item.guessed) Badge("Weight by eye", Gold)
                 if (!item.typed) ConfidenceBadge(item.confidence)
+                wasteTag(item.waste)?.let { Badge(it, Muted) }
             }
             IconBtn(Ico.Trash, "Delete ${item.name}", Muted, onClick = remove)
         }
@@ -342,6 +343,7 @@ private fun ItemCard(item: MealItem, change: (MealItem) -> Unit, remove: () -> U
             NumberField("Fat", item.macros.fat, Modifier.weight(1f)) { change(item.copy(macros = item.macros.copy(fat = it))) }
         }
         if (item.assumptions.isNotBlank()) Text(item.assumptions, color = Violet, fontSize = 13.sp)
+        WasteSection(item.grams, item.macros, Waste(item.waste, item.wasteNote), { change(item.copy(waste = it.grams, wasteNote = it.note)) }) { }
         if (item.odd) Text("The calories and macros don't add up. Check this one.", color = Orange, fontSize = 13.sp)
     }
 }

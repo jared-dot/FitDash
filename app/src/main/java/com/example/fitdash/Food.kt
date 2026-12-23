@@ -91,9 +91,21 @@ data class FoodLogEntry(
     /** The import it came with, or 0 for what you logged here. Imported entries are never written to Health Connect. */
     val run: Long = 0,
     /** For AI meals: whether the weight came from a scale or was measured against a hand or an object, and how sure the AI was. */
-    val basis: WeightBasis? = null, val confidence: Confidence? = null
+    val basis: WeightBasis? = null, val confidence: Confidence? = null,
+    /**
+     * What the portion weighed as it was served, and what of it wasn't eaten, such as bones. The numbers above stay as they were logged.
+     * `originalGrams` is the same as `grams`, except for foods that come without a weight, where you typed it in.
+     */
+    val originalGrams: Double? = grams, @ColumnInfo(defaultValue = "0") val wasteGrams: Double = 0.0, val wasteNote: String? = null
 ) {
-    val macros get() = Macros(kcal, protein, carbs, fat)
+    /** Null for entries without a weight. */
+    val served get() = originalGrams ?: grams
+    val netGrams get() = netGrams(served, wasteGrams)
+    /** As logged, before anything was taken off. */
+    val logged get() = Macros(kcal, protein, carbs, fat)
+    /** What was eaten. This is what counts for the day. */
+    val macros get() = logged * eatenShare(served, wasteGrams)
+    val waste get() = Waste(wasteGrams, wasteNote, served)
 }
 
 /** A dish made of several foods. Its totals are worked out from the ingredients. */
@@ -130,8 +142,8 @@ interface FoodDao {
     @Query("SELECT * FROM FoodLogEntry WHERE date = :date ORDER BY at, id") fun entries(date: String): Flow<List<FoodLogEntry>>
     @Query("SELECT * FROM FoodLogEntry WHERE date = :date AND meal = :meal ORDER BY at, id") suspend fun entriesOf(date: String, meal: Meal): List<FoodLogEntry>
     @Query("SELECT * FROM FoodLogEntry WHERE date >= :from ORDER BY date DESC, at, id") suspend fun entriesSince(from: String): List<FoodLogEntry>
-    @Query("SELECT date, SUM(kcal) AS kcal, SUM(protein) AS protein, SUM(carbs) AS carbs, SUM(fat) AS fat, COUNT(*) AS items FROM FoodLogEntry GROUP BY date") fun totals(): Flow<List<DayFood>>
-    @Query("SELECT date, SUM(kcal) AS kcal, SUM(protein) AS protein, SUM(carbs) AS carbs, SUM(fat) AS fat, COUNT(*) AS items FROM FoodLogEntry GROUP BY date") suspend fun totalsNow(): List<DayFood>
+    @Query(DAY_TOTALS) fun totals(): Flow<List<DayFood>>
+    @Query(DAY_TOTALS) suspend fun totalsNow(): List<DayFood>
     @Insert suspend fun log(entries: List<FoodLogEntry>)
     @Update suspend fun updateEntry(entry: FoodLogEntry)
     @Delete suspend fun deleteEntries(entries: List<FoodLogEntry>)
@@ -227,9 +239,13 @@ fun foodOf(e: FoodLogEntry): FoodItem {
     val serving = if (e.unit == FoodUnit.SERVING) e.amountText.substringAfter(" × ") else ""
     fun food(m: Macros, perServing: Boolean, grams: Double?) = FoodItem(name = e.name, brand = e.brand, source = e.source, kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat,
         perServing = perServing, servingGrams = grams, servingText = serving, ml = e.amountText.endsWith(" ml") || serving.endsWith("ml)"), note = e.note)
-    return if (e.grams == null || e.grams <= 0 || e.recipeId != null) food(e.macros * (1 / one), true, e.grams?.div(one))
-        else food(e.macros * (100 / e.grams), false, if (e.unit == FoodUnit.SERVING) e.grams / one else null)
+    return if (e.grams == null || e.grams <= 0 || e.recipeId != null) food(e.logged * (1 / one), true, e.grams?.div(one))
+        else food(e.logged * (100 / e.grams), false, if (e.unit == FoodUnit.SERVING) e.grams / one else null)
 }
+
+/** A logged entry as part of a recipe, without the bones or what was left over. */
+fun ingredientOf(e: FoodLogEntry): RecipeIngredient = e.macros.let { m ->
+    RecipeIngredient(recipeId = 0, position = 0, foodId = e.foodId, name = e.name, amountText = e.netGrams?.takeIf { e.wasteGrams > 0 }?.let { "${fmt(tenth(it))} g" } ?: e.amountText, grams = e.netGrams, kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat) }
 
 /** The same entries for another day or meal. */
 fun copyEntries(entries: List<FoodLogEntry>, date: String, meal: Meal?, now: Long): List<FoodLogEntry> =
