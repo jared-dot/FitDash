@@ -111,9 +111,9 @@ fun Weights(w: WeightFields) {
     if (w.wrong) Text("Weights should be plain numbers in grams.", color = Red, fontSize = 13.sp)
 }
 
-/** Photo and weights in, foods out. Gemini is asked by the app itself, with your key. */
+/** Photo and weights in, foods out. The app itself asks the AI you've set up. */
 @Composable
-fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, hasKey: Boolean, paste: () -> Unit, drafted: () -> Unit, back: () -> Unit) {
+fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, aiReady: Boolean, paste: () -> Unit, drafted: () -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val fields = rememberWeights()
@@ -131,15 +131,15 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, hasKey: Boolean, past
     if (shooting) { MealCameraScreen({ shooting = false }, { shooting = false; choose() }) { file -> shooting = false; use(Uri.fromFile(file)) }; return }
 
     MealScan.reading?.let { r ->
-        ReviewMeal(r, FoodSource.PHOTO, slot, "Log to", fields.weights.reference, { MealScan.clear() }) { items, to, recipe -> dao.logMeal(mealEntries(items, FoodSource.PHOTO, date, to, System.currentTimeMillis()), recipe, mealIngredients(items)); leave() }
+        ReviewMeal(r, MealScan.source, slot, "Log to", fields.weights.reference, { MealScan.clear() }) { items, to, recipe -> dao.logMeal(mealEntries(items, MealScan.source, date, to, System.currentTimeMillis()), recipe, mealIngredients(items)); leave() }
         return
     }
     BackHandler(onBack = leave)
     Column(Modifier.fillMaxSize().glassBackdrop().systemBarsPadding().imePadding().padding(horizontal = 14.dp)) {
         TopBar("Scan Meal (AI)", leave, subtitle = dayTitle(LocalDate.parse(date)))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (!hasKey) Column(Modifier.fillMaxWidth().glassCard().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("No API key needed: save the meal as a draft now, and estimate it later with any AI app. With a Gemini key in Settings, it can be analyzed right here.", color = Muted, fontSize = 14.sp)
+            if (!aiReady) Column(Modifier.fillMaxWidth().glassCard().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("No API key needed: save the meal as a draft now, and estimate it later with any AI app. With a free AI set up in Settings under Meal AI Provider, it can be analyzed right here.", color = Muted, fontSize = 14.sp)
                 QuietButton("Use Paste AI Log Instead", Modifier.fillMaxWidth(), onClick = paste)
             }
             Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -151,7 +151,7 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, hasKey: Boolean, past
             }
             Picker(Meal.entries.map { it.name }, slot.ordinal) { slot = Meal.entries[it] }
             Weights(fields)
-            if (hasKey) Text("The photo, sizes and note go to Google's Gemini when you tap Analyze. The photo's location and other details are removed first, and FitDash deletes its copy once you're done.", color = Muted, fontSize = 13.sp)
+            if (aiReady) Text("The photo, sizes and note go to ${remember { MealAi.first(context)?.preset?.short }} when you tap Estimate. The photo's location and other details are removed first, and FitDash deletes its copy once you're done.", color = Muted, fontSize = 13.sp)
         }
         // Stays above the keyboard, outside the part that scrolls
         Column(Modifier.padding(top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -168,8 +168,8 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, hasKey: Boolean, past
                 Unit
             }
             val canDraft = something && !fields.wrong && !saving && !MealScan.running
-            if (hasKey) {
-                MainButton(if (MealScan.running) "Analyzing…" else if (MealScan.error != null) "Try Again" else "Analyze", Modifier.fillMaxWidth(), enabled = image != null && !MealScan.running && !fields.wrong) { MealScan.start(context, fields.weights) }
+            if (aiReady) {
+                MainButton(if (MealScan.running) "Estimating…" else if (MealScan.error != null) "Try Again" else "Estimate with AI", Modifier.fillMaxWidth(), enabled = image != null && !MealScan.running && !fields.wrong) { MealScan.start(context, fields.weights) }
                 QuietButton("Save as Draft (Estimate Later)", Modifier.fillMaxWidth(), enabled = canDraft, onClick = draft)
             } else MainButton("Save as Draft (Estimate Later)", Modifier.fillMaxWidth(), enabled = canDraft, onClick = draft)
         }

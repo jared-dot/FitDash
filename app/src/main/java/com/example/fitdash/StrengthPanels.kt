@@ -158,7 +158,7 @@ fun MappingPanel(dao: SetDao, sets: List<SetEntry>, saved: Map<String, ExerciseM
         if (unknown.isNotEmpty()) {
             SectionBar("To check")
             unknown.forEach { MappingRow(it, null) { editing = it } }
-            if (secrets(context).getString("gemini", null).isNullOrBlank()) Text("Tap one to set it. With a Gemini key in Settings, new names are matched for you.", color = Muted, fontSize = 12.sp)
+            if (apiKey(context, "gemini").isBlank()) Text("Tap one to set it. With a Gemini key in Settings, new names are matched for you.", color = Muted, fontSize = 12.sp)
             else {
                 QuietButton(if (NameCheck.running) "Asking Gemini…" else "Ask Gemini again", Modifier.fillMaxWidth(), enabled = !NameCheck.running) { NameCheck.start(context.applicationContext, dao, again = true) }
                 if (!NameCheck.running && NameCheck.error == null) Text("New names are sent to Gemini once and the answers are saved here. It couldn't place these, so tap one to set it.", color = Muted, fontSize = 12.sp)

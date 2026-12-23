@@ -153,7 +153,7 @@ class OpenFoodFacts(private val c: Context) : FoodSearchProvider {
     override val shortest = 3
     private val searches = CallLimit(8, 60_000)
     private val lookups = CallLimit(12, 60_000)
-    private val headers = mapOf("User-Agent" to "FitDash - Android - Version ${versionName(c)} (https://github.com/jared-dot/FitDash)", "Accept" to "application/json")
+    private val headers = mapOf("User-Agent" to "FitDash - Android - Version ${BuildConfig.VERSION_NAME} (https://github.com/jared-dot/FitDash)", "Accept" to "application/json")
     private val fields = "code,product_name,product_name_en,brands,nutriments,serving_size,serving_quantity,serving_quantity_unit,product_quantity_unit"
 
     override fun state() = if (!sourceOn(c, source)) SourceState.Off else if (!searches.open()) SourceState.RateLimited else SourceState.Ready
@@ -247,7 +247,6 @@ class FatSecret(private val c: Context) : FoodSearchProvider {
     }
 }
 
-fun versionName(c: Context): String = runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull() ?: "1.0"
 
 /** The sources live as long as the app, so their limits and what they remember do too. */
 object FoodSources {
@@ -260,21 +259,22 @@ object FoodSources {
 
 // ---- Estimates for dishes no database has ----
 
-/** Reads Gemini's estimate of a dish. The numbers are for 100 g when it gave a weight, and otherwise for one serving. */
-fun readEstimate(text: String, asked: String): FoodItem {
-    val o = try { JSONObject(jsonIn(text)) } catch (e: Exception) { throw java.io.IOException("Gemini sent an answer the app couldn't read. Try again.") }
+/** Reads an AI's estimate of a dish. The numbers are for 100 g when it gave a weight, and otherwise for one serving. */
+fun readEstimate(text: String, asked: String, source: FoodSource = FoodSource.GEMINI): FoodItem {
+    val o = try { JSONObject(jsonIn(text)) } catch (e: Exception) { throw java.io.IOException("The AI sent an answer the app couldn't read. Try again.") }
     val m = listOf("calories", "protein", "carbs", "fat").map { o.number(it) }
-    if (m.any { it == null } || m.all { it == 0.0 }) throw java.io.IOException("Gemini couldn't estimate that. Try describing it more, such as what's in it.")
+    if (m.any { it == null } || m.all { it == 0.0 }) throw java.io.IOException("The AI couldn't estimate that. Try describing it more, such as what's in it.")
     val grams = o.number("grams")?.takeIf { it in 1.0..3000.0 }
     val x = if (grams == null) 1.0 else 100 / grams
-    if (grams != null && m[0]!! * x > 950) throw java.io.IOException("Gemini's numbers didn't make sense. Try again.")
-    return FoodItem(name = o.optString("name").trim().take(80).ifEmpty { asked }, source = FoodSource.GEMINI, kcal = m[0]!! * x, protein = m[1]!! * x, carbs = m[2]!! * x, fat = m[3]!! * x,
+    if (grams != null && m[0]!! * x > 950) throw java.io.IOException("The AI's numbers didn't make sense. Try again.")
+    return FoodItem(name = o.optString("name").trim().take(80).ifEmpty { asked }, source = source, kcal = m[0]!! * x, protein = m[1]!! * x, carbs = m[2]!! * x, fat = m[3]!! * x,
         perServing = grams == null, servingGrams = grams, servingText = o.optString("serving").trim().take(60), note = o.optString("assumptions").trim().take(200))
 }
 
-suspend fun estimateFood(key: String, dish: String): FoodItem = try {
-    readEstimate(Coach.ask(key, """Estimate the nutrition of one typical serving of this food, as it's usually cooked at home or served: "${dish.replace('"', '\'')}"
+/** Asks whichever AI is set up for meals. Gemini's keep the label they've always had in search results. */
+suspend fun estimateFood(c: Context, dish: String): FoodItem = firstThatWorks(MealAi.chain(c)) { ai ->
+    readEstimate(AiClient.ask(ai, """Estimate the nutrition of one typical serving of this food, as it's usually cooked at home or served: "${dish.replace('"', '\'')}"
 Reply with JSON only: {"name": "Chicken Adobo", "serving": "1 cup with sauce", "grams": 240, "calories": 0, "protein": 0, "carbs": 0, "fat": 0, "assumptions": ""}
 grams is the weight of that serving. calories are kcal and the rest grams, all for the whole serving, and calories have to agree with the macros. If the text gives an amount, use that amount as the serving.
-assumptions: under 20 words on what you assumed, such as the cut of meat, oil, or no rice.""", models = mealModels), dish)
-} catch (e: CancellationException) { throw e }
+assumptions: under 20 words on what you assumed, such as the cut of meat, oil, or no rice."""), dish, if (ai.preset == AiProviderPreset.GEMINI) FoodSource.GEMINI else ai.preset.source)
+}.second

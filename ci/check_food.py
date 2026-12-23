@@ -107,7 +107,7 @@ def scanner():
     refuse = find('t allow', False)
     if refuse:
         touch(refuse[2], refuse[3])
-    time.sleep(1)
+    time.sleep(3)
     expect(shows('Scanning needs the camera', False) and find('Allow Camera'), 'saying no is explained, with a button to change it')
     tap('Allow Camera')
     time.sleep(1.5)
@@ -266,8 +266,7 @@ def sharing():
     expect(store(FOODS) == count, f'all {count} foods are in Health Connect, found {store(FOODS)}')
     # A set logged now has a time, and finishing sends the workout right away
     fresh()
-    tap('Strength')
-    tap('Open Workout Log')
+    open_log()
     tap('Bench Press', exact=False)
     fill(0, '155')
     fill(1, '5')
@@ -299,7 +298,7 @@ def sharing():
     back()
     tap('Save', scroll=False)
     time.sleep(5)
-    energy = store("SELECT count(*),max(energy) FROM nutrition_record_table WHERE name='Garlic Rice'")
+    energy = store("SELECT count(*),max(energy) FROM nutrition_record_table WHERE meal_name='Garlic Rice'")
     expect(energy.startswith('1|') and '480' in energy, f'an edited food is replaced, not added: {energy}')
     tap('Garlic Rice')
     tap('Delete', scroll=False)
@@ -357,7 +356,7 @@ def imports():
     choose('mfp.zip')
     expect(shows('Nothing New to Import'), 'the same file adds nothing the second time')
     time.sleep(3)
-    expect(store("SELECT count(*) FROM nutrition_record_table WHERE name LIKE '%all foods'") == '0', 'imported food is not written to Health Connect')
+    expect(store("SELECT count(*) FROM nutrition_record_table WHERE meal_name LIKE '%all foods'") == '0', 'imported food is not written to Health Connect')
     for _ in range(3):
         shows('Past Imports')
         sh('input swipe 540 1700 540 700 250')

@@ -5,7 +5,8 @@ import androidx.room.withTransaction
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val skipped = setOf("rest_ends", "rest_paused", "rest_used", "coach_waiting", "coach_waiting_live", "coach_waiting_at", "coach_waiting_mode", "camera_asked")
+private val skipped = setOf("rest_ends", "rest_paused", "rest_used", "coach_waiting", "coach_waiting_live", "coach_waiting_at", "coach_waiting_mode", "camera_asked",
+    "update_checked_at", "update_waiting", "update_later", "update_later_at")
 
 /** Added in version 0.6 and later, so older backups don't have them. */
 private val newer = setOf("BodyScan", "BodyProfile", "ExerciseMapping", "ExerciseAlias", "MergeChoice", "FoodItem", "FoodLogEntry", "SavedRecipe", "RecipeIngredient",

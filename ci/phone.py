@@ -175,6 +175,16 @@ def type_in(label, text):
     back()
 
 
+def open_log():
+    """The Strength card starts open, so its button may already be there."""
+    if not find('Open Workout Log'):
+        up()
+        if not shows('Open Workout Log'):
+            up()
+            tap('Strength')
+    tap('Open Workout Log')
+
+
 def back():
     sh('input keyevent 4')
     time.sleep(0.9)
@@ -192,6 +202,13 @@ def fresh():
     launch()
     # The cards move a little while the log is still loading
     time.sleep(3)
+
+
+def skip_setup():
+    """A new install opens with the setup guide."""
+    if find('Skip Setup'):
+        tap('Skip Setup', scroll=False)
+        time.sleep(1.5)
 
 
 def launch():

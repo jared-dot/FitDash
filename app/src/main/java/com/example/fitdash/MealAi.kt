@@ -24,9 +24,7 @@ import java.io.IOException
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Two ways to log a meal from a photo share everything here: Gemini called by the app, and a prompt copied to any AI app with the answer pasted back. */
-
-val mealModels = listOf("gemini-3.5-flash-lite", "gemini-helium")
+/** Two ways to log a meal from a photo share everything here: an AI asked by the app, and a prompt copied to any AI app with the answer pasted back. */
 
 enum class MealPart(val key: String, val label: String, val said: String) {
     MEAT("meat", "Cooked meat", "cooked meat"), VEG("veg", "Vegetables", "vegetables"), SAUCE("sauce", "Soup / sauce", "soup or sauce"), OTHER("other", "Other", "other food")
@@ -88,7 +86,7 @@ object MealPromptBuilder {
         """{"meal":"Lunch","assumptions":"...","items":[{"name":"","category":"meat|veg|sauce|other","grams":0,"calories":0,"protein":0,"carbs":0,"fat":0,"confidence":"high|medium|low"}]}"""
 }
 
-/** The same shape as a schema, so Gemini's API can't answer with anything else. */
+/** The same shape as a schema, so an AI that knows schemas can't answer with anything else. */
 fun mealSchema(): JSONObject {
     fun type(name: String) = JSONObject().put("type", name)
     fun oneOf(vararg names: String) = type("string").put("enum", JSONArray(names.toList()))
@@ -119,7 +117,7 @@ fun readMeal(text: String): MealReading = mealObject(text).let { o -> readMealOb
 fun readMealObject(o: JSONObject): MealReading {
     val list = o.optJSONArray("items") ?: throw MealProblem("It has no \"items\" list.")
     val said = o.optString("assumptions").trim().take(300)
-    if (list.length() == 0) throw MealProblem("No food was found in the photo." + if (said.isEmpty()) "" else " It said: $said")
+    if (list.length() == 0) throw NoFood("No food was found in the photo." + if (said.isEmpty()) "" else " It said: $said")
     val items = (0 until list.length()).map { i ->
         val x = list.optJSONObject(i) ?: throw MealProblem("Item ${i + 1} isn't in the right form.")
         val name = x.optString("name").trim().take(80)
@@ -220,7 +218,7 @@ object MealPhoto {
     fun clear(c: Context) { file(c).delete(); camera(c).delete() }
 }
 
-/** Asks Gemini about a photo, apart from any screen, so leaving the app for a moment doesn't lose the answer. */
+/** Asks the AI you've set up about a photo, apart from any screen, so leaving the app for a moment doesn't lose the answer. */
 object MealScan {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var job: Job? = null
@@ -230,16 +228,20 @@ object MealScan {
         private set
     var reading by mutableStateOf<MealReading?>(null)
         private set
+    /** Who answered, which isn't always the one that was asked first. */
+    var source = FoodSource.PHOTO
+        private set
 
     fun start(c: Context, weights: MealWeights) {
         val app = c.applicationContext
-        val key = secrets(app).getString("gemini", null).orEmpty()
         if (running) return
         running = true; error = null; reading = null
         job = scope.launch {
             try {
                 val image = withContext(Dispatchers.IO) { Base64.encodeToString(MealPhoto.file(app).readBytes(), Base64.NO_WRAP) }
-                reading = holdToScale(askAboutMeal(key, image, weights), weights)
+                val (ai, answer) = MealAi.estimate(app, image, weights)
+                source = ai.preset.source
+                reading = holdToScale(answer, weights)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {
@@ -251,16 +253,6 @@ object MealScan {
     }
 
     fun clear() { job?.cancel(); running = false; error = null; reading = null }
-}
-
-/** The second model is asked when the first can't be reached or its answer can't be read. Without an image, the note and weights have to do. */
-suspend fun askAboutMeal(key: String, image: String?, weights: MealWeights): MealReading {
-    val prompt = MealPromptBuilder.build(weights, null, eachAssumes = true, photo = image != null)
-    val first = Coach.ask(key, prompt, image, mealSchema(), mealModels)
-    return try { readMeal(first) } catch (e: MealProblem) {
-        if (e.message.orEmpty().startsWith("No food")) throw e
-        readMeal(Coach.ask(key, prompt, image, mealSchema(), mealModels.drop(1)))
-    }
 }
 
 fun Macros.short() = "${kcal.roundToInt()} kcal, P ${protein.roundToInt()} g, C ${carbs.roundToInt()} g, F ${fat.roundToInt()} g"

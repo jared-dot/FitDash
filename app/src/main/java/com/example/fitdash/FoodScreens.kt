@@ -57,7 +57,7 @@ fun Modifier.glassPanel(): Modifier = clip(GlassShape).background(Brush.vertical
 
 fun sourceColor(s: FoodSource) = when (s) {
     FoodSource.LOCAL -> Pink; FoodSource.OFF -> Orange; FoodSource.USDA -> Green; FoodSource.FATSECRET -> Blue
-    FoodSource.GEMINI, FoodSource.PHOTO, FoodSource.PASTE -> Violet; FoodSource.RECIPE -> Teal
+    FoodSource.GEMINI, FoodSource.PHOTO, FoodSource.PASTE, FoodSource.OPENROUTER, FoodSource.GROQ, FoodSource.OLLAMA -> Violet; FoodSource.RECIPE -> Teal
     FoodSource.HEALTH, FoodSource.IMPORT -> Blue
 }
 
@@ -77,7 +77,7 @@ private enum class FoodPage { Diary, Add, Scan, Paste, Queue, Draft }
 
 /** The food diary and everything reached from it. `health` is the day as Health Connect reported it, without the diary. */
 @Composable
-fun NutritionScreen(health: Day, t: Targets, live: Boolean, hasKey: Boolean, back: () -> Unit) {
+fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, back: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dao = remember { database(context).food() }
@@ -108,14 +108,14 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, hasKey: Boolean, bac
         toast(context, "Added to $into")
     } }
     when (page) {
-        FoodPage.Add -> { AddFoodScreen(dao, foods, recipes, hasKey, "Add Food", dayTitle(date), meal, { meal = it }, iso, { page = FoodPage.Scan }, { page = FoodPage.Paste }, diary) { f, a, u -> log(f, a, u, meal) }; return }
-        FoodPage.Scan -> { ScanMealScreen(dao, iso, meal, hasKey, { page = FoodPage.Paste }, diary, diary); return }
+        FoodPage.Add -> { AddFoodScreen(dao, foods, recipes, aiReady, "Add Food", dayTitle(date), meal, { meal = it }, iso, { page = FoodPage.Scan }, { page = FoodPage.Paste }, diary) { f, a, u -> log(f, a, u, meal) }; return }
+        FoodPage.Scan -> { ScanMealScreen(dao, iso, meal, aiReady, { page = FoodPage.Paste }, diary, diary); return }
         FoodPage.Paste -> { PasteMealScreen(dao, iso, meal, diary); return }
-        FoodPage.Queue -> { QueueScreen(dao, waiting, hasKey, { open(it, true) }, diary); return }
+        FoodPage.Queue -> { QueueScreen(dao, waiting, aiReady, { open(it, true) }, diary); return }
         FoodPage.Draft -> {
             val close = { page = if (fromQueue && waiting.size > 1) FoodPage.Queue else FoodPage.Diary }
             // Nothing to show for a moment while the list loads
-            waiting.firstOrNull { it.id == draftId }?.let { d -> key(d.id) { DraftScreen(dao, d, hasKey, close) } } ?: LaunchedEffect(drafts) { if (drafts != null) close() }
+            waiting.firstOrNull { it.id == draftId }?.let { d -> key(d.id) { DraftScreen(dao, d, aiReady, close) } } ?: LaunchedEffect(drafts) { if (drafts != null) close() }
             return
         }
         FoodPage.Diary -> {}
@@ -238,7 +238,7 @@ private fun MealCard(meal: Meal, entries: List<FoodLogEntry>, drafts: List<MealD
                 Column(Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(e.name, color = Color.White, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(listOf(e.amountText, e.brand).filter { it.isNotBlank() }.joinToString(", "), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val ai = e.source in setOf(FoodSource.GEMINI, FoodSource.PHOTO, FoodSource.PASTE)
+                    val ai = e.source.byAi
                     val byReference = e.basis == WeightBasis.REFERENCE_ESTIMATE
                     if (ai || byReference) Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         if (ai) Badge(e.source.label, sourceColor(e.source))
@@ -283,7 +283,7 @@ private enum class FoodTab(val label: String) { All("All"), Recent("Recent"), Mi
 
 /** Search and pick a food. Used for meals, and for a recipe's ingredients, where `mealChanged` is null and recipes are left out. */
 @Composable
-private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Recipe>, hasKey: Boolean, title: String, subtitle: String, meal: Meal, mealChanged: ((Meal) -> Unit)?, date: String,
+private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Recipe>, aiReady: Boolean, title: String, subtitle: String, meal: Meal, mealChanged: ((Meal) -> Unit)?, date: String,
     scan: () -> Unit, paste: () -> Unit, back: () -> Unit, pick: (FoodItem, Double, FoodUnit) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -301,7 +301,7 @@ private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Rec
     // Each keystroke cancels the last search. The phone's own foods answer at once, and the databases wait for a pause in typing.
     LaunchedEffect(query, foods.size) { if (query.isBlank()) results = null else FoodSources.search(context).search(query).collect { results = it } }
 
-    recipe?.let { r -> RecipeScreen(dao, foods, hasKey, r) { recipe = null }; return }
+    recipe?.let { r -> RecipeScreen(dao, foods, aiReady, r) { recipe = null }; return }
     if (coding) { BarcodeScannerScreen(foods, { coding = false }, { code -> coding = false; editing = blankFood("").copy(barcode = code) }) { coding = false; chosen = it }; return }
 
     fun quick(f: FoodItem) = f.usual.let { (a, u) -> pick(f, a, u) }
@@ -309,14 +309,14 @@ private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Rec
         if (estimating) return
         estimating = true; problem = null
         scope.launch {
-            try { editing = estimateFood(secrets(context).getString("gemini", null).orEmpty(), query.trim()) } catch (e: IOException) { problem = e.message } finally { estimating = false }
+            try { editing = estimateFood(context, query.trim()) } catch (e: IOException) { problem = e.message } finally { estimating = false }
         }
     }
     val canEstimate = sourceOn(context, FoodSource.GEMINI)
-    @Composable fun Estimate() = Row(Modifier.fillMaxWidth().glassCard().clickable(enabled = hasKey && !estimating) { estimate() }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+    @Composable fun Estimate() = Row(Modifier.fillMaxWidth().glassCard().clickable(enabled = aiReady && !estimating) { estimate() }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(if (estimating) "Asking Gemini…" else "Estimate with Gemini", color = Violet, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text(problem ?: if (hasKey) "An AI estimate of \"${query.trim()}\" for homemade or mixed dishes. You can edit it first." else "Add a Gemini key in Settings, or use Paste AI Log, which needs none.", color = if (problem != null) Orange else Muted, fontSize = 13.sp)
+            Text(if (estimating) "Estimating…" else "Estimate with AI", color = Violet, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(problem ?: if (aiReady) "An AI estimate of \"${query.trim()}\" for homemade or mixed dishes. You can edit it first." else "Set up a free AI in Settings under Meal AI Provider, or use Paste AI Log, which needs none.", color = if (problem != null) Orange else Muted, fontSize = 13.sp)
         }
         Icon24(Ico.Right, null, Violet, 18.dp)
     }
@@ -460,7 +460,7 @@ fun FoodSheet(food: FoodItem, start: Pair<Double, FoodUnit>, meal: Meal?, action
             Sum(food.protein?.let { "${fmt(tenth(m.protein))} g" } ?: "?", "Protein", Pink); Sum(food.carbs?.let { "${fmt(tenth(m.carbs))} g" } ?: "?", "Carbs", Teal); Sum(food.fat?.let { "${fmt(tenth(m.fat))} g" } ?: "?", "Fat", Violet)
         }
         if (!food.complete) Text("This entry doesn't list every macro. The missing ones count as 0.", color = Orange, fontSize = 13.sp)
-        if (food.source == FoodSource.GEMINI) Text("An AI estimate." + if (food.note.isBlank()) "" else " Assumed: ${food.note}", color = Violet, fontSize = 13.sp)
+        if (food.source.byAi) Text("An AI estimate." + if (food.note.isBlank()) "" else " Assumed: ${food.note}", color = Violet, fontSize = 13.sp)
         else if (food.note.isNotBlank()) Text(food.note, color = Violet, fontSize = 13.sp)
         if (edit != null && food.source != FoodSource.RECIPE) QuietButton("Edit Food", Modifier.fillMaxWidth(), icon = Ico.Pencil, onClick = edit)
     }
@@ -469,7 +469,7 @@ fun FoodSheet(food: FoodItem, start: Pair<Double, FoodUnit>, meal: Meal?, action
 /** Creates or corrects a food. Estimates are checked here before they're saved to My Foods. */
 @Composable
 private fun FoodEditor(food: FoodItem, close: () -> Unit, delete: (() -> Unit)?, save: (FoodItem) -> Unit) {
-    val byServing = food.perServing || (food.source == FoodSource.GEMINI && food.servingGrams != null)
+    val byServing = food.perServing || (food.source.byAi && food.servingGrams != null)
     val shown = if (byServing && !food.perServing) food.servingGrams!! / 100 else 1.0
     fun start(x: Double?) = if (food.kcal == 0.0 && food.protein == null) "" else x?.let { fmt(tenth(it * shown)) }.orEmpty()
     var name by remember { mutableStateOf(food.name) }
@@ -492,12 +492,12 @@ private fun FoodEditor(food: FoodItem, close: () -> Unit, delete: (() -> Unit)?,
         else -> null
     }
     val ready = name.isNotBlank() && energy != null && wrong == null
-    Panel(if (food.source == FoodSource.GEMINI) "Check the estimate" else if (food.id > 0) "Edit Food" else "New Food", close, listOfNotNull("Cancel" to close, delete?.let { "Delete" to { it(); close() } }, "Save" to if (!ready) null else ({
+    Panel(if (food.source.byAi) "Check the estimate" else if (food.id > 0) "Edit Food" else "New Food", close, listOfNotNull("Cancel" to close, delete?.let { "Delete" to { it(); close() } }, "Save" to if (!ready) null else ({
         save(food.copy(name = name.trim(), brand = brand.trim(), kcal = energy!! * x, protein = macros[0]?.times(x), carbs = macros[1]?.times(x), fat = macros[2]?.times(x),
             perServing = serving && weight == null, servingGrams = weight, servingText = label.trim(), lastAmount = null, lastUnit = null))
         close()
     }))) {
-        if (food.source == FoodSource.GEMINI) Text("This is an AI estimate, not a database entry. Check it before saving to My Foods." + if (food.note.isBlank()) "" else " Gemini assumed: ${food.note}", color = Violet, fontSize = 14.sp)
+        if (food.source.byAi) Text("This is an AI estimate, not a database entry. Check it before saving to My Foods." + if (food.note.isBlank()) "" else " It assumed: ${food.note}", color = Violet, fontSize = 14.sp)
         Entry(name, { name = it }, "Name")
         Entry(brand, { brand = it }, "Brand, optional")
         Segments(listOf("Per 100 ${if (food.ml) "ml" else "g"}", "Per serving"), if (serving) 1 else 0, compact = true) { serving = it == 1 }
@@ -513,7 +513,7 @@ private fun FoodEditor(food: FoodItem, close: () -> Unit, delete: (() -> Unit)?,
 
 /** Builds a recipe from foods. The totals follow the ingredients. */
 @Composable
-private fun RecipeScreen(dao: FoodDao, foods: List<FoodItem>, hasKey: Boolean, recipe: Recipe, back: () -> Unit) {
+private fun RecipeScreen(dao: FoodDao, foods: List<FoodItem>, aiReady: Boolean, recipe: Recipe, back: () -> Unit) {
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(recipe.saved.name) }
     var servings by remember { mutableStateOf(fmt(recipe.saved.servings)) }
@@ -522,7 +522,7 @@ private fun RecipeScreen(dao: FoodDao, foods: List<FoodItem>, hasKey: Boolean, r
     var saving by remember { mutableStateOf(false) }
     if (picking) {
         BackHandler { picking = false }
-        AddFoodScreen(dao, foods, emptyList(), hasKey, "Add Ingredient", name.ifBlank { "New recipe" }, Meal.Dinner, null, LocalDate.now().toString(), {}, {}, { picking = false }) { f, a, u ->
+        AddFoodScreen(dao, foods, emptyList(), aiReady, "Add Ingredient", name.ifBlank { "New recipe" }, Meal.Dinner, null, LocalDate.now().toString(), {}, {}, { picking = false }) { f, a, u ->
             // Remembered too, so it's quick to find the next time
             scope.launch { val kept = if (f.source == FoodSource.RECIPE) f else dao.keep(f); parts.add(ingredientOf(kept, a, u)) }
             picking = false
