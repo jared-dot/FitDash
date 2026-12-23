@@ -87,7 +87,7 @@ fun offProduct(text: String): FoodItem? = json(text).takeIf { it.optInt("status"
 /** USDA search results. Its nutrients are always per 100 g, branded foods included. */
 fun usdaSearch(text: String): List<FoodItem> = json(text).optJSONArray("foods")?.objects().orEmpty().mapNotNull { f ->
     val n = f.optJSONArray("foodNutrients")?.objects().orEmpty().associateBy { it.optInt("nutrientId") }
-    fun of(vararg ids: Int) = ids.firstNotNullOfOrNull { n[it]?.number("value") }
+    fun of(vararg ids: Int) = ids.asList().firstNotNullOfOrNull { n[it]?.number("value") }
     // 2047 and 2048 are the newer ways USDA states calories, and 1062 is kJ
     val kcal = of(1008, 2047, 2048) ?: of(1062)?.div(KJ) ?: return@mapNotNull null
     val protein = of(1003); val carbs = of(1005); val fat = of(1004)
