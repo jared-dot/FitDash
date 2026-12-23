@@ -266,7 +266,10 @@ if __name__ == '__main__':
     boot()
     print(adb('install', sys.argv[1]))
     launch()
-    for part in (seed, dashboard, strength, history, profile, settings, widgets, check_food.diary, check_food.drafts, check_food.sharing, check_food.imports, reminder):
+    # Split in two, so each half is done within a quarter of an hour
+    halves = {'app': (seed, dashboard, strength, history, profile, settings, widgets, reminder),
+              'food': (seed, check_food.diary, check_food.drafts, check_food.references, check_food.sharing, check_food.imports)}
+    for part in halves[sys.argv[2]] if len(sys.argv) > 2 else halves['app'] + halves['food'][1:]:
         try:
             part()
         except Exception:

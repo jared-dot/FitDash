@@ -81,12 +81,13 @@ def touch(x, y):
 
 
 def tap(text, exact=True, n=0, scroll=True):
-    for _ in range(18):
+    before = None
+    for _ in range(20):
         hit = find(text, exact, n)
         if hit:
             touch(hit[2], hit[3])
             return True
-        if not scroll:
+        if not scroll or before == (before := texts()):
             break
         sh('input swipe 540 1700 540 1000 250')
         time.sleep(0.6)
@@ -105,13 +106,15 @@ def tap_last(text):
 
 def shows(text, scroll=True):
     """True once the text is on screen, scrolling down to look for it."""
-    for _ in range(18 if scroll else 1):
+    before = None
+    while True:
         if find(text, False):
             return True
-        if scroll:
-            sh('input swipe 540 1700 540 1000 250')
-            time.sleep(0.6)
-    return False
+        # The end of the page: nothing moved since the last look
+        if not scroll or before == (before := texts()):
+            return False
+        sh('input swipe 540 1700 540 1000 250')
+        time.sleep(0.6)
 
 
 def fill(field, text):
@@ -143,14 +146,26 @@ def fill_in(label, text, keyboard=False):
     fail(f'no field called "{label}"')
 
 
+def fill_in_below(label, text):
+    """Scrolls down until the field shows, then fills it."""
+    for _ in range(18):
+        if find(label):
+            break
+        sh('input swipe 540 1700 540 1000 250')
+        time.sleep(0.6)
+    fill_in(label, text)
+
+
 def type_in(label, text):
     """For long text with quotes and brackets, such as JSON. It mustn't contain an apostrophe."""
     spot = find(label)
     if not spot:
         return fail(f'no field called "{label}"')
     touch(spot[2], spot[3])
-    for i in range(0, len(text), 400):
-        sh("input text '" + text[i:i + 400].replace(' ', '%s') + "'")
+    # Typed quickly, long text loses letters
+    for i in range(0, len(text), 60):
+        sh("input text '" + text[i:i + 60].replace(' ', '%s') + "'")
+        time.sleep(0.15)
     time.sleep(0.6)
     back()
 
@@ -164,6 +179,12 @@ def up():
     for _ in range(4):
         sh('input swipe 540 700 540 1900 150')
     time.sleep(0.5)
+
+
+def fresh():
+    """Starts over at the top of the dashboard, whatever was open before."""
+    sh(f'am force-stop {PKG}')
+    launch()
 
 
 def launch():

@@ -12,10 +12,8 @@ def today():
 
 
 def open_diary():
-    launch()
-    up()
-    if not find('Open Food Diary'):
-        tap('Nutrition')
+    fresh()
+    tap('Nutrition')
     tap('Open Food Diary')
     time.sleep(1)
 
@@ -57,11 +55,15 @@ def diary():
     time.sleep(1)
     shot('24_paste_error')
     # The prompt itself was on the clipboard, and its empty form isn't an answer
-    expect(shows('has no name', False) and shows('Copy Repair Prompt'), 'the prompt was copied, and an unusable answer is explained')
-    field = next(x for x in nodes() if 'EditText' in x[4] and x[5][3] - x[5][1] > 250)
-    touch(field[2], field[3])
-    sh('input keycombination 113 29; input keyevent 67')
-    type_in('Paste AI Response', '```json ' + json.dumps(ANSWER) + ' ```')
+    expect(shows('has no name', False) and find('Copy Repair Prompt'), 'the prompt was copied, and an unusable answer is explained')
+    fresh()
+    tap('Nutrition')
+    tap('Open Food Diary')
+    tap('Paste AI Log')
+    fill_in('Cooked Meat (g)', '150')
+    tap('Paste AI Response')
+    back()
+    type_in('Paste AI Response', '```json ' + json.dumps(ANSWER, separators=(',', ':')) + ' ```')
     tap('Review', scroll=False)
     time.sleep(1)
     shot('25_review')
@@ -103,7 +105,7 @@ def drafts():
     up()
     tap('Paste AI Response', scroll=True)
     back()
-    type_in('Paste AI Response', json.dumps(ANSWER))
+    type_in('Paste AI Response', json.dumps(ANSWER, separators=(',', ':')))
     tap('Review')
     time.sleep(1.5)
     shot('30_draft_review')
@@ -128,6 +130,42 @@ def drafts():
     alive('drafts')
 
 
+def references():
+    """A meal measured against a hand and a bank card, because there was no scale."""
+    fresh()
+    tap('Settings')
+    fill_in_below('Palm', '9 cm wide')
+    shot('30a_portion_settings')
+    open_diary()
+    tap('Scan Meal')
+    tap('Hand / Object')
+    tap('Bank card')
+    shot('30b_reference_fields')
+    expect(shows('palm: 9 cm wide', False) and shows('85.6 × 54 mm', False), 'the hand from Settings and the card are used')
+    fill_in('Meat, such as 1 palm', '1.5 palms')
+    tap('Save as Draft (Estimate Later)', scroll=False)
+    time.sleep(1.5)
+    saved = sql('SELECT basis,meatGrams,reference FROM MealDraft ORDER BY id DESC LIMIT 1')
+    expect(saved.startswith('REFERENCE_ESTIMATE||') and '1.5 palms' in saved and '"kind":"CARD"' in saved, f'the draft keeps its reference: {saved}')
+    tap('Pending Queue')
+    expect(shows('Ref Est.', False), 'the queue marks it')
+    shot('30c_reference_draft')
+    tap('Today, ', exact=False)
+    tap('Paste AI Response')
+    back()
+    type_in('Paste AI Response', json.dumps(ANSWER, separators=(',', ':')))
+    tap('Review')
+    time.sleep(1.5)
+    expect(shows('Estimate (no scale)', False) and not find('High confidence'), 'the review warns, and nothing is called certain')
+    shot('30d_reference_review')
+    tap('Confirm & Log to', exact=False, scroll=False)
+    time.sleep(2)
+    expect(sql('SELECT name,basis,confidence FROM FoodLogEntry ORDER BY id DESC LIMIT 2') == 'Bok Choy|REFERENCE_ESTIMATE|Medium\nPork Adobo|REFERENCE_ESTIMATE|Medium', 'the diary keeps how it was measured')
+    expect(shows('Ref Est.') and shows('Medium confidence'), 'and shows it')
+    shot('30e_reference_diary')
+    alive('references')
+
+
 def store(query):
     """Asks Health Connect's own database what it holds."""
     path = sh('ls /data/system_ce/0/healthconnect/healthconnect.db /data/misc_ce/0/apexdata/com.android.healthfitness/healthconnect.db 2>/dev/null').split()
@@ -140,14 +178,13 @@ LIFTS = "SELECT client_record_id,title FROM exercise_session_record_table WHERE 
 
 def sharing():
     sh(f'pm grant {PKG} android.permission.health.WRITE_NUTRITION; pm grant {PKG} android.permission.health.WRITE_EXERCISE')
-    launch()
+    fresh()
     time.sleep(8)
     count = sql('SELECT count(*) FROM FoodLogEntry WHERE run=0')
     expect(store(FOODS) == count, f'all {count} foods are in Health Connect, found {store(FOODS)}')
     # A set logged now has a time, and finishing sends the workout right away
-    up()
-    if not find('Open Workout Log'):
-        tap('Strength')
+    fresh()
+    tap('Strength')
     tap('Open Workout Log')
     tap('Bench Press', exact=False)
     fill(0, '155')
@@ -166,8 +203,7 @@ def sharing():
     time.sleep(3)
     expect(store(LIFTS) == f'fitdash-workout-{today()}|Chest', f'the finished workout is in Health Connect: {store(LIFTS)}')
     shot('32_finished')
-    launch()
-    up()
+    fresh()
     tap('Settings')
     expect(shows('Up to date'), 'the settings say it is up to date')
     shot('33_sync_settings')
@@ -219,8 +255,7 @@ def imports():
     adb('push', 'mfp.zip', '/sdcard/Download/mfp.zip')
     sh('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/mfp.zip')
     sets = sql('SELECT count(*) FROM SetEntry')
-    launch()
-    up()
+    fresh()
     tap('Settings')
     tap('Import Data')
     time.sleep(1)

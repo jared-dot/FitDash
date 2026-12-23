@@ -177,17 +177,16 @@ object Health {
             // Runs to midnight tonight, so an entry that covers the whole day is counted in full
             val range = TimeRangeFilter.between(from.atStartOfDay(), today.plusDays(1).atStartOfDay())
             if (foodPerm in have) part("nutrition") { client ->
-                suspend fun totals(apps: Set<String>) = client.aggregateGroupByPeriod(AggregateGroupByPeriodRequest(setOf(NutritionRecord.ENERGY_TOTAL, NutritionRecord.PROTEIN_TOTAL,
-                    NutritionRecord.TOTAL_CARBOHYDRATE_TOTAL, NutritionRecord.TOTAL_FAT_TOTAL), range, Period.ofDays(1), apps.map { DataOrigin(it) }.toSet()))
-                // Meals FitDash wrote are in here too. They're counted from the diary, so only the other apps' food is asked for again.
-                val all = totals(emptySet())
-                val others = otherApps(all.flatMap { it.result.dataOrigins }.map { it.packageName }.toSet(), c.packageName)
-                val food = (if (others == null) all else if (others.isEmpty()) emptyList() else totals(others)).associate { it.startTime.toLocalDate() to it.result }
+                // Meals FitDash wrote are in Health Connect too, and are counted from the diary instead. The totals don't say which apps they're from, but the records do.
+                val sources = foodSources(client, range)
+                val others = otherApps(sources.keys, c.packageName)
+                val food = if (others?.isEmpty() == true) emptyMap() else client.aggregateGroupByPeriod(AggregateGroupByPeriodRequest(setOf(NutritionRecord.ENERGY_TOTAL, NutritionRecord.PROTEIN_TOTAL,
+                    NutritionRecord.TOTAL_CARBOHYDRATE_TOTAL, NutritionRecord.TOTAL_FAT_TOTAL), range, Period.ofDays(1), others.orEmpty().map { DataOrigin(it) }.toSet())).associate { it.startTime.toLocalDate() to it.result }
                 fun kcal(d: LocalDate): Int = food[d]?.get(NutritionRecord.ENERGY_TOTAL)?.inKilocalories?.toInt() ?: 0
                 fun protein(d: LocalDate): Int = food[d]?.get(NutritionRecord.PROTEIN_TOTAL)?.inGrams?.toInt() ?: 0
                 fun carbs(d: LocalDate): Int = food[d]?.get(NutritionRecord.TOTAL_CARBOHYDRATE_TOTAL)?.inGrams?.toInt() ?: 0
                 fun fat(d: LocalDate): Int = food[d]?.get(NutritionRecord.TOTAL_FAT_TOTAL)?.inGrams?.toInt() ?: 0
-                val newest = lastFood(c, client, range, zone)
+                val newest = (sources - c.packageName).maxByOrNull { it.value }?.let { FoodEntry(appName(c, it.key), it.value.atZone(zone).toLocalDateTime()) }
                 read++
                 day = day.copy(kcal = kcal(today), logStreak = currentStreak(month { kcal(it) > 0 }), protein = protein(today), carbs = carbs(today), fat = fat(today),
                     kcalDays = last(8) { kcal(it) }, proteinDays = last(8) { protein(it) }, carbDays = last(8) { carbs(it) }, fatDays = last(8) { fat(it) }, food = newest,
@@ -276,11 +275,16 @@ object Health {
         ExerciseSessionRecord.EXERCISE_TYPE_BOXING to "Boxing", ExerciseSessionRecord.EXERCISE_TYPE_MARTIAL_ARTS to "Martial arts"
     )
 
-    private suspend fun lastFood(c: Context, client: HealthConnectClient, range: TimeRangeFilter, zone: ZoneId): FoodEntry? {
-        val newest = client.readRecords(ReadRecordsRequest(NutritionRecord::class, range, ascendingOrder = false, pageSize = 50)).records
-            .filter { it.metadata.dataOrigin.packageName != c.packageName }.maxByOrNull { it.metadata.lastModifiedTime } ?: return null
-        val id = newest.metadata.dataOrigin.packageName
-        return FoodEntry(appName(c, id), newest.metadata.lastModifiedTime.atZone(zone).toLocalDateTime())
+    /** The apps with food in this range, and when each one last wrote or changed some. */
+    private suspend fun foodSources(client: HealthConnectClient, range: TimeRangeFilter): Map<String, Instant> {
+        val last = HashMap<String, Instant>()
+        var next: String? = null
+        do {
+            val page = client.readRecords(ReadRecordsRequest(NutritionRecord::class, range, pageSize = 1000, pageToken = next))
+            page.records.forEach { r -> last.merge(r.metadata.dataOrigin.packageName, r.metadata.lastModifiedTime) { a, b -> maxOf(a, b) } }
+            next = page.pageToken
+        } while (!next.isNullOrEmpty())
+        return last
     }
 
     /**

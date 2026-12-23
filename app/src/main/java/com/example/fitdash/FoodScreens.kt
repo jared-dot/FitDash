@@ -192,8 +192,8 @@ private fun TotalsCard(day: DayNutrition, reported: Macros?, t: Targets, live: B
         }
         if (pending > 0) Text(if (pending == 1) "1 pending meal isn't counted yet." else "$pending pending meals aren't counted yet.", color = Gold, fontSize = 13.sp)
         val also = reported?.kcal?.roundToInt() ?: 0
-        if (day.fromFitDash && also > 0) Text("$other also has %,d kcal for this day. Only your FitDash entries are counted.".format(also), color = Muted, fontSize = 13.sp)
-        else if (!day.fromFitDash && also > 0) Text("From $other. Once you add a food here, this day counts only what's in FitDash.", color = Muted, fontSize = 13.sp)
+        if (day.fromFitDash && also > 0) Text("${if (live) other else "The sample data"} also has %,d kcal for this day. Only your FitDash entries are counted.".format(also), color = Muted, fontSize = 13.sp)
+        else if (!day.fromFitDash && also > 0) Text("From ${if (live) other else "the sample data"}. Once you add a food here, this day counts only what's in FitDash.", color = Muted, fontSize = 13.sp)
     }
 }
 

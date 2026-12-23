@@ -146,10 +146,10 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, hasKey: Boolean, past
             }
             Picker(Meal.entries.map { it.name }, slot.ordinal) { slot = Meal.entries[it] }
             Weights(fields)
-            if (hasKey) Text("The photo, weights and note go to Google's Gemini when you tap Analyze. The photo's location and other details are removed first, and FitDash deletes its copy once you're done.", color = Muted, fontSize = 13.sp)
+            if (hasKey) Text("The photo, sizes and note go to Google's Gemini when you tap Analyze. The photo's location and other details are removed first, and FitDash deletes its copy once you're done.", color = Muted, fontSize = 13.sp)
         }
         // Stays above the keyboard, outside the part that scrolls
-        Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             MealScan.error?.let { Text(it, color = Orange, fontSize = 14.sp) }
             val something = image != null || fields.said
             val draft = {
@@ -209,7 +209,7 @@ fun PasteMealScreen(dao: FoodDao, date: String, meal: Meal, back: () -> Unit) {
                 AnswerBox(answer, { answer = it }, problem, { problem = it }, MealPromptBuilder::repair) { read(it) }
             }
         }
-        MainButton("Review", Modifier.fillMaxWidth().padding(bottom = 12.dp), enabled = answer.isNotBlank()) { read(answer) }
+        MainButton("Review", Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), enabled = answer.isNotBlank()) { read(answer) }
     }
 }
 
@@ -221,11 +221,12 @@ fun AnswerBox(answer: String, change: (String) -> Unit, problem: String?, setPro
         val text = context.getSystemService(ClipboardManager::class.java)?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
         if (text.isBlank()) setProblem("The clipboard is empty. Copy the AI's answer first.") else { change(text); read(text) }
     }
-    Entry(answer, { change(it); setProblem(null) }, "Paste AI Response", Modifier.fillMaxWidth().heightIn(min = 130.dp, max = 260.dp), singleLine = false)
+    // Above the box, because a long answer would push it off the screen
     if (problem != null) {
         Text(problem, color = Red, fontSize = 14.sp)
         if (answer.isNotBlank()) QuietButton("Copy Repair Prompt", Modifier.fillMaxWidth()) { copyText(context, "FitDash repair prompt", repair(problem)); toast(context, "Copied. Send it in the same chat.") }
     }
+    Entry(answer, { change(it); setProblem(null) }, "Paste AI Response", Modifier.fillMaxWidth().heightIn(min = 130.dp, max = 260.dp), singleLine = false)
 }
 
 /** What the AI found, to check and correct. Nothing is logged until the button at the bottom, which starts with `action`. */
@@ -258,7 +259,7 @@ fun ReviewMeal(reading: MealReading, source: FoodSource, meal: Meal, action: Str
             CheckRow("Save as Recipe", keep, "Log this dish again later with one tap") { keep = it }
             if (keep) Entry(name, { name = it }, "Recipe name")
         }
-        Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text("%,d kcal".format(total.kcal.roundToInt()), color = Gold, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)

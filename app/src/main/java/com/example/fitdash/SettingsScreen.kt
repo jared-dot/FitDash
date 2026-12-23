@@ -124,7 +124,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                 val backup = rememberSaveFile("application/json", "FitDash_Backup.json", "Backup saved") { writeBackup(context) }
                 val restore = rememberOpen { text -> restoreBackup(context, text).also { changed() } }
                 Text("Full backup", color = Color.White, fontSize = 16.sp)
-                Text("Workouts, routines, exercise notes, food diary, recipes, imported activities, weigh-ins, DEXA scans, your profile and settings. Your API keys and photo aren't included.", color = Muted, fontSize = 13.sp)
+                Text("Workouts, routines, exercise notes, food diary, recipes, imported activities, weigh-ins, DEXA scans, your profile, portion references and settings. Your API keys and photos aren't included.", color = Muted, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MainButton("Back up", Modifier.weight(1f), onClick = backup)
                     QuietButton("Restore", Modifier.weight(1f)) { confirming = true }
