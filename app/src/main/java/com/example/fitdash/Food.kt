@@ -164,6 +164,13 @@ interface FoodDao {
     }
     @Query("UPDATE SavedRecipe SET lastUsed = :now, uses = uses + 1 WHERE id = :id") suspend fun usedRecipe(id: Long, now: Long)
 
+    /** A reviewed meal, and its recipe if it's worth keeping. Both are saved, or neither is. */
+    @Transaction
+    suspend fun logMeal(entries: List<FoodLogEntry>, recipe: SavedRecipe?, ingredients: List<RecipeIngredient>) {
+        log(entries)
+        if (recipe != null) saveRecipe(recipe, ingredients)
+    }
+
     @Transaction
     suspend fun saveRecipe(recipe: SavedRecipe, ingredients: List<RecipeIngredient>): Long {
         val id = if (recipe.id == 0L) addRecipe(recipe) else recipe.id.also { updateRecipe(recipe); clearIngredients(it) }

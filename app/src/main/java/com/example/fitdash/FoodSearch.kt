@@ -1,9 +1,11 @@
 package com.example.fitdash
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -102,7 +104,7 @@ class FoodSearchRepository(
                 tell()
             }
         }
-    }
+    }.flowOn(Dispatchers.Default)
 
     /** Looks a barcode up on this phone, then source by source until one knows it. Throws when none could be reached. */
     suspend fun barcode(code: String, saved: List<FoodItem>): FoodItem? {
@@ -167,9 +169,13 @@ private fun better(a: FoodItem, b: FoodItem): FoodItem {
 /** One entry per food. Pass the sources in order of priority. */
 fun mergeFoods(all: List<FoodItem>): List<FoodItem> {
     val out = mutableListOf<FoodItem>()
+    val keys = mutableListOf<Pair<String?, String>>()
     for (f in all) {
-        val i = out.indexOfFirst { sameFood(it, f) }
-        if (i < 0) out.add(f) else out[i] = better(out[i], f)
+        // Worked out once per food, because every food is compared with every other
+        val (code, key) = barcodeKey(f.barcode) to foodKey(f)
+        val i = out.indices.firstOrNull { (code != null && code == keys[it].first || key == keys[it].second) && sameFood(out[it], f) }
+        if (i == null) { out.add(f); keys.add(code to key) }
+        else { out[i] = better(out[i], f); keys[i] = barcodeKey(out[i].barcode) to foodKey(out[i]) }
     }
     return out
 }
@@ -185,7 +191,7 @@ fun rankFoods(query: String, items: List<FoodItem>): List<FoodItem> {
         return hit * 4 + (if (name.sorted() == words.sorted()) 1.5 else if (name.take(words.size) == words) 0.7 else 0.0) + (if (f.id > 0) 1.5 else 0.0) +
             (if (f.complete) 0.6 else 0.0) - minOf(1.0, (name.size - words.size).coerceAtLeast(0) * 0.08)
     }
-    return items.sortedByDescending { score(it) }
+    return items.map { it to score(it) }.filter { it.second > 0.7 }.sortedByDescending { it.second }.map { it.first }
 }
 
 /** Saved foods where every typed word starts a word of the name or brand. */

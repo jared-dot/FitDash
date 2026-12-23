@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
         val allScans = dao.scans()
         val myProfile = dao.profile()
         val myMappings = dao.mappings()
+        val myFood = database(applicationContext).food().totals()
         val p = prefs(this)
         setContent {
             AppTheme {
@@ -112,7 +113,10 @@ class MainActivity : ComponentActivity() {
                         delay(120_000)
                     }
                 }
-                val day = if (live) liveDay else samples[mock.mod(samples.size)].let { if (cardio) it else it.copy(activities = emptyList()) }
+                val reported = if (live) liveDay else samples[mock.mod(samples.size)].let { if (cardio) it else it.copy(activities = emptyList()) }
+                // The food diary comes before Health Connect on every date it has something for
+                val food by myFood.collectAsState(emptyList())
+                val day = remember(reported, food) { reported.withDiary(food.associateBy { it.date }, LocalDate.now()) }
                 // The coach's label counts for the day it was made. After that the app's own score takes over.
                 val coached = insights.values.filter { it.date == LocalDate.now().toString() && it.live == live }.maxByOrNull { it.at }
                 val label = coached?.status ?: status(day, t, if (live) LocalTime.now().hour else 22)
@@ -123,7 +127,7 @@ class MainActivity : ComponentActivity() {
                     else -> label to statusColor(label)
                 }
                 // Workouts, settings and synced data all end up on the widgets
-                LaunchedEffect(sets, body, edits, liveDay, syncedAt) { Widgets.refresh(applicationContext) }
+                LaunchedEffect(sets, body, edits, liveDay, syncedAt, food) { Widgets.refresh(applicationContext) }
                 val card = wantedCard
                 LaunchedEffect(card) { if (card != null) screen = "home" }
                 val home = { screen = "home" }
@@ -131,6 +135,7 @@ class MainActivity : ComponentActivity() {
                 when (screen) {
                     "log" -> LogScreen(dao, sets, t, movements, home)
                     "body" -> BodyScreen(dao, raw, me, bodySync.takeIf { live }, t, changed, home)
+                    "food" -> NutritionScreen(reported, t, live, key.isNotBlank(), home)
                     "settings" -> SettingsScreen(dao, sets, raw, me, t, resumes, changed, home)
                     else -> DashboardScreen(dao, name, sets, body, me, bodySync.takeIf { live }, day, t, shown, insights, key.isNotBlank(), cardio, { mode ->
                         if (live && problem == LOADING) "Health data is still loading. Try again in a moment."
@@ -142,7 +147,7 @@ class MainActivity : ComponentActivity() {
                                 else weekSummary(day, t, sets, today, stats, now, me, strength(sets, t.bw, today, me.mapping, me.female)), live)
                             null
                         }
-                    }, Sync(live, asked, syncedAt, syncFailed) { asked = true; syncs++ }, changed, card, { wantedCard = null }, Go({ screen = "log" }, { screen = "body" }, { screen = "settings" }))
+                    }, Sync(live, asked, syncedAt, syncFailed) { asked = true; syncs++ }, changed, card, { wantedCard = null }, Go({ screen = "log" }, { screen = "body" }, { screen = "settings" }, { screen = "food" }))
                 }
             }
         }

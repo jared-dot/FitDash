@@ -20,7 +20,7 @@ import java.time.Period
 import java.time.format.DateTimeFormatter
 
 private val scanDate = DateTimeFormatter.ofPattern("MMM d yyyy")
-private fun number(s: String) = s.trim().replace(',', '.').toDoubleOrNull()
+fun number(s: String) = s.trim().replace(',', '.').toDoubleOrNull()
 
 /** Height, sex, lifting experience and phase. Saved as you type, on this phone. */
 @Composable

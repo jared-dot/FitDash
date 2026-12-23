@@ -153,7 +153,7 @@ fun Modifier.card(active: Boolean = false): Modifier =
 
 enum class Ico {
     Left, Right, Down, Up, Calendar, Plus, More, Trophy, Star, StarOutline, Comment, Clock, Info, Pencil, Check, Close, Drag,
-    Hourglass, Launch, Trash, Link, Refresh, Copy, Alert
+    Hourglass, Launch, Trash, Link, Refresh, Copy, Alert, Camera, Barcode
 }
 
 /** Small line icons drawn in code, on a 24 x 24 grid. */
@@ -213,6 +213,11 @@ fun Icon24(icon: Ico, label: String?, tint: Color = Color.White, size: Dp = 24.d
                 drawArc(tint, -25f, 290f, false, at(4.5f, 5.5f), Size(15f * u, 15f * u), style = line)
                 drawPath(shape(11f, 1.6f, 16.4f, 5.6f, 11f, 9.6f, close = true), tint)
             }
+            Ico.Camera -> {
+                stroke(3.5f, 7.5f, 8f, 7.5f, 9.5f, 5f, 14.5f, 5f, 16f, 7.5f, 20.5f, 7.5f, 20.5f, 19f, 3.5f, 19f, close = true)
+                drawCircle(tint, 3.6f * u, at(12f, 13f), style = line)
+            }
+            Ico.Barcode -> { stroke(4f, 6f, 4f, 18f); stroke(7.5f, 6f, 7.5f, 18f); stroke(10.5f, 6f, 10.5f, 18f); stroke(14.5f, 6f, 14.5f, 18f); stroke(17f, 6f, 17f, 18f); stroke(20f, 6f, 20f, 18f) }
             Ico.Copy -> { stroke(9f, 9f, 19f, 9f, 19f, 20f, 9f, 20f, close = true); stroke(5.5f, 15f, 5f, 15f, 5f, 4f, 15f, 4f, 15f, 5.5f) }
             Ico.Trash -> {
                 stroke(5f, 7f, 19f, 7f); stroke(9.5f, 7f, 10f, 4f, 14f, 4f, 14.5f, 7f)
