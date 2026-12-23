@@ -46,16 +46,18 @@ class StoredFoodTest {
     @After fun close() { db?.close(); app.deleteDatabase("test.db") }
 
     private val day = "2026-12-23"
+    /** The sheet closes once it has saved. */
+    @Volatile private var closed = false
     private val rice = FoodItem(name = "Cooked White Rice", source = FoodSource.LOCAL, kcal = 147.5, protein = 2.85, carbs = 33.35, fat = 0.25, mine = true, lastAmount = 2.0, lastUnit = FoodUnit.GRAM, lastUsed = 1, uses = 1)
 
     @Test fun `a recent food is added with the amount on screen`() {
         val dao = reload()
         assertEquals("it starts at last time's 2 g", 2.0 to FoodUnit.GRAM, rice.usual)
-        compose.setContent { AppTheme { FoodSheet(rice, rice.usual, Meal.Lunch, "Add", { }) { a, u, m, _, _ -> dao.logFood(rice, a, u, day, m!!, 5); true } } }
+        compose.setContent { AppTheme { FoodSheet(rice, rice.usual, Meal.Lunch, "Add", { closed = true }) { a, u, m, _, _ -> dao.logFood(rice, a, u, day, m!!, 5); true } } }
         compose.onNode(hasSetTextAction() and hasText("2")).performTextReplacement("200")
         compose.onNodeWithText("295").assertExists()
         compose.onNodeWithText("Add").performClick()
-        compose.waitForIdle()
+        compose.waitUntil(10_000) { closed }
         val e = runBlocking { reload().entries(day).first() }.single()
         assertEquals(listOf("200 g", 200.0, 200.0, 200.0), listOf(e.amountText, e.amount, e.grams, e.originalGrams)); assertEquals(295.0, e.kcal, 1e-6); assertEquals(5.7, e.protein, 1e-6); assertEquals(66.7, e.carbs, 1e-6); assertEquals(0.5, e.fat, 1e-6)
         assertEquals("next time it starts at 200", 200.0, runBlocking { reload().foodsNow() }.single().lastAmount)
@@ -66,10 +68,10 @@ class StoredFoodTest {
         runBlocking { dao.log(listOf(entryOf(rice, 250.0, FoodUnit.GRAM, day, Meal.Lunch, 5).withWaste(30.0, "Leftover"), entryOf(rice, 100.0, FoodUnit.GRAM, day, Meal.Dinner, 6))) }
         val before = runBlocking { reload().entries(day).first() }.first()
         val now = db!!.food()
-        compose.setContent { AppTheme { FoodSheet(foodOf(before), before.amount to before.unit, before.meal, "Save", { }, logged = before) { a, u, m, w, weighed -> now.updateEntry(before.edited(a, u, m!!, w, weighed)) == 1 } } }
+        compose.setContent { AppTheme { FoodSheet(foodOf(before), before.amount to before.unit, before.meal, "Save", { closed = true }, logged = before) { a, u, m, w, weighed -> now.updateEntry(before.edited(a, u, m!!, w, weighed)) == 1 } } }
         compose.onNode(hasSetTextAction() and hasText("250")).performTextReplacement("280")
         compose.onNodeWithText("Save").performClick()
-        compose.waitForIdle()
+        compose.waitUntil(10_000) { closed }
         val (e, other) = runBlocking { reload().entries(day).first() }
         assertEquals(listOf(before.id, 5L, "280 g", 280.0, 30.0, "Leftover"), listOf(e.id, e.at, e.amountText, e.originalGrams, e.wasteGrams, e.wasteNote)); assertEquals(413.0, e.kcal, 1e-6); assertEquals(413.0 * 250 / 280, e.macros.kcal, 1e-6)
         assertEquals("the other one is left alone", 100.0, other.amount, 0.0)
@@ -88,7 +90,6 @@ class StoredFoodTest {
     }
 
     @Test fun `a sheet that can't save stays open and says so`() {
-        var closed = false
         compose.setContent { AppTheme { FoodSheet(rice, rice.usual, Meal.Lunch, "Add", { closed = true }) { _, _, _, _, _ -> saved("a test") { error("disk full") } } } }
         compose.onNodeWithText("Add").performClick()
         compose.waitForIdle()

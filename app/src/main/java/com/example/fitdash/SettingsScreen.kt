@@ -109,7 +109,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
             Group {
                 KeyEntry("gemini", "Gemini API key (optional)", secretEdits) { secretEdits++; changed() }
                 Text("Get a free key at aistudio.google.com. It stays on this phone. Tapping Analyze sends a summary of your " +
-                    "workouts, steps, sleep, nutrition, body profile and DEXA results to Google. When a new exercise isn't recognized, its name is sent once with your other exercise names, to match and clean it up. Google may use free-tier content to improve its products.", color = Muted, fontSize = 13.sp)
+                    "workouts, activities, steps, sleep, the foods you logged today, nutrition, body profile and DEXA results to Google. When a new exercise isn't recognized, its name is sent once with your other exercise names, to match and clean it up. Google may use free-tier content to improve its products.", color = Muted, fontSize = 13.sp)
             }
 
             SectionBar("Meal AI Provider")

@@ -50,7 +50,7 @@ fun ago(then: Long, now: Long): String {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<BodyEntry>, me: Me, bodySync: BodySync?, d: Day, t: Targets, status: Pair<String, Color>,
-    insights: Map<Mode, Insight>, hasKey: Boolean, cardio: Boolean, analyze: (Mode) -> String?, sync: Sync, changed: () -> Unit, jump: Int?, landed: () -> Unit, go: Go) {
+    insights: Map<Mode, Insight>, hasKey: Boolean, cardio: Boolean, log: CoachLog, analyze: (Mode) -> String?, sync: Sync, changed: () -> Unit, jump: Int?, landed: () -> Unit, go: Go) {
     val context = LocalContext.current
     val today = LocalDate.now()
     var open by rememberSaveable { mutableIntStateOf(0) }
@@ -98,7 +98,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
         }
         UpdateBanner()
         CoachCard(insights, hasKey, { if (it == Mode.Today) todayFacts(d, t) else trainingFacts(sets, t.gym, today) }, today, analyze, go.settings) { question, withBody ->
-            chatPrompt(question, d, t, sets, if (withBody) b else null, today, sync.live, minute, me.takeIf { withBody }, s)
+            chatPrompt(question, d, t, sets, if (withBody) b else null, today, sync.live, minute, me.takeIf { withBody }, s, log)
         }
 
         SectionBar("Fitness")
@@ -239,7 +239,7 @@ fun AppLaunchers() {
     }
 }
 
-private fun days(n: Int) = if (n == 1) "1 day" else "$n days"
+fun days(n: Int) = if (n == 1) "1 day" else "$n days"
 
 /** One line until it's opened: an Analyze button and a chevron. The status is already under the name above. */
 @Composable
@@ -328,7 +328,7 @@ private fun CopyPromptPanel(prompt: (String, Boolean) -> String, close: () -> Un
     })) {
         Entry(question, { question = it }, "Your question (optional)", singleLine = false)
         CheckRow("Include weight and body fat", withBody) { withBody = it }
-        Text("Copies your question with your recent workouts, averages, goals and today's numbers. It works without a Gemini key, and nothing is sent until you paste it somewhere.",
+        Text("Copies your question with today's foods, your last 7 days, walks, workouts, sleep and goals. It works without a Gemini key, and nothing is sent until you paste it somewhere.",
             color = Muted, fontSize = 13.sp)
     }
 }

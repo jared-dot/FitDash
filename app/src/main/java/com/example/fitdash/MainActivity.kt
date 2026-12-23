@@ -125,6 +125,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val reported = if (live) liveDay else samples[mock.mod(samples.size)].let { if (cardio) it else it.copy(activities = emptyList()) }
+                val details by myDetails.collectAsState(emptyList())
+                // What the coach gets to see of today, item by item
+                val iso = LocalDate.now().toString()
+                val foods by remember(iso) { database(applicationContext).food().entries(iso) }.collectAsState(emptyList())
+                val pending by remember { database(applicationContext).food().draftCount() }.collectAsState(0)
+                val log = remember(foods, pending, sets, details, cardio) { CoachLog(foods, pending, workoutMinutes(workoutParts(sets, details.associateBy { it.date }, java.time.Instant.now(), java.time.ZoneId.systemDefault())), cardio) }
                 // The food diary comes before Health Connect on every date it has something for
                 val food by myFood.collectAsState(emptyList())
                 val day = remember(reported, food) { reported.withDiary(food.associateBy { it.date }, LocalDate.now()) }
@@ -140,7 +146,6 @@ class MainActivity : ComponentActivity() {
                 // Workouts, settings and synced data all end up on the widgets
                 LaunchedEffect(sets, body, edits, liveDay, syncedAt, food) { Widgets.refresh(applicationContext) }
                 // Meals and workouts go to Health Connect shortly after they change. The repeat catches a workout ending.
-                val details by myDetails.collectAsState(emptyList())
                 LaunchedEffect(stored, food, details, edits, resumes) { delay(1500); while (true) { HealthSync.push(applicationContext); delay(300_000) } }
                 // The guide opens once, for new users. Until that's known, only the background shows.
                 val guide by setup.state.collectAsState(null)
@@ -165,14 +170,14 @@ class MainActivity : ComponentActivity() {
                     "food" -> CompositionLocalProvider(LocalGlass provides true) { NutritionScreen(reported, t, live, aiReady, home) }
                     "settings" -> SettingsScreen(dao, sets, raw, me, t, resumes, changed, { screen = "import" }, { scope.launch { setup.begin() } }, home)
                     "import" -> CompositionLocalProvider(LocalGlass provides true) { ImportScreen { screen = "settings" } }
-                    else -> DashboardScreen(dao, name, sets, body, me, bodySync.takeIf { live }, day, t, shown, insights, key.isNotBlank(), cardio, { mode ->
+                    else -> DashboardScreen(dao, name, sets, body, me, bodySync.takeIf { live }, day, t, shown, insights, key.isNotBlank(), cardio, log, { mode ->
                         if (live && problem == LOADING) "Health data is still loading. Try again in a moment."
                         else {
                             val today = LocalDate.now()
                             val now = LocalTime.now().let { it.hour * 60 + it.minute }
                             val stats = BodyStats(body, t, today)
-                            CoachJob.start(this, mode, if (mode == Mode.Today) todaySummary(day, t, sets, today, now, stats, me)
-                                else weekSummary(day, t, sets, today, stats, now, me, strength(sets, t.bw, today, me.mapping, me.female)), live)
+                            CoachJob.start(this, mode, if (mode == Mode.Today) todaySummary(day, t, sets, today, now, stats, me, log)
+                                else weekSummary(day, t, sets, today, stats, now, me, strength(sets, t.bw, today, me.mapping, me.female), log), live)
                             null
                         }
                     }, Sync(live, asked, syncedAt, syncFailed) { asked = true; syncs++ }, changed, card, { wantedCard = null }, Go({ screen = "log" }, { screen = "body" }, { screen = "settings" }, { screen = "food" }))
