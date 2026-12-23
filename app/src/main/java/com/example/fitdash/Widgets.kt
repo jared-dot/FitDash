@@ -120,11 +120,12 @@ object Widgets {
         val dao = database(c).sets()
         val t = targets(p, latestWeight(dao))
         val today = LocalDate.now()
+        val diary = database(c).food().totalsNow().associateBy { it.date }
         val now = LocalTime.now().let { it.hour * 60 + it.minute }
-        if (!p.getBoolean("live", false)) return widgetStats(dao.snapshot(), samples[p.getInt("mock", 0).mod(samples.size)], t, today, now)
+        if (!p.getBoolean("live", false)) return widgetStats(dao.snapshot(), samples[p.getInt("mock", 0).mod(samples.size)], t, today, now, diary = diary)
         val cached = HealthCache.load(c, today)
         val read = cached?.second?.let { it.hour * 60 + it.minute }
-        return widgetStats(dao.snapshot(), cached?.first, t, today, now, read?.takeIf { now - it > 45 })
+        return widgetStats(dao.snapshot(), cached?.first, t, today, now, read?.takeIf { now - it > 45 }, diary)
     }
 
     suspend fun draw(c: Context) = drawing.withLock {

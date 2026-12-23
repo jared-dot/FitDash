@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.fitdash"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.6.3"
+        versionCode = 14
+        versionName = "0.7.0"
     }
     System.getenv("KEYSTORE_FILE")?.let { path ->
         signingConfigs.getByName("debug") {
@@ -46,4 +46,6 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // Android's own JSON classes are empty stubs in unit tests
     testImplementation("org.json:json:20240303")
+    // Runs the database migration on a real SQLite in unit tests
+    testImplementation("org.xerial:sqlite-jdbc:3.46.1.3")
 }

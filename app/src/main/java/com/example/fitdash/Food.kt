@@ -1,0 +1,251 @@
+package com.example.fitdash
+
+import androidx.room.*
+import kotlinx.coroutines.flow.Flow
+import java.time.LocalDate
+import kotlin.math.roundToInt
+
+enum class Meal { Breakfast, Lunch, Dinner, Snacks }
+
+/** The meal it probably is, by the hour. */
+fun mealAt(hour: Int): Meal = if (hour < 11) Meal.Breakfast else if (hour < 16) Meal.Lunch else if (hour < 21) Meal.Dinner else Meal.Snacks
+
+/** Where a food's numbers came from. */
+enum class FoodSource(val label: String) { LOCAL("Local"), OFF("OFF"), USDA("USDA"), FATSECRET("FatSecret"), GEMINI("Gemini Est."), PHOTO("Gemini Photo"), PASTE("AI Paste"), RECIPE("Recipe") }
+
+enum class FoodUnit { GRAM, HUNDRED, SERVING }
+
+data class Macros(val kcal: Double = 0.0, val protein: Double = 0.0, val carbs: Double = 0.0, val fat: Double = 0.0) {
+    operator fun plus(o: Macros) = Macros(kcal + o.kcal, protein + o.protein, carbs + o.carbs, fat + o.fat)
+    operator fun times(x: Double) = Macros(kcal * x, protein * x, carbs * x, fat * x)
+    /** Calories the macros add up to, at 4, 4 and 9 per gram. */
+    val fromMacros get() = protein * 4 + carbs * 4 + fat * 9
+}
+
+fun Iterable<Macros>.total(): Macros = fold(Macros()) { a, b -> a + b }
+
+/**
+ * A food in the form every source is turned into: numbers per 100 g, or per 100 ml when `ml` is set. Some FatSecret foods and meals only
+ * come per serving with no weight. Those have `perServing` set, and their numbers are for one serving.
+ * A null macro is unknown, which isn't the same as zero. `id` is 0 until it's saved on this phone.
+ */
+@Entity
+data class FoodItem(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String, val brand: String = "", val barcode: String? = null, val source: FoodSource, val sourceId: String = "",
+    val kcal: Double, val protein: Double?, val carbs: Double?, val fat: Double?,
+    val perServing: Boolean = false, val servingGrams: Double? = null, val servingText: String = "", val ml: Boolean = false,
+    /** Made or edited by you, so it shows under My Foods and no database result replaces it. */
+    val mine: Boolean = false, val note: String = "",
+    val lastUsed: Long = 0, val uses: Int = 0, val lastAmount: Double? = null, val lastUnit: FoodUnit? = null
+) {
+    val macros get() = Macros(kcal, protein ?: 0.0, carbs ?: 0.0, fat ?: 0.0)
+    val complete get() = protein != null && carbs != null && fat != null
+    private val g get() = if (ml) "ml" else "g"
+
+    val units: List<FoodUnit> get() = if (perServing) listOf(FoodUnit.SERVING) else listOfNotNull(FoodUnit.SERVING.takeIf { servingGrams != null }, FoodUnit.HUNDRED, FoodUnit.GRAM)
+
+    fun unitLabel(unit: FoodUnit): String = when (unit) {
+        FoodUnit.GRAM -> "1 $g"
+        FoodUnit.HUNDRED -> "100 $g"
+        FoodUnit.SERVING -> {
+            val weight = servingGrams?.let { "${fmt(tenth(it))} $g" }
+            // Many labels already say the weight, such as "1 cup (150 g)"
+            if (servingText.isBlank()) "1 serving" + (weight?.let { " ($it)" } ?: "")
+            else if (weight == null || Regex("\\d\\s*($g|gram)", RegexOption.IGNORE_CASE).containsMatchIn(servingText)) servingText else "$servingText ($weight)"
+        }
+    }
+
+    fun grams(amount: Double, unit: FoodUnit): Double? = when (unit) {
+        FoodUnit.GRAM -> amount
+        FoodUnit.HUNDRED -> amount * 100
+        FoodUnit.SERVING -> servingGrams?.let { it * amount }
+    }
+
+    fun macros(amount: Double, unit: FoodUnit): Macros = if (perServing) macros * amount else macros * ((grams(amount, unit) ?: 0.0) / 100)
+
+    /** What one tap on + logs: the same as last time, or else one serving, or 100 g. */
+    val usual: Pair<Double, FoodUnit> get() = if (lastAmount != null && lastUnit in units) lastAmount to lastUnit!! else 1.0 to units.first()
+
+    /** "150 g", "2 × 1 cup (240 ml)" */
+    fun amountText(amount: Double, unit: FoodUnit): String = when (unit) {
+        FoodUnit.GRAM -> "${fmt(amount)} $g"
+        FoodUnit.HUNDRED -> "${fmt(amount * 100)} $g"
+        FoodUnit.SERVING -> if (amount == 1.0) unitLabel(unit) else "${fmt(amount)} × ${unitLabel(unit)}"
+    }
+}
+
+fun tenth(x: Double) = Math.round(x * 10) / 10.0
+
+/** Something eaten. The numbers are copied in, so editing or deleting the food later doesn't change the past. */
+@Entity
+data class FoodLogEntry(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val date: String, val meal: Meal, val name: String, val brand: String = "", val source: FoodSource,
+    val foodId: Long? = null, val recipeId: Long? = null, val amount: Double, val unit: FoodUnit, val amountText: String, val grams: Double? = null,
+    val kcal: Double, val protein: Double, val carbs: Double, val fat: Double, val note: String = "", val at: Long = 0
+) {
+    val macros get() = Macros(kcal, protein, carbs, fat)
+}
+
+/** A dish made of several foods. Its totals are worked out from the ingredients. */
+@Entity
+data class SavedRecipe(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String, val servings: Double = 1.0, val lastUsed: Long = 0, val uses: Int = 0)
+
+@Entity
+data class RecipeIngredient(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0, val recipeId: Long, val position: Int, val foodId: Long? = null, val name: String,
+    val amountText: String, val grams: Double? = null, val kcal: Double, val protein: Double, val carbs: Double, val fat: Double
+) {
+    val macros get() = Macros(kcal, protein, carbs, fat)
+}
+
+data class Recipe(val saved: SavedRecipe, val ingredients: List<RecipeIngredient>) {
+    val total get() = ingredients.map { it.macros }.total()
+    val perServing get() = total * (1 / saved.servings.coerceAtLeast(0.01))
+    /** Null as soon as one ingredient has no weight. */
+    val servingGrams: Double? get() = ingredients.map { it.grams ?: return null }.sum().takeIf { it > 0 }?.div(saved.servings.coerceAtLeast(0.01))
+    /** Lets a recipe be logged like any other food. */
+    val food get() = perServing.let { m -> FoodItem(name = saved.name, source = FoodSource.RECIPE, sourceId = "${saved.id}", kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat,
+        perServing = true, servingGrams = servingGrams, uses = saved.uses, lastUsed = saved.lastUsed) }
+}
+
+/** One day's totals from the food diary. */
+data class DayFood(val date: String, val kcal: Double, val protein: Double, val carbs: Double, val fat: Double, val items: Int) {
+    val macros get() = Macros(kcal, protein, carbs, fat)
+}
+
+@Dao
+interface FoodDao {
+    @Query("SELECT * FROM FoodLogEntry WHERE date = :date ORDER BY at, id") fun entries(date: String): Flow<List<FoodLogEntry>>
+    @Query("SELECT * FROM FoodLogEntry WHERE date = :date AND meal = :meal ORDER BY at, id") suspend fun entriesOf(date: String, meal: Meal): List<FoodLogEntry>
+    @Query("SELECT * FROM FoodLogEntry WHERE date >= :from ORDER BY date DESC, at, id") suspend fun entriesSince(from: String): List<FoodLogEntry>
+    @Query("SELECT date, SUM(kcal) AS kcal, SUM(protein) AS protein, SUM(carbs) AS carbs, SUM(fat) AS fat, COUNT(*) AS items FROM FoodLogEntry GROUP BY date") fun totals(): Flow<List<DayFood>>
+    @Query("SELECT date, SUM(kcal) AS kcal, SUM(protein) AS protein, SUM(carbs) AS carbs, SUM(fat) AS fat, COUNT(*) AS items FROM FoodLogEntry GROUP BY date") suspend fun totalsNow(): List<DayFood>
+    @Insert suspend fun log(entries: List<FoodLogEntry>)
+    @Update suspend fun updateEntry(entry: FoodLogEntry)
+    @Delete suspend fun deleteEntries(entries: List<FoodLogEntry>)
+
+    @Query("SELECT * FROM FoodItem") fun foods(): Flow<List<FoodItem>>
+    @Query("SELECT * FROM FoodItem") suspend fun foodsNow(): List<FoodItem>
+    @Insert suspend fun addFood(food: FoodItem): Long
+    @Update suspend fun updateFood(food: FoodItem)
+    @Delete suspend fun deleteFood(food: FoodItem)
+
+    @Query("SELECT * FROM SavedRecipe") fun recipes(): Flow<List<SavedRecipe>>
+    @Query("SELECT * FROM RecipeIngredient ORDER BY recipeId, position, id") fun ingredients(): Flow<List<RecipeIngredient>>
+    @Insert suspend fun addRecipe(recipe: SavedRecipe): Long
+    @Update suspend fun updateRecipe(recipe: SavedRecipe)
+    @Query("DELETE FROM SavedRecipe WHERE id = :id") suspend fun deleteRecipe(id: Long)
+    @Insert suspend fun addIngredients(ingredients: List<RecipeIngredient>)
+    @Query("DELETE FROM RecipeIngredient WHERE recipeId = :recipeId") suspend fun clearIngredients(recipeId: Long)
+
+    /** Keeps one copy of each food. A food that's already saved is updated, and one you edited keeps your numbers. */
+    @Transaction
+    suspend fun keep(food: FoodItem): FoodItem {
+        val old = foodsNow().firstOrNull { if (food.id > 0) it.id == food.id else sameFood(it, food) } ?: return food.copy(id = addFood(food.copy(id = 0)))
+        val kept = if (old.mine && !food.mine) old.copy(lastUsed = maxOf(old.lastUsed, food.lastUsed), uses = maxOf(old.uses, food.uses), lastAmount = food.lastAmount ?: old.lastAmount, lastUnit = food.lastUnit ?: old.lastUnit)
+            else food.copy(id = old.id)
+        updateFood(kept)
+        return kept
+    }
+
+    /** Logs a food and remembers it, with its amount, for the next search and for Recent. */
+    @Transaction
+    suspend fun logFood(food: FoodItem, amount: Double, unit: FoodUnit, date: String, meal: Meal, now: Long) {
+        if (food.source == FoodSource.RECIPE) {
+            val id = food.sourceId.toLongOrNull()
+            log(listOf(entryOf(food, amount, unit, date, meal, now).copy(foodId = null, recipeId = id)))
+            if (id != null) usedRecipe(id, now)
+        } else {
+            val saved = keep(food.copy(lastUsed = now, uses = food.uses + 1, lastAmount = amount, lastUnit = unit))
+            log(listOf(entryOf(saved, amount, unit, date, meal, now)))
+        }
+    }
+    @Query("UPDATE SavedRecipe SET lastUsed = :now, uses = uses + 1 WHERE id = :id") suspend fun usedRecipe(id: Long, now: Long)
+
+    @Transaction
+    suspend fun saveRecipe(recipe: SavedRecipe, ingredients: List<RecipeIngredient>): Long {
+        val id = if (recipe.id == 0L) addRecipe(recipe) else recipe.id.also { updateRecipe(recipe); clearIngredients(it) }
+        addIngredients(ingredients.mapIndexed { i, x -> x.copy(id = 0, recipeId = id, position = i) })
+        return id
+    }
+}
+
+fun entryOf(food: FoodItem, amount: Double, unit: FoodUnit, date: String, meal: Meal, now: Long): FoodLogEntry = food.macros(amount, unit).let { m ->
+    FoodLogEntry(date = date, meal = meal, name = food.name, brand = food.brand, source = food.source, foodId = food.id.takeIf { it > 0 }, amount = amount, unit = unit,
+        amountText = food.amountText(amount, unit), grams = food.grams(amount, unit), kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat, note = food.note, at = now) }
+
+fun ingredientOf(food: FoodItem, amount: Double, unit: FoodUnit): RecipeIngredient = food.macros(amount, unit).let { m ->
+    RecipeIngredient(recipeId = 0, position = 0, foodId = food.id.takeIf { it > 0 }, name = food.name, amountText = food.amountText(amount, unit), grams = food.grams(amount, unit),
+        kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat) }
+
+/** The food behind a logged entry, rebuilt from the entry itself, so its amount can be changed even if the food is gone. */
+fun foodOf(e: FoodLogEntry): FoodItem {
+    val one = e.amount.takeIf { it > 0 } ?: 1.0
+    val serving = if (e.unit == FoodUnit.SERVING) e.amountText.substringAfter(" × ") else ""
+    fun food(m: Macros, perServing: Boolean, grams: Double?) = FoodItem(name = e.name, brand = e.brand, source = e.source, kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat,
+        perServing = perServing, servingGrams = grams, servingText = serving, ml = e.amountText.endsWith(" ml") || serving.endsWith("ml)"), note = e.note)
+    return if (e.grams == null || e.grams <= 0 || e.recipeId != null) food(e.macros * (1 / one), true, e.grams?.div(one))
+        else food(e.macros * (100 / e.grams), false, if (e.unit == FoodUnit.SERVING) e.grams / one else null)
+}
+
+/** The same entries for another day or meal. */
+fun copyEntries(entries: List<FoodLogEntry>, date: String, meal: Meal?, now: Long): List<FoodLogEntry> =
+    entries.map { it.copy(id = 0, date = date, meal = meal ?: it.meal, at = now) }
+
+/** Foods logged before, newest first. */
+fun recentFoods(foods: List<FoodItem>): List<FoodItem> = foods.filter { it.lastUsed > 0 }.sortedByDescending { it.lastUsed }
+
+// ---- FitDash's own diary comes before Health Connect ----
+
+/** A day's numbers and where they're from. */
+data class DayNutrition(val macros: Macros, val fromFitDash: Boolean)
+
+/** The diary decides as soon as it has one entry for the date. Health Connect only fills days with none, and the two are never added up. */
+fun nutritionOn(local: DayFood?, health: Macros?): DayNutrition =
+    if (local != null && local.items > 0) DayNutrition(local.macros, true) else DayNutrition(health ?: Macros(), false)
+
+/** Health Connect's numbers for one of the last 8 days, or null for an older day. `d` must not have had the diary laid over it. */
+fun healthOn(d: Day, date: LocalDate, today: LocalDate): Macros? {
+    if (date == today) return Macros(d.kcal.toDouble(), d.protein.toDouble(), d.carbs.toDouble(), d.fat.toDouble())
+    val ago = (today.toEpochDay() - date.toEpochDay()).toInt()
+    fun at(list: List<Int>) = list.getOrNull(list.lastIndex - ago)?.toDouble()
+    return if (ago < 0) null else at(d.kcalDays)?.let { Macros(it, at(d.proteinDays) ?: 0.0, at(d.carbDays) ?: 0.0, at(d.fatDays) ?: 0.0) }
+}
+
+/** Lays the diary over what Health Connect reported, day by day, so the cards, averages, streak, coach and widgets all agree. */
+fun Day.withDiary(diary: Map<String, DayFood>, today: LocalDate): Day {
+    if (diary.values.none { it.items > 0 }) return this
+    val dates = (7 downTo 0).map { today.minusDays(it.toLong()) }
+    val days = dates.map { nutritionOn(diary["$it"], healthOn(this, it, today)) }
+    val logged = foodDaysAgo.toSet()
+    val met = (59 downTo 0).map { ago -> (diary["${today.minusDays(ago.toLong())}"]?.items ?: 0) > 0 || ago in logged }
+    val now = days.last().macros
+    return copy(kcal = now.kcal.roundToInt(), protein = now.protein.roundToInt(), carbs = now.carbs.roundToInt(), fat = now.fat.roundToInt(),
+        kcalDays = days.map { it.macros.kcal.roundToInt() }, proteinDays = days.map { it.macros.protein.roundToInt() },
+        carbDays = days.map { it.macros.carbs.roundToInt() }, fatDays = days.map { it.macros.fat.roundToInt() },
+        logStreak = maxOf(currentStreak(met), if (diary["$today"] == null) logStreak else 0), foodFromFitDash = days.last().fromFitDash)
+}
+
+// ---- Database upgrade to version 7 ----
+
+val foodTables = listOf(
+    "CREATE TABLE IF NOT EXISTS `FoodItem` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `brand` TEXT NOT NULL, `barcode` TEXT, `source` TEXT NOT NULL, `sourceId` TEXT NOT NULL, " +
+        "`kcal` REAL NOT NULL, `protein` REAL, `carbs` REAL, `fat` REAL, `perServing` INTEGER NOT NULL, `servingGrams` REAL, `servingText` TEXT NOT NULL, `ml` INTEGER NOT NULL, `mine` INTEGER NOT NULL, " +
+        "`note` TEXT NOT NULL, `lastUsed` INTEGER NOT NULL, `uses` INTEGER NOT NULL, `lastAmount` REAL, `lastUnit` TEXT)",
+    "CREATE TABLE IF NOT EXISTS `FoodLogEntry` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `date` TEXT NOT NULL, `meal` TEXT NOT NULL, `name` TEXT NOT NULL, `brand` TEXT NOT NULL, `source` TEXT NOT NULL, " +
+        "`foodId` INTEGER, `recipeId` INTEGER, `amount` REAL NOT NULL, `unit` TEXT NOT NULL, `amountText` TEXT NOT NULL, `grams` REAL, `kcal` REAL NOT NULL, `protein` REAL NOT NULL, `carbs` REAL NOT NULL, " +
+        "`fat` REAL NOT NULL, `note` TEXT NOT NULL, `at` INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS `SavedRecipe` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `servings` REAL NOT NULL, `lastUsed` INTEGER NOT NULL, `uses` INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS `RecipeIngredient` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `recipeId` INTEGER NOT NULL, `position` INTEGER NOT NULL, `foodId` INTEGER, `name` TEXT NOT NULL, " +
+        "`amountText` TEXT NOT NULL, `grams` REAL, `kcal` REAL NOT NULL, `protein` REAL NOT NULL, `carbs` REAL NOT NULL, `fat` REAL NOT NULL)")
+
+/**
+ * Version 6 only exists in the DEXA build (0.6.4), which keeps scans in pounds with bone. This version still uses the older columns, so the
+ * full scans are set aside as they are, for the DEXA build to pick up again, and a copy in the older form is made for here.
+ */
+val dexaScansAside = listOf(
+    "ALTER TABLE `BodyScan` RENAME TO `BodyScanInPounds`",
+    "CREATE TABLE IF NOT EXISTS `BodyScan` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `date` TEXT NOT NULL, `weight` REAL, `fat` REAL NOT NULL, `lean` REAL, `notes` TEXT NOT NULL)",
+    "INSERT INTO `BodyScan` (`id`, `date`, `weight`, `fat`, `lean`, `notes`) SELECT `id`, `date`, `totalWeightLbs`, COALESCE(`oldFatPercent`, `fatLbs` * 100.0 / `totalWeightLbs`, 0), `leanSoftTissueLbs`, `notes` FROM `BodyScanInPounds`")

@@ -1,0 +1,243 @@
+package com.example.fitdash
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.net.Uri
+import android.util.Base64
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.exifinterface.media.ExifInterface
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** Two ways to log a meal from a photo share everything here: Gemini called by the app, and a prompt copied to any AI app with the answer pasted back. */
+
+val mealModels = listOf("gemini-3.5-flash-lite", "gemini-helium")
+
+enum class MealPart(val key: String, val label: String, val said: String) {
+    MEAT("meat", "Cooked meat", "cooked meat"), VEG("veg", "Vegetables", "vegetables"), SAUCE("sauce", "Soup / sauce", "soup or sauce"), OTHER("other", "Other", "other food")
+}
+
+/** What went on the scale, each on its own. Anything not weighed is left out. */
+data class MealWeights(val meat: Double? = null, val veg: Double? = null, val sauce: Double? = null, val note: String = "") {
+    val known: Map<MealPart, Double> get() = listOf(MealPart.MEAT to meat, MealPart.VEG to veg, MealPart.SAUCE to sauce).mapNotNull { (p, g) -> g?.takeIf { it > 0 }?.let { p to it } }.toMap()
+}
+
+object MealPromptBuilder {
+    /** The rules, and the exact JSON to answer with. `meal` is null when the app already knows it. `eachAssumes` asks for assumptions per item. */
+    fun build(weights: MealWeights, meal: Meal?, eachAssumes: Boolean = false): String = buildString {
+        appendLine("Look at the attached photo of my meal and estimate its nutrition.")
+        appendLine()
+        if (weights.known.isEmpty()) appendLine("I didn't weigh anything, so judge every weight from the photo.")
+        else {
+            appendLine("I weighed these parts on a kitchen scale, cooked, as they are in the photo:")
+            weights.known.forEach { (part, g) -> appendLine("- ${part.said.replaceFirstChar { it.uppercase() }}: ${fmt(g)} g") }
+            appendLine("These weights are exact. Use them instead of judging by eye, even if the photo looks different. If a part has several items, split its weight between them so they add up to exactly that number.")
+            val rest = MealPart.entries.filter { it != MealPart.OTHER && it !in weights.known }
+            if (rest.isNotEmpty()) appendLine("I didn't weigh any ${rest.joinToString(" or ") { it.said }}. If you see some, judge its weight from the photo and set its confidence to low or medium.")
+        }
+        if (weights.note.isNotBlank()) appendLine("My note, which counts over what you see: ${weights.note.trim().replace(Regex("\\s+"), " ")}")
+        appendLine()
+        appendLine("Rules:")
+        appendLine("- List each separate food in the photo as its own item. Don't add food you can't see, unless my note says it's there.")
+        appendLine("- Look for visible fat, skin, breading, frying oil, and how thick or oily the sauce or broth is, and count them.")
+        appendLine("- grams is the cooked weight. calories are kcal, and protein, carbs and fat are grams, all for that weight. Calories have to agree with the macros.")
+        appendLine(if (eachAssumes) "- assumptions: for each item, under 15 words on what you assumed, such as \"Braised pork shoulder, fat trimmed\"."
+            else "- assumptions: one or two short sentences on what you assumed, such as \"Braised pork shoulder, fat trimmed. Broth is thin.\"")
+        appendLine("- If the photo is missing or shows no food, return an empty items list and say why in assumptions.")
+        appendLine()
+        appendLine("Return ONLY valid JSON in exactly this form, with no other text:")
+        val item = """{"name":"","category":"meat|veg|sauce|other","grams":0,"calories":0,"protein":0,"carbs":0,"fat":0,"confidence":"high|medium|low"""" + (if (eachAssumes) ""","assumptions":""""" else "") + "}"
+        append("{" + (if (meal != null) """"meal":"${meal.name}",""" else "") + """"assumptions":"...","items":[$item]}""")
+    }
+
+    /** For an answer that couldn't be read. It goes in the same chat, so the photo isn't needed again. */
+    fun repair(problem: String): String = "Your last answer couldn't be used: $problem\n" +
+        "Send the same meal again as ONLY valid JSON, with no other text, no comments, plain numbers without units, and every bracket closed, in exactly this form:\n" +
+        """{"meal":"Lunch","assumptions":"...","items":[{"name":"","category":"meat|veg|sauce|other","grams":0,"calories":0,"protein":0,"carbs":0,"fat":0,"confidence":"high|medium|low"}]}"""
+}
+
+/** The same shape as a schema, so Gemini's API can't answer with anything else. */
+fun mealSchema(): JSONObject {
+    fun type(name: String) = JSONObject().put("type", name)
+    fun oneOf(vararg names: String) = type("string").put("enum", JSONArray(names.toList()))
+    val item = JSONObject().put("name", type("string")).put("category", oneOf("meat", "veg", "sauce", "other"))
+    listOf("grams", "calories", "protein", "carbs", "fat").forEach { item.put(it, type("number").put("minimum", 0)) }
+    item.put("confidence", oneOf("high", "medium", "low")).put("assumptions", type("string"))
+    return type("object").put("properties", JSONObject().put("assumptions", type("string"))
+        .put("items", type("array").put("items", type("object").put("properties", item).put("required", JSONArray(item.keys().asSequence().toList()))))).put("required", JSONArray(listOf("assumptions", "items")))
+}
+
+enum class Confidence { High, Medium, Low }
+
+/** One food in a photographed meal. `guessed` means its weight was judged by eye. */
+data class MealItem(val key: Int, val name: String, val part: MealPart, val grams: Double, val macros: Macros, val confidence: Confidence, val assumptions: String = "", val guessed: Boolean = true) {
+    /** Everything follows the weight in proportion. */
+    fun withGrams(g: Double): MealItem = if (g <= 0) this else if (grams <= 0) copy(grams = g) else copy(grams = g, macros = macros * (g / grams))
+    /** The calories and the macros tell different stories. */
+    val odd get() = abs(macros.kcal - macros.fromMacros) > maxOf(40.0, macros.kcal * 0.3) || (grams > 0 && macros.kcal / grams > 9.1)
+}
+
+data class MealReading(val items: List<MealItem>, val meal: Meal? = null, val assumptions: String = "", val warnings: List<String> = emptyList())
+
+/** Why an answer couldn't be used, in words that can be shown and sent back to the AI. */
+class MealProblem(message: String) : IOException(message)
+
+/** The JSON object in an answer, without ``` fences or any words around it. */
+fun jsonIn(text: String): String {
+    val start = text.indexOf('{')
+    if (start < 0) throw MealProblem(if (text.isBlank()) "There's nothing here yet." else "There's no JSON in it. It should start with { and end with }.")
+    var depth = 0
+    var quoted = false
+    var i = start
+    while (i < text.length) {
+        val c = text[i]
+        if (quoted) { if (c == '\\') i++ else if (c == '"') quoted = false }
+        else when (c) { '"' -> quoted = true; '{', '[' -> depth++; '}', ']' -> if (--depth == 0) return text.substring(start, i + 1) }
+        i++
+    }
+    throw MealProblem("It stops partway, so the end is missing. Copy the whole answer.")
+}
+
+/** Reads an answer in the agreed form. Throws MealProblem rather than filling in anything that's missing. */
+fun readMeal(text: String): MealReading {
+    // Some chat apps turn straight quotes into curly ones when copying
+    val body = jsonIn(if ('"' in text) text else text.replace('“', '"').replace('”', '"'))
+    val o = try { JSONObject(body) } catch (e: Exception) { throw MealProblem("The JSON has a mistake in it, such as a missing comma or quote.") }
+    val list = o.optJSONArray("items") ?: throw MealProblem("It has no \"items\" list.")
+    val said = o.optString("assumptions").trim().take(300)
+    if (list.length() == 0) throw MealProblem("No food was found in the photo." + if (said.isEmpty()) "" else " It said: $said")
+    val items = (0 until list.length()).map { i ->
+        val x = list.optJSONObject(i) ?: throw MealProblem("Item ${i + 1} isn't in the right form.")
+        val name = x.optString("name").trim().take(80)
+        if (name.isEmpty()) throw MealProblem("Item ${i + 1} has no name.")
+        fun number(key: String): Double {
+            if (!x.has(key) || x.isNull(key)) throw MealProblem("$name has no $key.")
+            // "120 g" is close enough, "about a cup" isn't
+            val v = (x.get(key) as? Number)?.toDouble() ?: Regex("^\\s*(\\d+(?:[.,]\\d+)?)\\s*(?:g|grams|kcal|cal)?\\s*$").find(x.optString(key))?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
+            if (v == null || v.isNaN() || v < 0 || v > 20_000) throw MealProblem("$name has $key that isn't a usable number.")
+            return v
+        }
+        val grams = number("grams")
+        val macros = Macros(number("calories"), number("protein"), number("carbs"), number("fat"))
+        if (grams <= 0) throw MealProblem("$name has no weight.")
+        if (macros.kcal == 0.0 && macros.fromMacros > 20) throw MealProblem("$name has macros but no calories.")
+        MealItem(i, name, partOf(x.optString("category")), grams, macros, when (x.optString("confidence").lowercase()) { "high" -> Confidence.High; "low" -> Confidence.Low; else -> Confidence.Medium }, x.optString("assumptions").trim().take(160))
+    }
+    return MealReading(items, Meal.entries.firstOrNull { it.name.equals(o.optString("meal").trim(), ignoreCase = true) || it.name.dropLast(1).equals(o.optString("meal").trim(), ignoreCase = true) }, said)
+}
+
+private fun partOf(text: String): MealPart = text.lowercase().let { t -> when {
+    "meat" in t || "protein" in t || "fish" in t -> MealPart.MEAT
+    "veg" in t -> MealPart.VEG
+    "sauce" in t || "soup" in t || "broth" in t -> MealPart.SAUCE
+    else -> MealPart.OTHER
+} }
+
+/** Holds the answer to the scale: each weighed part is scaled to add up to exactly what was weighed, macros included. Says so when a weighed part is missing. */
+fun holdToScale(reading: MealReading, weights: MealWeights): MealReading {
+    val sums = reading.items.groupBy { it.part }.mapValues { (_, items) -> items.sumOf { it.grams } }
+    val items = reading.items.map { item ->
+        val weighed = weights.known[item.part] ?: return@map item
+        val sum = sums.getValue(item.part)
+        (if (abs(sum - weighed) < 0.5) item else item.withGrams(item.grams * weighed / sum)).copy(guessed = false)
+    }
+    val missing = weights.known.filter { it.key !in sums }.map { (part, g) -> "Your ${fmt(g)} g of ${part.said} isn't in the answer. Add it by hand, or try again." }
+    return reading.copy(items = items, warnings = reading.warnings + missing)
+}
+
+fun mealTotal(items: List<MealItem>): Macros = items.map { it.macros }.total()
+
+/** The reviewed items as diary entries, with what was assumed kept as a note. */
+fun mealEntries(items: List<MealItem>, source: FoodSource, date: String, meal: Meal, now: Long): List<FoodLogEntry> = items.map { x ->
+    FoodLogEntry(date = date, meal = meal, name = x.name, source = source, amount = tenth(x.grams), unit = FoodUnit.GRAM, amountText = "${fmt(tenth(x.grams))} g", grams = x.grams,
+        kcal = x.macros.kcal, protein = x.macros.protein, carbs = x.macros.carbs, fat = x.macros.fat, note = x.assumptions, at = now) }
+
+fun mealIngredients(items: List<MealItem>): List<RecipeIngredient> = items.mapIndexed { i, x ->
+    RecipeIngredient(recipeId = 0, position = i, name = x.name, amountText = "${fmt(tenth(x.grams))} g", grams = x.grams, kcal = x.macros.kcal, protein = x.macros.protein, carbs = x.macros.carbs, fat = x.macros.fat) }
+
+/** "Pork Adobo and Bok Choy" */
+fun mealName(items: List<MealItem>): String = items.sortedByDescending { it.macros.kcal }.take(3).map { it.name }.let { n -> if (n.size < 2) n.joinToString() else n.dropLast(1).joinToString(", ") + " and " + n.last() }.take(80)
+
+// ---- The photo ----
+
+/** The picture being scanned, kept small and without its location or other details. Gone once the meal is logged. */
+object MealPhoto {
+    fun camera(c: Context) = File(c.cacheDir, "meal").apply { mkdirs() }.resolve("camera.jpg")
+    fun file(c: Context) = File(c.cacheDir, "meal").apply { mkdirs() }.resolve("meal.jpg")
+
+    /** At most 1,280 px on the long side, the right way up. That's plenty to recognize food, and usually under 300 KB. */
+    suspend fun save(c: Context, uri: Uri) = withContext(Dispatchers.IO) {
+        fun open() = c.contentResolver.openInputStream(uri) ?: throw IOException("no picture")
+        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        open().use { BitmapFactory.decodeStream(it, null, size) }
+        var sample = 1
+        while (maxOf(size.outWidth, size.outHeight) / (sample * 2) >= 1280) sample *= 2
+        val image = open().use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) } ?: throw IOException("not a picture")
+        val turn = open().use { when (ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) { ExifInterface.ORIENTATION_ROTATE_90 -> 90f; ExifInterface.ORIENTATION_ROTATE_180 -> 180f; ExifInterface.ORIENTATION_ROTATE_270 -> 270f; else -> 0f } }
+        val scale = minOf(1f, 1280f / maxOf(image.width, image.height))
+        val ready = Bitmap.createBitmap(image, 0, 0, image.width, image.height, Matrix().apply { postRotate(turn); postScale(scale, scale) }, true)
+        file(c).outputStream().use { ready.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+        camera(c).delete()
+    }
+    fun clear(c: Context) { file(c).delete(); camera(c).delete() }
+}
+
+/** Asks Gemini about a photo, apart from any screen, so leaving the app for a moment doesn't lose the answer. */
+object MealScan {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var job: Job? = null
+    var running by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var reading by mutableStateOf<MealReading?>(null)
+        private set
+
+    fun start(c: Context, weights: MealWeights) {
+        val app = c.applicationContext
+        val key = secrets(app).getString("gemini", null).orEmpty()
+        if (running) return
+        running = true; error = null; reading = null
+        job = scope.launch {
+            try {
+                val image = withContext(Dispatchers.IO) { Base64.encodeToString(MealPhoto.file(app).readBytes(), Base64.NO_WRAP) }
+                reading = holdToScale(askAbout(key, image, weights), weights)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                error = e.message ?: "Something went wrong. Try again."
+            } finally {
+                running = false
+            }
+        }
+    }
+
+    /** The second model is asked when the first can't be reached or its answer can't be read. */
+    private suspend fun askAbout(key: String, image: String, weights: MealWeights): MealReading {
+        val prompt = MealPromptBuilder.build(weights, null, eachAssumes = true)
+        val first = Coach.ask(key, prompt, image, mealSchema(), mealModels)
+        return try { readMeal(first) } catch (e: MealProblem) {
+            if (e.message.orEmpty().startsWith("No food")) throw e
+            readMeal(Coach.ask(key, prompt, image, mealSchema(), mealModels.drop(1)))
+        }
+    }
+
+    fun clear() { job?.cancel(); running = false; error = null; reading = null }
+}
+
+fun Macros.short() = "${kcal.roundToInt()} kcal, P ${protein.roundToInt()} g, C ${carbs.roundToInt()} g, F ${fat.roundToInt()} g"

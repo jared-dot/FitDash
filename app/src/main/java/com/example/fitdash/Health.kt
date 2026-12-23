@@ -156,7 +156,8 @@ object Health {
                 val newest = lastFood(c, client, range, zone)
                 read++
                 day = day.copy(kcal = kcal(today), logStreak = currentStreak(month { kcal(it) > 0 }), protein = protein(today), carbs = carbs(today), fat = fat(today),
-                    kcalDays = last(8) { kcal(it) }, proteinDays = last(8) { protein(it) }, carbDays = last(8) { carbs(it) }, fatDays = last(8) { fat(it) }, food = newest)
+                    kcalDays = last(8) { kcal(it) }, proteinDays = last(8) { protein(it) }, carbDays = last(8) { carbs(it) }, fatDays = last(8) { fat(it) }, food = newest,
+                    foodDaysAgo = (0..29).filter { kcal(today.minusDays(it.toLong())) > 0 })
             }
             if (sleepPerm in have) part("sleep") { client ->
                 // Sleep counts toward the day you woke up. If two apps logged a night, use the one with more sleep.

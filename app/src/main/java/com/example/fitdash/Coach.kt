@@ -285,14 +285,18 @@ role: SECONDARY if the name itself says back-off, light, volume or accessory, PR
 """ + names.mapIndexed { i, n -> "${i + 1}. $n" }.joinToString("\n")), names)
     }
 
-    /** Sends one prompt and returns the text of the answer. */
-    private suspend fun ask(key: String, prompt: String): String = withContext(Dispatchers.IO) {
-        val part = JSONObject().put("text", prompt)
-        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user")
-            .put("parts", JSONArray().put(part)))).toString()
+    /** Sends one prompt, with a JPEG if there is one, and returns the text of the answer. With a `schema` the answer is JSON of that shape. */
+    suspend fun ask(key: String, prompt: String, jpeg: String? = null, schema: JSONObject? = null, models: List<String> = this.models): String = withContext(Dispatchers.IO) {
+        val parts = JSONArray().put(JSONObject().put("text", prompt))
+        if (jpeg != null) parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", jpeg)))
+        val request = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+        val plain = request.toString()
+        val body = if (schema == null) plain else request.put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("responseJsonSchema", schema)).toString()
         var problem = "Gemini didn't answer. Try again in a minute."
         for (model in models) {
-            val (code, text) = post(model, key, body)
+            var (code, text) = post(model, key, body)
+            // If a model doesn't take the schema, the prompt still asks for the same JSON
+            if (code == 400 && schema != null && "API key" !in text) post(model, key, plain).let { code = it.first; text = it.second }
             when (code) {
                 200 -> return@withContext answer(text)
                 400, 401, 403 -> throw IOException(

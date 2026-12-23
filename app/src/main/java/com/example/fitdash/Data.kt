@@ -212,15 +212,27 @@ suspend fun latestWeight(dao: SetDao): Double? = timeline(dao.bodySnapshot(), da
 
 @Database(
     entities = [SetEntry::class, Exercise::class, Routine::class, RoutineDay::class, RoutineExercise::class, BodyEntry::class,
-        BodyScan::class, BodyProfile::class, ExerciseMapping::class, ExerciseAlias::class, MergeChoice::class],
-    version = 5, exportSchema = false
+        BodyScan::class, BodyProfile::class, ExerciseMapping::class, ExerciseAlias::class, MergeChoice::class,
+        FoodItem::class, FoodLogEntry::class, SavedRecipe::class, RecipeIngredient::class],
+    version = 7, exportSchema = false
 )
-abstract class Db : RoomDatabase() { abstract fun sets(): SetDao }
+abstract class Db : RoomDatabase() {
+    abstract fun sets(): SetDao
+    abstract fun food(): FoodDao
+}
+
+/** Version 7 adds the food diary. Version 6 is only in the DEXA build, so there is a way up from both. */
+private val addFood = object : Migration(5, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) { foodTables.forEach { db.execSQL(it) } }
+}
+private val addFoodAfterDexa = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) { (dexaScansAside + foodTables).forEach { db.execSQL(it) } }
+}
 
 private var instance: Db? = null
 fun database(context: Context): Db =
     instance ?: Room.databaseBuilder(context, Db::class.java, "workouts.db")
-        .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles).build().also { instance = it }
+        .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa).build().also { instance = it }
 
 private fun parseCsv(text: String): List<List<String>> {
     val rows = mutableListOf<List<String>>()
