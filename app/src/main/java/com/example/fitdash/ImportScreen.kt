@@ -83,7 +83,7 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
     content()
 }
 
-private val spans = listOf("Last 30 days" to 30L, "Last 90 days" to 90L, "Last 12 months" to 365L, "Everything" to 6000L)
+private val spans = listOf("Last 30 days" to 29L, "Last 90 days" to 90L, "Last 12 months" to 365L, "Everything" to 6000L)
 
 /** Other apps' meals and workouts from Health Connect, for the dates you choose. */
 @Composable
@@ -95,7 +95,7 @@ private fun HistoryImport(saved: Int, done: () -> Unit) {
     var workouts by remember { mutableStateOf(true) }
     var span by remember { mutableIntStateOf(0) }
     // Today isn't over yet, so it's left to the live numbers
-    var from by remember { mutableStateOf(today.minusDays(30)) }
+    var from by remember { mutableStateOf(today.minusDays(29)) }
     var to by remember { mutableStateOf(today.minusDays(1)) }
     var picking by remember { mutableIntStateOf(0) }
     var addToTaken by remember { mutableStateOf(false) }

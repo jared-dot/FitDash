@@ -1,6 +1,7 @@
 """Installs the built APK on an emulator, adds sample workouts and walks through the app."""
 import datetime, random, sys, time, traceback
 from phone import *
+import check_food
 
 BENCH = 'Flat Barbell Bench Press'
 EXTRAS = ['EZ-Bar Preacher Curl', 'Lateral Raise', 'Cable Crossover', 'Hanging Leg Raise', 'Triceps Pushdown', 'Barbell Shrug', 'Calf Raise', 'Face Pull']
@@ -265,7 +266,7 @@ if __name__ == '__main__':
     boot()
     print(adb('install', sys.argv[1]))
     launch()
-    for part in (seed, dashboard, strength, history, profile, settings, widgets, reminder):
+    for part in (seed, dashboard, strength, history, profile, settings, widgets, check_food.diary, check_food.drafts, check_food.sharing, check_food.imports, reminder):
         try:
             part()
         except Exception:

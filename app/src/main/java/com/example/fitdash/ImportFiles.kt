@@ -81,8 +81,8 @@ fun readTables(name: String, bytes: ByteArray): List<Table> {
 
 private fun readCsvTable(name: String, text: String): Table? {
     val top = text.lineSequence().filter { it.isNotBlank() }.take(15).toList()
-    // The separator that splits the first lines into the most columns
-    val by = listOf(',', ';', '\t').maxByOrNull { c -> top.maxOf { l -> l.count { it == c } } }!!
+    // The separator is on the most lines. Decimal commas and commas in names are only on some.
+    val by = listOf(',', ';', '\t').maxWith(compareBy({ c -> top.count { c in it } }, { c -> top.sumOf { l -> l.count { it == c } } }))
     val rows = parseCsv(text, by).filter { r -> r.any { it.isNotBlank() } }
     // Some exports start with a title, so the headings are the first row that has a date column
     val at = rows.take(15).indexOfFirst { r -> r.count { it.isNotBlank() } > 1 && r.any { heading(it) in Field.DATE.names } }.coerceAtLeast(0)

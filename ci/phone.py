@@ -126,6 +126,35 @@ def fill(field, text):
     time.sleep(0.4)
 
 
+def fill_in(label, text, keyboard=False):
+    """Fills the field with this label, wherever the screen has scrolled to. Closes the keyboard after, unless asked not to."""
+    for swipe in ('', '540 1300 540 900 300', '540 1300 540 900 300', '540 700 540 1500 300', '540 700 540 1500 300'):
+        if swipe:
+            sh(f'input swipe {swipe}')
+            time.sleep(0.8)
+        spot = find(label)
+        boxes = [x[5] for x in nodes() if 'EditText' in x[4]]
+        for i, (l, t, r, b) in enumerate(boxes):
+            if spot and l <= spot[2] <= r and t - 40 <= spot[3] <= b + 40:
+                fill(i, text)
+                if not keyboard:
+                    back()
+                return
+    fail(f'no field called "{label}"')
+
+
+def type_in(label, text):
+    """For long text with quotes and brackets, such as JSON. It mustn't contain an apostrophe."""
+    spot = find(label)
+    if not spot:
+        return fail(f'no field called "{label}"')
+    touch(spot[2], spot[3])
+    for i in range(0, len(text), 400):
+        sh("input text '" + text[i:i + 400].replace(' ', '%s') + "'")
+    time.sleep(0.6)
+    back()
+
+
 def back():
     sh('input keyevent 4')
     time.sleep(0.9)
