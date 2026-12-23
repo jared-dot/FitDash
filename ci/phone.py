@@ -81,13 +81,17 @@ def touch(x, y):
 
 
 def tap(text, exact=True, n=0, scroll=True):
-    before = None
-    for _ in range(20):
+    before, still = None, 0
+    for _ in range(24):
         hit = find(text, exact, n)
         if hit:
             touch(hit[2], hit[3])
             return True
-        if not scroll or before == (before := texts()):
+        now = texts()
+        still = still + 1 if now == before else 0
+        before = now
+        # A swipe can land on something that takes it, so the page has only ended once a few did nothing
+        if not scroll or still == 3:
             break
         sh('input swipe 540 1700 540 1000 250')
         time.sleep(0.6)
@@ -106,12 +110,14 @@ def tap_last(text):
 
 def shows(text, scroll=True):
     """True once the text is on screen, scrolling down to look for it."""
-    before = None
+    before, still = None, 0
     while True:
         if find(text, False):
             return True
-        # The end of the page: nothing moved since the last look
-        if not scroll or before == (before := texts()):
+        now = texts()
+        still = still + 1 if now == before else 0
+        before = now
+        if not scroll or still == 3:
             return False
         sh('input swipe 540 1700 540 1000 250')
         time.sleep(0.6)
@@ -158,16 +164,20 @@ def fill_in_below(label, text):
 
 def type_in(label, text):
     """For long text with quotes and brackets, such as JSON. It mustn't contain an apostrophe."""
-    spot = find(label)
-    if not spot:
-        return fail(f'no field called "{label}"')
-    touch(spot[2], spot[3])
-    # Typed quickly, long text loses letters
-    for i in range(0, len(text), 60):
-        sh("input text '" + text[i:i + 60].replace(' ', '%s') + "'")
-        time.sleep(0.15)
-    time.sleep(0.6)
-    back()
+    for pause in (0.4, 0.8, 1.6):
+        spot = find(label)
+        if not spot:
+            return fail(f'no field called "{label}"')
+        touch(spot[2], spot[3])
+        sh('input keycombination 113 29; input keyevent 67')
+        # Typed quickly, long text loses letters, so it's read back and typed again more slowly if it did
+        for i in range(0, len(text), 50):
+            sh("input text '" + text[i:i + 50].replace(' ', '%s') + "'")
+            time.sleep(pause)
+        back()
+        if any(x[0] == text for x in nodes()):
+            return
+    fail(f'typing into "{label}" lost letters')
 
 
 def back():

@@ -68,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [app, food]
+        part: [app, food, data]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v7

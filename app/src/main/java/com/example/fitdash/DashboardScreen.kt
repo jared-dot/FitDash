@@ -179,10 +179,9 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             }
             if (sync.live && !d.foodFromFitDash) {
                 Fact("Last food received", d.food?.let { "${if (it.received.toLocalDate() == today) "" else dayTitle(it.received.toLocalDate()) + ", "}${clock(it.received.hour * 60 + it.received.minute)}" } ?: "Nothing yet")
-                Text(if (d.food == null) "To connect it: in MyFitnessPal, tap More, Apps & Devices, Health Connect, then Connect and allow everything."
+                Text(if (d.food == null) "Using MyFitnessPal as well? There, tap More, Apps & Devices, Health Connect, then Connect and allow everything."
                     else "Missing something? In MyFitnessPal, tap More, then Sync at the bottom. It decides when to share, and FitDash picks it up from there.", color = Muted, fontSize = 13.sp)
             }
-            QuietButton("Open MyFitnessPal", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, MYFITNESSPAL) }
         }
         val fatLine = b.fat?.let {
             val old = daysBetween(it.date, today) > 14

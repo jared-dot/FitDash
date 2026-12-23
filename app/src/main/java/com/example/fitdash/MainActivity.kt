@@ -139,9 +139,9 @@ class MainActivity : ComponentActivity() {
                 when (screen) {
                     "log" -> LogScreen(dao, sets, t, movements, home)
                     "body" -> BodyScreen(dao, raw, me, bodySync.takeIf { live }, t, changed, home)
-                    "food" -> NutritionScreen(reported, t, live, key.isNotBlank(), home)
+                    "food" -> CompositionLocalProvider(LocalGlass provides true) { NutritionScreen(reported, t, live, key.isNotBlank(), home) }
                     "settings" -> SettingsScreen(dao, sets, raw, me, t, resumes, changed, { screen = "import" }, home)
-                    "import" -> ImportScreen { screen = "settings" }
+                    "import" -> CompositionLocalProvider(LocalGlass provides true) { ImportScreen { screen = "settings" } }
                     else -> DashboardScreen(dao, name, sets, body, me, bodySync.takeIf { live }, day, t, shown, insights, key.isNotBlank(), cardio, { mode ->
                         if (live && problem == LOADING) "Health data is still loading. Try again in a moment."
                         else {

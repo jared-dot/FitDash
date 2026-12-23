@@ -153,7 +153,7 @@ fun Modifier.card(active: Boolean = false): Modifier =
 
 enum class Ico {
     Left, Right, Down, Up, Calendar, Plus, More, Trophy, Star, StarOutline, Comment, Clock, Info, Pencil, Check, Close, Drag,
-    Hourglass, Launch, Trash, Link, Refresh, Copy, Alert, Camera, Barcode
+    Hourglass, Launch, Trash, Link, Refresh, Copy, Alert, Camera, Barcode, Torch
 }
 
 /** Small line icons drawn in code, on a 24 x 24 grid. */
@@ -217,6 +217,7 @@ fun Icon24(icon: Ico, label: String?, tint: Color = Color.White, size: Dp = 24.d
                 stroke(3.5f, 7.5f, 8f, 7.5f, 9.5f, 5f, 14.5f, 5f, 16f, 7.5f, 20.5f, 7.5f, 20.5f, 19f, 3.5f, 19f, close = true)
                 drawCircle(tint, 3.6f * u, at(12f, 13f), style = line)
             }
+            Ico.Torch -> { stroke(7.5f, 3.5f, 16.5f, 3.5f, 16.5f, 6.5f, 14f, 10.5f, 14f, 20.5f, 10f, 20.5f, 10f, 10.5f, 7.5f, 6.5f, close = true); stroke(7.5f, 6.5f, 16.5f, 6.5f); stroke(12f, 12.5f, 12f, 14.5f) }
             Ico.Barcode -> { stroke(4f, 6f, 4f, 18f); stroke(7.5f, 6f, 7.5f, 18f); stroke(10.5f, 6f, 10.5f, 18f); stroke(14.5f, 6f, 14.5f, 18f); stroke(17f, 6f, 17f, 18f); stroke(20f, 6f, 20f, 18f) }
             Ico.Copy -> { stroke(9f, 9f, 19f, 9f, 19f, 20f, 9f, 20f, close = true); stroke(5.5f, 15f, 5f, 15f, 5f, 4f, 15f, 4f, 15f, 5.5f) }
             Ico.Trash -> {
@@ -345,6 +346,16 @@ fun MenuItem(label: String, selected: Boolean = false, color: Color = Color.Whit
         .clickable(role = Role.Button, onClick = action).padding(horizontal = 12.dp, vertical = 13.dp), color = if (selected) Bg else color, fontSize = 16.sp,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
 
+/** Lets a tap through unless the same thing was tapped a moment ago, so a double tap logs, saves or deletes once. */
+class TapGuard(private val ms: Long = 700, private val now: () -> Long = System::currentTimeMillis) {
+    private var last: Any? = null
+    private var at = Long.MIN_VALUE / 2
+    fun pass(what: Any): Boolean = (what != last || now() - at >= ms).also { if (it) { last = what; at = now() } }
+}
+
+/** Set by the food screens, whose dialogs are glass like the cards behind them. */
+val LocalGlass = staticCompositionLocalOf { false }
+
 /** The app's one dialog style: title, white rule, scrolling content, and buttons split across the bottom. */
 @Composable
 fun Panel(title: String, close: () -> Unit, buttons: List<Pair<String, (() -> Unit)?>> = listOf("Close" to close),
@@ -356,7 +367,7 @@ fun Panel(title: String, close: () -> Unit, buttons: List<Pair<String, (() -> Un
         Box(Modifier.fillMaxSize().pointerInput(close) { detectTapGestures { close() } }.windowInsetsPadding(WindowInsets.systemBars.union(bars)).imePadding()
             .padding(horizontal = 24.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
         // Taps on the panel itself stay here
-        Column(Modifier.widthIn(max = 460.dp).fillMaxWidth().heightIn(max = tallest).pointerInput(Unit) { detectTapGestures { } }.clip(CardShape).background(Raised).border(1.dp, Line, CardShape)) {
+        Column(Modifier.widthIn(max = 460.dp).fillMaxWidth().heightIn(max = tallest).pointerInput(Unit) { detectTapGestures { } }.then(if (LocalGlass.current) Modifier.glassPanel() else Modifier.clip(CardShape).background(Raised).border(1.dp, Line, CardShape))) {
             Text(title, Modifier.padding(horizontal = 18.dp, vertical = 16.dp), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             Box(Modifier.fillMaxWidth().height(2.dp).background(Color.White))
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(18.dp),
@@ -364,9 +375,10 @@ fun Panel(title: String, close: () -> Unit, buttons: List<Pair<String, (() -> Un
             if (buttons.isNotEmpty()) {
                 Rule()
                 Row(Modifier.height(IntrinsicSize.Min)) {
+                    val taps = remember { TapGuard() }
                     buttons.forEachIndexed { i, (label, action) ->
                         if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(Line))
-                        Text(label, Modifier.weight(1f).padding(4.dp).clip(SmallShape).clickable(enabled = action != null) { action?.invoke() }.padding(vertical = 13.dp, horizontal = 4.dp),
+                        Text(label, Modifier.weight(1f).padding(4.dp).clip(SmallShape).clickable(enabled = action != null) { if (taps.pass(label)) action?.invoke() }.padding(vertical = 13.dp, horizontal = 4.dp),
                             color = if (action == null) Color(0xFF6A6A75) else Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium,
                             textAlign = TextAlign.Center, maxLines = 1)
                     }

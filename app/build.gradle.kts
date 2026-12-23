@@ -15,6 +15,8 @@ android {
         targetSdk = 35
         versionCode = 14
         versionName = "0.7.0"
+        // Phones have been ARM for years, and x86_64 is for the emulator. Leaving out 32-bit Intel keeps the scanner from adding more than it has to.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     System.getenv("KEYSTORE_FILE")?.let { path ->
         signingConfigs.getByName("debug") {
@@ -44,6 +46,11 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
+    // The barcode scanner. ML Kit's model is part of the app, so scanning works offline and right after installing.
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
     testImplementation("junit:junit:4.13.2")
     // Android's own JSON classes are empty stubs in unit tests
     testImplementation("org.json:json:20240303")

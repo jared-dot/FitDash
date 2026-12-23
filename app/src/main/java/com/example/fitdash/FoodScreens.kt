@@ -51,6 +51,10 @@ fun Modifier.glassBackdrop(): Modifier = background(Bg).drawBehind {
 fun Modifier.glassCard(): Modifier = clip(GlassShape).background(Brush.verticalGradient(listOf(Color(0x1FFFFFFF), Color(0x0DFFFFFF))))
     .border(1.dp, Brush.verticalGradient(listOf(Color(0x4DFFFFFF), Color(0x14FFFFFF))), GlassShape)
 
+/** For dialogs: nearly solid, because nothing behind it is blurred, with the same bright edge. */
+fun Modifier.glassPanel(): Modifier = clip(GlassShape).background(Brush.verticalGradient(listOf(Color(0xFA2A2A34), Color(0xFA15151B))))
+    .border(1.dp, Brush.verticalGradient(listOf(Color(0x4DFFFFFF), Color(0x14FFFFFF))), GlassShape)
+
 fun sourceColor(s: FoodSource) = when (s) {
     FoodSource.LOCAL -> Pink; FoodSource.OFF -> Orange; FoodSource.USDA -> Green; FoodSource.FATSECRET -> Blue
     FoodSource.GEMINI, FoodSource.PHOTO, FoodSource.PASTE -> Violet; FoodSource.RECIPE -> Teal
@@ -97,10 +101,12 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, hasKey: Boolean, bac
     LaunchedEffect(Unit) { DraftPhotos.tidy(context) }
     val diary = { page = FoodPage.Diary }
     if (page != FoodPage.Diary) BackHandler(onBack = diary)
-    fun log(food: FoodItem, amount: Double, unit: FoodUnit, into: Meal) = scope.launch {
+    // A second tap right after the first is a slip, not a second helping
+    val taps = remember { TapGuard() }
+    fun log(food: FoodItem, amount: Double, unit: FoodUnit, into: Meal) { if (taps.pass(listOf(food.id, food.name, food.brand, into))) scope.launch {
         dao.logFood(food, amount, unit, iso, into, System.currentTimeMillis())
         toast(context, "Added to $into")
-    }
+    } }
     when (page) {
         FoodPage.Add -> { AddFoodScreen(dao, foods, recipes, hasKey, "Add Food", dayTitle(date), meal, { meal = it }, iso, { page = FoodPage.Scan }, { page = FoodPage.Paste }, diary) { f, a, u -> log(f, a, u, meal) }; return }
         FoodPage.Scan -> { ScanMealScreen(dao, iso, meal, hasKey, { page = FoodPage.Paste }, diary, diary); return }
@@ -118,10 +124,10 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, hasKey: Boolean, bac
     var menu by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<FoodLogEntry?>(null) }
     var copying by remember { mutableStateOf<Meal?>(null) }
-    fun copyFrom(from: List<FoodLogEntry>, into: Meal?, what: String) = scope.launch {
+    fun copyFrom(from: List<FoodLogEntry>, into: Meal?, what: String) { if (taps.pass(what)) scope.launch {
         if (from.isEmpty()) toast(context, "$what has no foods to copy")
         else { dao.log(copyEntries(from, iso, into, System.currentTimeMillis())); toast(context, "Copied ${from.size} ${if (from.size == 1) "food" else "foods"}") }
-    }
+    } }
     val before = date.minusDays(1).toString()
     Column(Modifier.fillMaxSize().glassBackdrop().systemBarsPadding().padding(horizontal = 14.dp)) {
         TopBar("Food Diary", back, "Back to dashboard") {
@@ -288,7 +294,7 @@ private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Rec
     var editing by remember { mutableStateOf<FoodItem?>(null) }
     var recipe by remember { mutableStateOf<Recipe?>(null) }
     var copying by remember { mutableStateOf(false) }
-    var coding by remember { mutableStateOf(false) }
+    var coding by rememberSaveable { mutableStateOf(false) }
     var meals by remember { mutableStateOf(false) }
     var estimating by remember { mutableStateOf(false) }
     var problem by remember(query) { mutableStateOf<String?>(null) }
@@ -296,6 +302,7 @@ private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Rec
     LaunchedEffect(query, foods.size) { if (query.isBlank()) results = null else FoodSources.search(context).search(query).collect { results = it } }
 
     recipe?.let { r -> RecipeScreen(dao, foods, hasKey, r) { recipe = null }; return }
+    if (coding) { BarcodeScannerScreen(foods, { coding = false }, { code -> coding = false; editing = blankFood("").copy(barcode = code) }) { coding = false; chosen = it }; return }
 
     fun quick(f: FoodItem) = f.usual.let { (a, u) -> pick(f, a, u) }
     fun estimate() {
@@ -326,7 +333,7 @@ private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Rec
         Row(verticalAlignment = Alignment.CenterVertically) {
             Entry(query, { query = it }, null, Modifier.weight(1f), placeholder = "Search for a food")
             if (query.isNotEmpty()) IconBtn(Ico.Close, "Clear search", Muted) { query = "" }
-            IconBtn(Ico.Barcode, "Scan barcode") { val s = barcodeScanner; if (s == null) coding = true else scope.launch { s.scan(context)?.let { query = it } } }
+            IconBtn(Ico.Barcode, "Scan barcode") { coding = true }
         }
         val tabs = FoodTab.entries.filter { it != FoodTab.Recipes || mealChanged != null }
         Segments(tabs.map { it.label }, tabs.indexOf(tab), Modifier.padding(vertical = 10.dp), compact = true) { tab = tabs[it] }
@@ -376,7 +383,6 @@ private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Rec
         FoodEditor(f, { editing = null }, if (f.id > 0) ({ scope.launch { dao.deleteFood(f) } }) else null) { done -> scope.launch { chosen = dao.keep(done.copy(mine = true)) } }
     }
     if (copying) CopyMealPanel(dao, date, meal, { copying = false }) { m -> scope.launch { dao.log(copyEntries(m, date, meal, System.currentTimeMillis())); toast(context, "Copied ${m.size} to $meal") } }
-    if (coding) BarcodePanel(foods, { coding = false }, { code -> editing = blankFood("").copy(barcode = code) }) { chosen = it }
 }
 
 private fun blankFood(name: String) = FoodItem(name = name, source = FoodSource.LOCAL, kcal = 0.0, protein = null, carbs = null, fat = null)
@@ -505,34 +511,6 @@ private fun FoodEditor(food: FoodItem, close: () -> Unit, delete: (() -> Unit)?,
     }
 }
 
-/** Looks a product up by the number under its barcode. The camera can take this over through `barcodeScanner`. */
-@Composable
-private fun BarcodePanel(foods: List<FoodItem>, close: () -> Unit, create: (String) -> Unit, found: (FoodItem) -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var code by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var missing by remember { mutableStateOf(false) }
-    val digits = code.filter { it.isDigit() }
-    Panel("Barcode", close, listOf("Cancel" to close, (if (busy) "Looking…" else "Look Up") to if (busy || digits.length < 8) null else ({
-        busy = true; message = null; missing = false
-        scope.launch {
-            try {
-                val f = FoodSources.search(context).barcode(digits, foods)
-                if (f != null) { found(f); close() } else { message = "No database has this barcode."; missing = true }
-            } catch (e: SourceProblem) {
-                message = if (e.state == SourceState.RateLimited) "Too many lookups in a minute. Wait a little and try again." else if (e.state == SourceState.Off) e.message else "Couldn't reach the food databases. Check your connection."
-            } finally { busy = false }
-        }
-    }))) {
-        Text("Type the number under the bars. Camera scanning isn't built in yet.", color = Muted, fontSize = 14.sp)
-        Entry(code, { code = it }, "Barcode number", keyboard = KeyboardType.Number)
-        message?.let { Text(it, color = Orange, fontSize = 14.sp) }
-        if (missing) QuietButton("Create a Food With It", Modifier.fillMaxWidth()) { create(digits); close() }
-    }
-}
-
 /** Builds a recipe from foods. The totals follow the ingredients. */
 @Composable
 private fun RecipeScreen(dao: FoodDao, foods: List<FoodItem>, hasKey: Boolean, recipe: Recipe, back: () -> Unit) {
@@ -541,6 +519,7 @@ private fun RecipeScreen(dao: FoodDao, foods: List<FoodItem>, hasKey: Boolean, r
     var servings by remember { mutableStateOf(fmt(recipe.saved.servings)) }
     val parts = remember { recipe.ingredients.toMutableStateList() }
     var picking by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     if (picking) {
         BackHandler { picking = false }
         AddFoodScreen(dao, foods, emptyList(), hasKey, "Add Ingredient", name.ifBlank { "New recipe" }, Meal.Dinner, null, LocalDate.now().toString(), {}, {}, { picking = false }) { f, a, u ->
@@ -579,7 +558,7 @@ private fun RecipeScreen(dao: FoodDao, foods: List<FoodItem>, hasKey: Boolean, r
         }
         Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Fact("Whole recipe", now.total.short()); Fact("Per serving", now.perServing.short(), Gold)
-            MainButton("Save Recipe", Modifier.fillMaxWidth(), enabled = name.isNotBlank() && count != null && parts.isNotEmpty()) { scope.launch { dao.saveRecipe(now.saved, now.ingredients); back() } }
+            MainButton("Save Recipe", Modifier.fillMaxWidth(), enabled = !saving && name.isNotBlank() && count != null && parts.isNotEmpty()) { saving = true; scope.launch { dao.saveRecipe(now.saved, now.ingredients); back() } }
         }
     }
 }

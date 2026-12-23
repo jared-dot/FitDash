@@ -258,10 +258,6 @@ object FoodSources {
         FoodSearchRepository({ q -> findSaved(q, database(app).food().foodsNow()) }, remotes(app)) }.also { repository = it }
 }
 
-/** Reads a barcode with the camera. Nothing is plugged in yet, so the barcode button asks for the number instead. */
-fun interface BarcodeScanner { suspend fun scan(c: Context): String? }
-var barcodeScanner: BarcodeScanner? = null
-
 // ---- Estimates for dishes no database has ----
 
 /** Reads Gemini's estimate of a dish. The numbers are for 100 g when it gave a weight, and otherwise for one serving. */

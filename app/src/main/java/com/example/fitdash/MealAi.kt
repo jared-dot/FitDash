@@ -111,36 +111,10 @@ data class MealItem(val key: Int, val name: String, val part: MealPart, val gram
     val odd get() = abs(macros.kcal - macros.fromMacros) > maxOf(40.0, macros.kcal * 0.3) || (grams > 0 && macros.kcal / grams > 9.1)
 }
 
-data class MealReading(val items: List<MealItem>, val meal: Meal? = null, val assumptions: String = "", val warnings: List<String> = emptyList())
-
-/** Why an answer couldn't be used, in words that can be shown and sent back to the AI. */
-class MealProblem(message: String) : IOException(message)
-
-/** The JSON object in an answer, without ``` fences or any words around it. */
-fun jsonIn(text: String): String {
-    val start = text.indexOf('{')
-    if (start < 0) throw MealProblem(if (text.isBlank()) "There's nothing here yet." else "There's no JSON in it. It should start with { and end with }.")
-    var depth = 0
-    var quoted = false
-    var i = start
-    while (i < text.length) {
-        val c = text[i]
-        if (quoted) { if (c == '\\') i++ else if (c == '"') quoted = false }
-        else when (c) { '"' -> quoted = true; '{', '[' -> depth++; '}', ']' -> if (--depth == 0) return text.substring(start, i + 1) }
-        i++
-    }
-    throw MealProblem("It stops partway, so the end is missing. Copy the whole answer.")
-}
+data class MealReading(val items: List<MealItem>, val meal: Meal? = null, val assumptions: String = "", val warnings: List<String> = emptyList(), val cutOff: Boolean = false)
 
 /** Reads an answer in the agreed form. Throws MealProblem rather than filling in anything that's missing. */
-fun readMeal(text: String): MealReading = readMealObject(mealObject(text))
-
-fun mealObject(text: String): JSONObject {
-    if ("meat|veg|sauce|other" in text) throw MealProblem("That's the prompt itself. Send it to your AI app with the photo, then copy the answer.")
-    // Some chat apps turn straight quotes into curly ones when copying
-    val body = jsonIn(if ('"' in text) text else text.replace('“', '"').replace('”', '"'))
-    return try { JSONObject(body) } catch (e: Exception) { throw MealProblem("The JSON has a mistake in it, such as a missing comma or quote.") }
-}
+fun readMeal(text: String): MealReading = mealObject(text).let { o -> readMealObject(o.optJSONArray("meals")?.takeIf { !o.has("items") && it.length() == 1 }?.optJSONObject(0) ?: o) }
 
 fun readMealObject(o: JSONObject): MealReading {
     val list = o.optJSONArray("items") ?: throw MealProblem("It has no \"items\" list.")
@@ -165,8 +139,10 @@ fun readMealObject(o: JSONObject): MealReading {
             // Only this app writes these two, for meals waiting to be checked
             basis = WeightBasis.entries.firstOrNull { it.name == x.optString("basis") }, typed = x.optBoolean("typed"))
     }
-    return MealReading(items, Meal.entries.firstOrNull { it.name.equals(o.optString("meal").trim(), ignoreCase = true) || it.name.dropLast(1).equals(o.optString("meal").trim(), ignoreCase = true) }, said)
+    return MealReading(items, Meal.entries.firstOrNull { it.name.equals(o.optString("meal").trim(), ignoreCase = true) || it.name.dropLast(1).equals(o.optString("meal").trim(), ignoreCase = true) }, said, if (o.optBoolean("cutOff")) listOf(CUT_OFF) else emptyList(), o.optBoolean("cutOff"))
 }
+
+const val CUT_OFF = "The answer stopped partway, so only the foods before that are here. Add what's missing."
 
 private fun partOf(text: String): MealPart = text.lowercase().let { t -> when {
     "meat" in t || "protein" in t || "fish" in t -> MealPart.MEAT
@@ -197,7 +173,7 @@ fun missingParts(items: List<MealItem>, weights: MealWeights): List<String> =
     weights.known.filter { (part, _) -> items.none { it.part == part } }.map { (part, g) -> "Your ${fmt(g)} g of ${part.said} isn't in the answer. Add it by hand, or try again." }
 
 /** The items in the same form an answer comes in, so a meal can be put aside and read again. */
-fun mealJson(items: List<MealItem>, assumptions: String): String = JSONObject().put("assumptions", assumptions).put("items", JSONArray(items.map { x ->
+fun mealJson(items: List<MealItem>, assumptions: String, cutOff: Boolean = false): String = JSONObject().put("assumptions", assumptions).put("cutOff", cutOff).put("items", JSONArray(items.map { x ->
     JSONObject().put("name", x.name).put("category", x.part.key).put("grams", x.grams).put("calories", x.macros.kcal).put("protein", x.macros.protein).put("carbs", x.macros.carbs).put("fat", x.macros.fat)
         .put("confidence", x.confidence.name.lowercase()).put("assumptions", x.assumptions).put("basis", x.basis?.name).put("typed", x.typed) })).toString()
 

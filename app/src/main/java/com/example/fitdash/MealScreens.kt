@@ -1,22 +1,23 @@
 package com.example.fitdash
 
-import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
-import androidx.activity.result.contract.ActivityResultContracts.TakePicture
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -29,11 +30,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
+import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -116,14 +118,13 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, hasKey: Boolean, past
     var saving by remember { mutableStateOf(false) }
     val image = remember(version) { MealPhoto.file(context).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap() }
     val leave = { MealScan.clear(); MealPhoto.clear(context); back() }
-    fun use(uri: android.net.Uri) = scope.launch {
+    fun use(uri: Uri) = scope.launch {
         try { MealPhoto.save(context, uri); MealScan.clear(); version++ } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(context, "That photo couldn't be used") }
     }
-    fun cameraUri() = FileProvider.getUriForFile(context, "${context.packageName}.files", MealPhoto.camera(context))
-    val camera = rememberLauncherForActivityResult(TakePicture()) { taken -> if (taken) use(cameraUri()) }
+    var shooting by rememberSaveable { mutableStateOf(false) }
     val gallery = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> if (uri != null) use(uri) }
-    val shoot = { try { camera.launch(cameraUri()) } catch (e: ActivityNotFoundException) { toast(context, "No camera app was found") } }
     val choose = { gallery.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+    if (shooting) { MealCameraScreen({ shooting = false }, { shooting = false; choose() }) { file -> shooting = false; use(Uri.fromFile(file)) }; return }
 
     MealScan.reading?.let { r ->
         ReviewMeal(r, FoodSource.PHOTO, slot, "Log to", fields.weights.reference, { MealScan.clear() }) { items, to, recipe -> dao.logMeal(mealEntries(items, FoodSource.PHOTO, date, to, System.currentTimeMillis()), recipe, mealIngredients(items)); leave() }
@@ -131,7 +132,7 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, hasKey: Boolean, past
     }
     BackHandler(onBack = leave)
     Column(Modifier.fillMaxSize().glassBackdrop().systemBarsPadding().imePadding().padding(horizontal = 14.dp)) {
-        TopBar("Scan Meal (AI)", leave, subtitle = "For ${dayTitle(java.time.LocalDate.parse(date)).replaceFirstChar { it.lowercase() }.takeIf { it in setOf("today", "yesterday", "tomorrow") } ?: dayTitle(java.time.LocalDate.parse(date))}")
+        TopBar("Scan Meal (AI)", leave, subtitle = dayTitle(LocalDate.parse(date)))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!hasKey) Column(Modifier.fillMaxWidth().glassCard().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("No API key needed: save the meal as a draft now, and estimate it later with any AI app. With a Gemini key in Settings, it can be analyzed right here.", color = Muted, fontSize = 14.sp)
@@ -140,7 +141,7 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, hasKey: Boolean, past
             Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (image != null) Image(image, "Your meal", Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QuietButton(if (image == null) "Take Photo" else "Retake", Modifier.weight(1f), icon = Ico.Camera, enabled = !MealScan.running, onClick = shoot)
+                    QuietButton(if (image == null) "Take Photo" else "Retake", Modifier.weight(1f), icon = Ico.Camera, enabled = !MealScan.running) { shooting = true }
                     QuietButton(if (image == null) "From Gallery" else "Change", Modifier.weight(1f), enabled = !MealScan.running, onClick = choose)
                 }
             }
@@ -213,20 +214,41 @@ fun PasteMealScreen(dao: FoodDao, date: String, meal: Meal, back: () -> Unit) {
     }
 }
 
-/** Where an AI's answer goes, with what's wrong with it and a prompt that asks the AI to fix that. */
+/** What was copied, as text. Some copy buttons only put formatted text or several pieces on the clipboard, so the fullest version is used. */
+private fun clipboardText(c: Context): String {
+    val clip = c.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return ""
+    val pieces = (0 until clip.itemCount).map { clip.getItemAt(it) }
+    val plain = pieces.joinToString("\n") { it.text?.toString() ?: "" }
+    val formatted = pieces.joinToString("\n") { p -> p.htmlText?.let { android.text.Html.fromHtml(it, android.text.Html.FROM_HTML_MODE_COMPACT).toString() } ?: "" }
+    return listOf(plain, formatted).maxBy { it.trim().length }.ifBlank { pieces.joinToString("\n") { it.coerceToText(c)?.toString().orEmpty() } }
+}
+
+/** Where an AI's answer goes. When it can't be read, this says why, shows what was really pasted, and offers to repair it here or to have the AI do it. */
 @Composable
 fun AnswerBox(answer: String, change: (String) -> Unit, problem: String?, setProblem: (String?) -> Unit, repair: (String) -> String, read: (String) -> Unit) {
     val context = LocalContext.current
+    var inspecting by remember { mutableStateOf(false) }
     QuietButton("Paste from Clipboard", Modifier.fillMaxWidth(), icon = Ico.Copy) {
-        val text = context.getSystemService(ClipboardManager::class.java)?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+        val text = clipboardText(context)
         if (text.isBlank()) setProblem("The clipboard is empty. Copy the AI's answer first.") else { change(text); read(text) }
     }
     // Above the box, because a long answer would push it off the screen
     if (problem != null) {
         Text(problem, color = Red, fontSize = 14.sp)
-        if (answer.isNotBlank()) QuietButton("Copy Repair Prompt", Modifier.fillMaxWidth()) { copyText(context, "FitDash repair prompt", repair(problem)); toast(context, "Copied. Send it in the same chat.") }
+        if (answer.isNotBlank()) {
+            Column(Modifier.fillMaxWidth().clip(SmallShape).background(Bg).border(1.dp, Line, SmallShape).clickable(onClickLabel = "Show all of it") { inspecting = true }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("Raw Clipboard: ${rawFacts(answer)}", color = Muted, fontSize = 12.sp)
+                Text(rawPreview(answer), color = Color.White, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = FontFamily.Monospace)
+            }
+            MainButton("Sanitize & Retry", Modifier.fillMaxWidth()) { try { sanitizeMeal(answer).let { change(it); read(it) } } catch (e: MealProblem) { setProblem(e.message) } }
+            QuietButton("Copy Repair Prompt", Modifier.fillMaxWidth()) { copyText(context, "FitDash repair prompt", repair(problem)); toast(context, "Copied. Send it in the same chat.") }
+        }
     }
     Entry(answer, { change(it); setProblem(null) }, "Paste AI Response", Modifier.fillMaxWidth().heightIn(min = 130.dp, max = 260.dp), singleLine = false)
+    if (inspecting) Panel("Raw Clipboard", { inspecting = false }) {
+        Text(rawFacts(answer), color = Muted, fontSize = 13.sp)
+        SelectionContainer { Text(rawMarked(answer), color = Color.White, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = FontFamily.Monospace) }
+    }
 }
 
 /** What the AI found, to check and correct. Nothing is logged until the button at the bottom, which starts with `action`. */

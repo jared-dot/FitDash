@@ -48,17 +48,18 @@ fun draftOf(date: String, meal: Meal, photo: String?, w: MealWeights, now: Long)
 fun MealDraft.parsed(reading: MealReading, from: FoodSource): MealDraft {
     check(status != DraftStatus.LOGGED) { "This meal is already in the diary" }
     val held = holdToScale(reading, weights)
-    return copy(status = DraftStatus.PARSED, answer = mealJson(held.items, held.assumptions), source = from, error = null)
+    return copy(status = DraftStatus.PARSED, answer = mealJson(held.items, held.assumptions, held.cutOff), source = from, error = null)
 }
 
 /** The estimate to check, or null while there's none. */
 fun MealDraft.reading(): MealReading? = if (status != DraftStatus.PARSED || answer == null) null else
-    try { readMeal(answer).let { it.copy(warnings = missingParts(it.items, weights)) } } catch (e: MealProblem) { null }
+    try { readMeal(answer).let { it.copy(warnings = it.warnings + missingParts(it.items, weights)) } } catch (e: MealProblem) { null }
 
 /** Keeps what you changed while checking. Half-typed rows that couldn't be read again are left as they were. */
 fun MealDraft.edited(items: List<MealItem>): MealDraft {
     if (status != DraftStatus.PARSED) return this
-    val text = mealJson(items, reading()?.assumptions.orEmpty())
+    val old = reading()
+    val text = mealJson(items, old?.assumptions.orEmpty(), old?.cutOff == true)
     return if (runCatching { readMeal(text) }.isSuccess) copy(answer = text) else this
 }
 
@@ -68,7 +69,7 @@ fun MealDraft.described(date: String, meal: Meal, w: MealWeights): MealDraft {
     val old = reading() ?: return next
     // The same weights leave your corrections alone
     val items = if (w.known == weights.known) withBasis(old.items, w) else holdToScale(old, w).items
-    return next.copy(answer = mealJson(items, old.assumptions))
+    return next.copy(answer = mealJson(items, old.assumptions, old.cutOff))
 }
 
 fun MealDraft.failed(why: String): MealDraft = if (status == DraftStatus.PENDING) copy(error = why) else this
@@ -120,7 +121,7 @@ class BatchAnswer(val readings: Map<Long, MealReading>, val problems: Map<Long, 
 
 fun readBatch(text: String, drafts: List<MealDraft>): BatchAnswer {
     val o = mealObject(text)
-    val list = o.optJSONArray("meals") ?: throw MealProblem("It has no \"meals\" list. For one meal, open that draft and paste it there.")
+    val list = o.optJSONArray("meals") ?: if (o.has("id")) JSONArray().put(o) else throw MealProblem("It has no \"meals\" list. For one meal, open that draft and paste it there.")
     val ids = drafts.map { it.id }.toSet()
     val readings = linkedMapOf<Long, MealReading>()
     val problems = linkedMapOf<Long, String>()
