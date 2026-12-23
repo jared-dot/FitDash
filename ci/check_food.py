@@ -284,6 +284,28 @@ def waste():
     alive('adjusting waste')
 
 
+def over():
+    """Smaller goals than what's been eaten, so every bar runs over."""
+    fresh()
+    tap('Settings')
+    fill_setting('Daily calories', '600')
+    fill_setting('Protein (g)', '30')
+    fresh()
+    tap('Nutrition')
+    time.sleep(1)
+    expect(shows('+16 g over') and shows('Over by'), f'the dashboard says how far over: {texts()}')
+    shot('39c_over_dashboard')
+    open_diary()
+    expect(find('167') and find('over') and not find('-167', False), f'the diary says over instead of left: {texts()}')
+    expect(find('+16 g over'), 'and so does a macro')
+    shot('39d_over_diary')
+    fresh()
+    tap('Settings')
+    fill_setting('Daily calories', '1700')
+    fill_setting('Protein (g)', '')
+    alive('over the goal')
+
+
 FOODS = "SELECT count(*) FROM nutrition_record_table WHERE client_record_id LIKE 'fitdash-food-%'"
 LIFTS = "SELECT client_record_id,title FROM exercise_session_record_table WHERE client_record_id LIKE 'fitdash-workout-%'"
 

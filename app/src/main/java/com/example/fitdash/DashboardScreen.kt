@@ -169,7 +169,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             MainButton("Open Food Diary", Modifier.fillMaxWidth(), onClick = go.food)
             val pending by remember { database(context).food().draftCount() }.collectAsState(0)
             if (pending > 0) Text(if (pending == 1) "1 meal is waiting for an estimate and isn't counted yet." else "$pending meals are waiting for an estimate and aren't counted yet.", color = Gold, fontSize = 13.sp)
-            GaugeWindow("Protein window", proteinGauge(d.protein, t.protein, d.kcal, t.kcal), Gold)
+            GaugeWindow("Protein window", proteinGauge(d.protein, t.protein, d.kcal, t.kcal), Gold, goal = GoalProgress(d.protein, t.protein))
             Macro("Carbs", d.carbs, t.carbs, Teal)
             Macro("Fat", d.fat, t.fat, Violet)
             Fact(if (room >= 0) "Calories left" else "Over by", "%,d kcal".format(kotlin.math.abs(room)), if (room >= 0) Color.White else kcalColor)
@@ -357,8 +357,12 @@ private fun WeekDots(values: List<Int>, goal: Int) {
 private fun Macro(label: String, grams: Int, goal: Int, color: Color) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.width(60.dp), color = Muted, fontSize = 14.sp)
-        Bar(grams / goal.toFloat(), color, Modifier.weight(1f).height(6.dp))
-        Text("$grams / $goal g", Modifier.width(98.dp), color = Color.White, fontSize = 14.sp, textAlign = TextAlign.End)
+        val p = GoalProgress(grams, goal)
+        GoalBar(p, color, modifier = Modifier.weight(1f).height(7.dp), track = Track)
+        Column(Modifier.width(98.dp), horizontalAlignment = Alignment.End) {
+            Text("$grams / $goal g", color = Color.White, fontSize = 14.sp)
+            p.overText("g")?.let { Text(it, color = Orange, fontSize = 12.sp, fontWeight = FontWeight.Medium) }
+        }
     }
 }
 

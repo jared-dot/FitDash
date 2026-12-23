@@ -35,7 +35,6 @@ import kotlinx.coroutines.launch
 import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalTime
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val GlassShape = RoundedCornerShape(20.dp)
@@ -179,7 +178,7 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, ba
 @Composable
 private fun TotalsCard(day: DayNutrition, reported: Macros?, t: Targets, live: Boolean, pending: Int) {
     val m = day.macros
-    val left = t.kcal - m.kcal.roundToInt()
+    val energy = GoalProgress(m.kcal, t.kcal)
     val other = if (live) "Health Connect" else "Sample data"
     Column(Modifier.fillMaxWidth().glassCard().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -189,9 +188,9 @@ private fun TotalsCard(day: DayNutrition, reported: Macros?, t: Targets, live: B
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Sum("%,d".format(t.kcal), "Goal", Color.White); Text("−", color = Muted, fontSize = 18.sp)
             Sum(kcalText(m.kcal), "Food", Color.White); Text("=", color = Muted, fontSize = 18.sp)
-            Sum("%,d".format(abs(left)), if (left >= 0) "Left" else "Over", if (left >= 0) Green else if (m.kcal > t.kcal * 1.1) Red else Orange)
+            if (energy.isOver) Sum("%,d".format(energy.over), "over", overColor(energy), overColor(energy)) else Sum("%,d".format(energy.left), "Left", Green)
         }
-        Bar((m.kcal / t.kcal).toFloat(), if (left >= 0) Gold else if (m.kcal > t.kcal * 1.1) Red else Orange, track = WindowTrack)
+        GoalBar(energy, Gold, overColor(energy))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MacroColumn("Protein", m.protein, t.protein, Pink, Modifier.weight(1f)); MacroColumn("Carbs", m.carbs, t.carbs, Teal, Modifier.weight(1f)); MacroColumn("Fat", m.fat, t.fat, Violet, Modifier.weight(1f))
         }
@@ -203,16 +202,19 @@ private fun TotalsCard(day: DayNutrition, reported: Macros?, t: Targets, live: B
 }
 
 @Composable
-private fun Sum(value: String, label: String, color: Color) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun Sum(value: String, label: String, color: Color, labelColor: Color = Muted) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
     Text(value, color = color, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
-    Text(label, color = Muted, fontSize = 12.sp)
+    Text(label, color = labelColor, fontSize = 12.sp)
 }
 
 @Composable
 private fun MacroColumn(label: String, grams: Double, goal: Int, color: Color, modifier: Modifier) = Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
     Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     Text("${grams.roundToInt()} / $goal g", color = Color.White, fontSize = 13.sp, maxLines = 1)
-    Bar((grams / goal).toFloat(), color, Modifier.fillMaxWidth().height(6.dp), WindowTrack)
+    val p = GoalProgress(grams, goal)
+    GoalBar(p, color, modifier = Modifier.fillMaxWidth().height(7.dp))
+    // Below the bar, so the three bars stay level when only one of them is over
+    p.overText("g")?.let { Text(it, color = Orange, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

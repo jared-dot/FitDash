@@ -675,7 +675,7 @@ class StatsTest {
     @Test fun `protein and weight windows`() {
         assertEquals("100 of 128 g. 280 kcal left to fit it in.", proteinGauge(100, 128, 1420, 1700).note)
         assertEquals(1, proteinGauge(20, 128, 1420, 1700).level)
-        assertEquals("Done", proteinGauge(130, 128, 1420, 1700).value)
+        assertEquals("Done", proteinGauge(128, 128, 1420, 1700).value)
         assertEquals("Nothing logged yet today.", proteinGauge(0, 128, 0, 1700).note)
         val points = listOf(Point(tuesday.minusDays(40), 190.0), Point(tuesday.minusDays(10), 176.0), Point(tuesday.minusDays(5), 172.0), Point(tuesday, 173.0))
         assertEquals(WeightRange(172.0, 176.0, 0.25f), weightRange(points, tuesday))

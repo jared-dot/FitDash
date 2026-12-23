@@ -158,6 +158,20 @@ def fill_in_below(label, text):
     fill_in(label, text)
 
 
+def fill_setting(label, text):
+    """Fills a number in Settings, where the label is above the field instead of on it."""
+    shows(label)
+    sh('input swipe 540 1400 540 1100 300')
+    time.sleep(0.8)
+    boxes = [x for x in nodes() if 'EditText' in x[4]]
+    for i, box in enumerate(boxes):
+        if box[1] == label:
+            fill(i, text)
+            back()
+            return
+    fail(f'no setting called "{label}": {[x[:2] for x in boxes]}')
+
+
 def type_in(label, text):
     """For long text with quotes and brackets, such as JSON. It mustn't contain an apostrophe."""
     spot = find(label)
