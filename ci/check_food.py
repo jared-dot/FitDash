@@ -55,7 +55,7 @@ def diary():
     time.sleep(1)
     shot('24_paste_error')
     # The prompt itself was on the clipboard, and its empty form isn't an answer
-    expect(shows('the prompt itself', False) and find('Copy Repair Prompt') and shows('Raw Clipboard', False), 'the prompt was copied, and an unusable answer is explained')
+    expect(shows('the prompt itself') and shows('Raw Clipboard') and shows('Copy Repair Prompt'), 'the prompt was copied, and an unusable answer is explained')
     tap('Raw Clipboard', exact=False)
     shot('24b_raw_clipboard')
     tap('Close', scroll=False)

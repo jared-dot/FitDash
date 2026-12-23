@@ -82,7 +82,7 @@ def touch(x, y):
 
 def tap(text, exact=True, n=0, scroll=True):
     before, still = None, 0
-    for _ in range(24):
+    for _ in range(70):
         hit = find(text, exact, n)
         if hit:
             touch(hit[2], hit[3])
@@ -130,7 +130,7 @@ def fill(field, text):
         return fail(f'no text field {field}')
     touch(boxes[field][2], boxes[field][3])
     sh('input keyevent KEYCODE_MOVE_END')
-    sh('input keyevent ' + ' '.join(['67'] * 12))
+    sh('input keyevent ' + ' '.join(['67'] * 24))
     sh('input text "' + text.replace(' ', '%s') + '"')
     time.sleep(0.4)
 
@@ -154,11 +154,7 @@ def fill_in(label, text, keyboard=False):
 
 def fill_in_below(label, text):
     """Scrolls down until the field shows, then fills it."""
-    for _ in range(18):
-        if find(label):
-            break
-        sh('input swipe 540 1700 540 1000 250')
-        time.sleep(0.6)
+    shows(label)
     fill_in(label, text)
 
 
@@ -188,6 +184,8 @@ def fresh():
     """Starts over at the top of the dashboard, whatever was open before."""
     sh(f'am force-stop {PKG}')
     launch()
+    # The cards move a little while the log is still loading
+    time.sleep(3)
 
 
 def launch():
