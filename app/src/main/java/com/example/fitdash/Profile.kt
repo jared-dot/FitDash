@@ -34,7 +34,14 @@ import java.io.File
 
 fun prefs(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
-fun displayName(c: Context): String = prefs(c).getString("name", null)?.trim().orEmpty().ifEmpty { "Jared" }
+/** What you've typed in, or nothing. There's no built-in name, so a copy shared with a friend never shows someone else's. */
+fun displayName(c: Context): String = cleanName(prefs(c).getString("name", null))
+fun saveDisplayName(c: Context, typed: String) = prefs(c).edit().apply { if (typed.isBlank()) remove("name") else putString("name", typed) }.apply()
+
+fun cleanName(saved: String?): String = saved?.trim().orEmpty().take(40)
+
+/** The dashboard's headline: your name, or the time of day when there isn't one. */
+fun headline(name: String, hour: Int): String = cleanName(name).ifEmpty { if (hour in 5..11) "Good morning" else if (hour in 12..16) "Good afternoon" else "Good evening" }
 
 /** The profile photo is copied into app storage as a 512 px square, so it keeps working if the original is deleted. */
 object Photo {
@@ -75,7 +82,8 @@ fun Avatar(name: String, size: Dp, modifier: Modifier = Modifier) {
     val image = remember(Photo.version) { Photo.file(context).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap() }
     Box(modifier.size(size).clip(CircleShape).background(Color(0xFFE8E4DC)).border(androidx.compose.ui.unit.Dp(1f), Line, CircleShape), contentAlignment = Alignment.Center) {
         if (image != null) Image(image, "Profile photo", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Text(name.take(1).uppercase(), color = Bg, fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.Bold)
+        else if (name.isBlank()) Icon24(Ico.Person, null, Bg, size * 0.56f)
+        else Text(name.trim().take(1).uppercase(), color = Bg, fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.Bold)
     }
 }
 

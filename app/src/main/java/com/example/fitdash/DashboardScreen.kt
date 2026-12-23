@@ -50,7 +50,7 @@ fun ago(then: Long, now: Long): String {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<BodyEntry>, me: Me, bodySync: BodySync?, d: Day, t: Targets, status: Pair<String, Color>,
-    insights: Map<Mode, Insight>, hasKey: Boolean, cardio: Boolean, analyze: (Mode) -> String?, sync: Sync, changed: () -> Unit, jump: Int?, landed: () -> Unit, go: Go) {
+    insights: Map<Mode, Insight>, hasKey: Boolean, cardio: Boolean, log: CoachLog, analyze: (Mode) -> String?, sync: Sync, changed: () -> Unit, jump: Int?, landed: () -> Unit, go: Go) {
     val context = LocalContext.current
     val today = LocalDate.now()
     var open by rememberSaveable { mutableIntStateOf(0) }
@@ -82,7 +82,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(name, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(headline(name, minute / 60), color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(status.first, color = status.second, fontSize = 16.sp)
                 // Reading `minute` keeps "3 min ago" current
                 if (sync.live) Text(when {
@@ -98,7 +98,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
         }
         UpdateBanner()
         CoachCard(insights, hasKey, { if (it == Mode.Today) todayFacts(d, t) else trainingFacts(sets, t.gym, today) }, today, analyze, go.settings) { question, withBody ->
-            chatPrompt(question, d, t, sets, if (withBody) b else null, today, sync.live, minute, me.takeIf { withBody }, s)
+            chatPrompt(question, d, t, sets, if (withBody) b else null, today, sync.live, minute, me.takeIf { withBody }, s, log)
         }
 
         SectionBar("Fitness")
@@ -162,17 +162,14 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
 
         SectionBar("Body & Nutrition")
         val ratio = d.kcal / t.kcal.toFloat()
-        val kcalColor = if (ratio > 1.1f) Red else if (ratio > 1f) Orange else Gold
         val room = t.kcal - d.kcal
         StatCard("Nutrition", "%,d / %,d kcal".format(d.kcal, t.kcal), if (d.logStreak == 0) "No logging streak" else "${d.logStreak}-day logging streak",
             Gold, 4f * ratio, Glyph.Flame, nutritionFlag(d, t, minute), open == 3, spots[3], { toggle(3) }) {
-            MainButton("Open Food Diary", Modifier.fillMaxWidth(), onClick = go.food)
             val pending by remember { database(context).food().draftCount() }.collectAsState(0)
-            if (pending > 0) Text(if (pending == 1) "1 meal is waiting for an estimate and isn't counted yet." else "$pending meals are waiting for an estimate and aren't counted yet.", color = Gold, fontSize = 13.sp)
-            GaugeWindow("Protein window", proteinGauge(d.protein, t.protein, d.kcal, t.kcal), Gold)
+            GaugeWindow("Protein window", proteinGauge(d.protein, t.protein, d.kcal, t.kcal), Gold, goal = GoalProgress(d.protein, t.protein))
             Macro("Carbs", d.carbs, t.carbs, Teal)
             Macro("Fat", d.fat, t.fat, Violet)
-            Fact(if (room >= 0) "Calories left" else "Over by", "%,d kcal".format(kotlin.math.abs(room)), if (room >= 0) Color.White else kcalColor)
+            Fact(if (room >= 0) "Calories left" else "Over by", "%,d kcal".format(kotlin.math.abs(room)), if (room >= 0) Color.White else Gold)
             Fact("7-day average", d.avgKcal?.let { "%,d kcal".format(it) } ?: "No data")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Today's source", Modifier.weight(1f), color = Muted, fontSize = 14.sp)
@@ -183,6 +180,9 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
                 Text(if (d.food == null) "Using MyFitnessPal as well? There, tap More, Apps & Devices, Health Connect, then Connect and allow everything."
                     else "Missing something? In MyFitnessPal, tap More, then Sync at the bottom. It decides when to share, and FitDash picks it up from there.", color = Muted, fontSize = 13.sp)
             }
+            if (pending > 0) Text(if (pending == 1) "1 meal is waiting for an estimate and isn't counted yet." else "$pending meals are waiting for an estimate and aren't counted yet.", color = Gold, fontSize = 13.sp)
+            // Last, like the main button of every other card
+            MainButton("Open Food Diary", Modifier.fillMaxWidth(), onClick = go.food)
         }
         val fatLine = b.fat?.let {
             val old = daysBetween(it.date, today) > 14
@@ -239,7 +239,7 @@ fun AppLaunchers() {
     }
 }
 
-private fun days(n: Int) = if (n == 1) "1 day" else "$n days"
+fun days(n: Int) = if (n == 1) "1 day" else "$n days"
 
 /** One line until it's opened: an Analyze button and a chevron. The status is already under the name above. */
 @Composable
@@ -328,7 +328,7 @@ private fun CopyPromptPanel(prompt: (String, Boolean) -> String, close: () -> Un
     })) {
         Entry(question, { question = it }, "Your question (optional)", singleLine = false)
         CheckRow("Include weight and body fat", withBody) { withBody = it }
-        Text("Copies your question with your recent workouts, averages, goals and today's numbers. It works without a Gemini key, and nothing is sent until you paste it somewhere.",
+        Text("Copies your question with today's foods, your last 7 days, walks, workouts, sleep and goals. It works without a Gemini key, and nothing is sent until you paste it somewhere.",
             color = Muted, fontSize = 13.sp)
     }
 }
@@ -357,8 +357,12 @@ private fun WeekDots(values: List<Int>, goal: Int) {
 private fun Macro(label: String, grams: Int, goal: Int, color: Color) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.width(60.dp), color = Muted, fontSize = 14.sp)
-        Bar(grams / goal.toFloat(), color, Modifier.weight(1f).height(6.dp))
-        Text("$grams / $goal g", Modifier.width(98.dp), color = Color.White, fontSize = 14.sp, textAlign = TextAlign.End)
+        val p = GoalProgress(grams, goal)
+        GoalBar(p, color, modifier = Modifier.weight(1f).height(7.dp), track = Track)
+        Column(Modifier.width(98.dp), horizontalAlignment = Alignment.End) {
+            Text("$grams / $goal g", color = Color.White, fontSize = 14.sp)
+            p.overText("g")?.let { Text(it, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+        }
     }
 }
 
@@ -383,7 +387,7 @@ private fun StatCard(
                 }
             }
             // The title keeps the card's own color, and the ring carries the warning
-            SegmentedRing(progress, if (flag == null) accent else levelColor(flag.level, accent), glyph, title, alert = flag != null, segments = segments)
+            SegmentedRing(progress, if (flag == null) accent else levelColor(flag.level, accent), glyph, title, mark = flag?.mark, segments = segments)
         }
         always()
         AnimatedVisibility(selected) {

@@ -49,6 +49,9 @@ def dashboard():
         if card == 'Nutrition':
             expect(shows("Today's source") and shows('7-day average', False), 'Nutrition ends with the average and where the numbers are from')
             expect(not find('Open MyFitnessPal'), 'Nutrition has no button to another app')
+            shows('Open Food Diary')
+            source, button = find("Today's source"), find('Open Food Diary')
+            expect(source and button and button[3] > source[3], 'its button is at the bottom, as on the other cards')
         shot(f'03_card_{i}_{card.lower()}')
         alive(card)
 
@@ -187,6 +190,8 @@ def settings():
     sh(f'am force-stop {PKG}')
     launch()
     tap('Settings')
+    expect(shows('Active day starts') and shows('7:00 am') and shows('Smart Pace Warnings'), 'the active day can be set')
+    shot('08_pace_settings')
     tap('Target bedtime')
     shot('09_time_picker')
     tap('Save', scroll=False)
@@ -273,10 +278,11 @@ if __name__ == '__main__':
         skip_setup()
     # Split up, so each part is done within a quarter of an hour
     parts = {'app': (seed, dashboard, strength, history, profile, settings, widgets, reminder),
-             'food': (seed, check_food.diary, check_food.repair, check_food.drafts, check_food.references),
+             'food': (seed, check_food.diary, check_food.waste, check_food.over, check_food.repair),
+             'meals': (seed, check_food.diary, check_food.drafts, check_food.references, check_food.again),
              'data': (seed, check_food.diary, check_food.scanner, check_food.sharing, check_food.imports),
              'setup': (check_setup.guide,)}
-    for part in parts[sys.argv[2]] if len(sys.argv) > 2 else dict.fromkeys(sum((parts[p] for p in ('app', 'food', 'data')), ())):
+    for part in parts[sys.argv[2]] if len(sys.argv) > 2 else dict.fromkeys(sum((parts[p] for p in ('app', 'food', 'meals', 'data')), ())):
         try:
             part()
         except Exception:

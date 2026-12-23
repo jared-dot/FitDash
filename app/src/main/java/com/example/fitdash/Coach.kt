@@ -72,7 +72,7 @@ private fun setsLine(day: List<SetEntry>) = sessions(day).joinToString("; ") { s
 }
 
 /** Only today against today's goals, plus tonight's bedtime. Nothing about earlier days goes in, so nothing about them comes back. */
-fun todaySummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, now: Int, body: BodyStats?, me: Me): String = buildString {
+fun todaySummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, now: Int, body: BodyStats?, me: Me, log: CoachLog? = null): String = buildString {
     val sets = all.filter { it.date == today.toString() }
     val done = sets.filter { it.done && it.reps > 0 }
     val planned = sets.filter { !it.done }
@@ -106,12 +106,13 @@ fun todaySummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, now:
     })
     append("loggedToday: ${setsLine(done).ifEmpty { "nothing" }}")
     if (planned.isNotEmpty()) append("\nplannedToday: ${planned.map { plainName(it.exercise) }.distinct().joinToString()}")
+    if (log != null) { append("\n\n" + foodLogText(log, d, t)); append("\n\n" + movementText(d, t, all, today, now, log)) }
     append("\n\n" + pendingCall(d, t, body, me))
 }
 
 /** The week behind the Week insight and the copied prompt. This text, plus the rules below, is all that gets sent. */
 fun weekSummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, body: BodyStats? = null, now: Int? = null,
-    me: Me? = null, level: Strength? = null): String {
+    me: Me? = null, level: Strength? = null, log: CoachLog? = null): String {
     val sets = all.filter { it.done && it.reps > 0 && it.date <= today.toString() }
     val monday = startOfWeek(today)
     val from = today.minusDays(6)
@@ -136,7 +137,7 @@ fun weekSummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, body:
         }
     fun gap(label: String, average: Int?, goal: Int, today: Int) = "$label: " + (average?.let {
         "average $it g of $goal g goal (${if (it >= goal) "${it - goal} g over" else "${goal - it} g short"})" } ?: "no data") + ", today so far $today g"
-    val flags = now?.let { listOfNotNull(strengthFlag(all, t.gym, today), stepsFlag(d, t, it), sleepFlag(d, t), nutritionFlag(d, t, it), body?.let { b -> weightFlag(b, t.goalWeight) }) }
+    val flags = now?.let { listOfNotNull(strengthFlag(all, t.gym, today), stepsFlag(d, t, it)?.takeUnless { f -> f.calm }, sleepFlag(d, t), nutritionFlag(d, t, it), body?.let { b -> weightFlag(b, t.goalWeight) }) }
 
     return buildString {
         appendLine("today: $today (${today.dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }})")
@@ -194,15 +195,16 @@ fun weekSummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, body:
         appendLine(gap("protein", d.avgProtein, t.protein, d.protein))
         appendLine(gap("carbs", d.avgCarbs, t.carbs, d.carbs))
         append(gap("fat", d.avgFat, t.fat, d.fat))
+        if (log != null) { append("\n\n" + weekByDayText(d, t, body, today)); append("\n\n" + foodLogText(log, d, t)); append("\n\n" + movementText(d, t, sets, today, now, log)) }
         if (me != null) append("\n\n" + callSummary(d, t, body, me))
     }
 }
 
 /** The last few workouts, set by set, newest first. */
-fun recentWorkouts(all: List<SetEntry>, today: LocalDate, count: Int = 6): String {
+fun recentWorkouts(all: List<SetEntry>, today: LocalDate, count: Int = 6, minutes: Map<String, Int> = emptyMap()): String {
     val sets = all.filter { it.done && it.reps > 0 && it.date <= today.toString() }
     return sets.groupBy { it.date }.toList().sortedByDescending { it.first }.take(count).joinToString("\n") { (date, day) ->
-        "$date: " + sessions(day).joinToString("; ") { s ->
+        "$date" + (minutes[date]?.let { " (${duration(it)})" } ?: "") + ": " + sessions(day).joinToString("; ") { s ->
             plainName(s.name) + (if (s.role == SessionRole.SECONDARY) " (secondary) " else " ") + s.sets.joinToString(", ") { "${fmt(it.weight)}x${it.reps}" + if (it.notes.isBlank()) "" else " (${it.notes})" }
         }
     }.ifEmpty { "none" }
@@ -210,24 +212,36 @@ fun recentWorkouts(all: List<SetEntry>, today: LocalDate, count: Int = 6): Strin
 
 /** A complete question for any AI chat. Copied to the clipboard, never sent by the app. */
 fun chatPrompt(question: String, d: Day, t: Targets, sets: List<SetEntry>, body: BodyStats?, today: LocalDate, live: Boolean, now: Int? = null,
-    me: Me? = null, level: Strength? = null): String = buildString {
+    me: Me? = null, level: Strength? = null, log: CoachLog = CoachLog()): String = buildString {
     appendLine("You're my strength, recovery and nutrition coach. Answer my question using the data from my fitness tracker below.")
     appendLine()
     appendLine("MY QUESTION")
     appendLine(question.ifBlank { "[type your question here]" })
+    appendLine()
+    appendLine("WHAT I WANT BACK")
+    appendLine("- Answer my question first. Then give me 2 or 3 things to do today, each tied to something I actually logged, with its number.")
+    appendLine("- If I have calories left, say what to eat next: real foods with amounts in grams and roughly what they add, so I reach my protein without going over on calories, carbs or fat.")
+    appendLine("- If I'm over a goal, tell me how to round off the day. Don't tell me to skip meals or make up for it.")
+    appendLine("- Keep it short and specific. Skip general advice that would fit anyone.")
     appendLine()
     appendLine("HOW TO READ THE DATA")
     appendLine("- \"This week\" means startOfWeek..today. Earlier workouts were last week or before.")
     appendLine("- \"no data\" means not recorded, not zero. Weights are in lbs, and sets are weight x reps.")
     if (me != null) appendLine("- DEXA scans are the ground truth for body composition. Scale body fat is only an estimate.")
     appendLine("- Use only these numbers. If you need something that isn't here, ask me.")
-    if (!live) appendLine("- Steps, sleep and nutrition are sample data, so don't draw conclusions from them.")
+    if (!live) appendLine("- ${if (log.foods.isEmpty()) "Steps, sleep and nutrition" else "Steps, sleep and earlier days' nutrition"} are sample data, so don't draw conclusions from them.")
     appendLine()
-    appendLine("SUMMARY")
+    appendLine(foodLogText(log, d, t))
+    appendLine()
+    appendLine(weekByDayText(d, t, body, today))
+    appendLine()
+    appendLine(movementText(d, t, sets, today, now, log))
+    appendLine()
+    appendLine("BACKGROUND AND AVERAGES")
     appendLine(weekSummary(d, t, sets, today, body, now, me, level))
     appendLine()
     appendLine("RECENT WORKOUTS")
-    append(recentWorkouts(sets, today))
+    append(recentWorkouts(sets, today, minutes = log.minutes))
 }
 
 object Coach {
@@ -248,6 +262,7 @@ Never suggest skipping meals, crash dieting, making up for food eaten or eating 
 This is the TODAY check-in. Talk only about today and tonight, and what can still be done before bed.
 on_track: 1 bullet on something already going well today, with its number.
 fixes: 1 or 2 small wins I can start right now, each with the exact amount left and one concrete way to get it, such as a specific food for the protein left, a walk of a given length, the next exercise, or when to start winding down for the target bedtime.
+The food log lists what I ate, item by item. Use it: build on what's there, and suggest food that fits what's left of calories, protein, carbs and fat together. If I'm over on something, just steer the rest of the day.
 Be encouraging. Never mention missed workouts, earlier days, weekly averages, sleep debt or broken streaks, and never make me feel behind.
 Never suggest changing the daily calorie target, and never react to a single day's weigh-in. Only if pendingCalorieAdjustment isn't "none", you may add half a sentence that the weekly trend points to a change worth checking in Week. Keep the focus on the calories and protein left today.
 Check timeNow: suggest only what fits in the time left. On a rest day, don't push a workout. If calories are over the goal, don't tell me to make up for it.
@@ -257,6 +272,7 @@ If nothing is logged yet, treat it as a fresh start, not a failure."""
 This is the WEEK check-in. Look at strength, steps, sleep, nutrition and body together, find the trends, and set up the week ahead.
 on_track: 1 or 2 bullets on what's going well, with the number that shows it. Use an empty list if nothing is.
 fixes: 1 or 2 practical adjustments for the coming week, the biggest lever first. Each names the gap with its number, then one concrete change.
+When food is the gap, use the last 7 days and today's food log to name the actual foods or days behind it.
 Where two problems feed each other, such as short sleep and a stalled lift, say so in one bullet instead of two.
 - "This week" means startOfWeek..today and nothing else. If workoutsThisWeek is 0, never say or imply there was a workout this week.
 - For anything before startOfWeek, say "last week" or how many days ago it was, using daysSinceLastWorkout. Only mention workouts on the dates listed.

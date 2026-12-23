@@ -72,6 +72,8 @@ abstract class GlassWidget : AppWidgetProvider() {
 class WidgetWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val c = applicationContext
+        // Meal photos only last for the day, even if the app isn't opened on the next one
+        runCatching { DraftPhotos.tidy(c) }
         try {
             if (prefs(c).getBoolean("live", false) && Health.inBackground(c)) {
                 val dao = database(c).sets()
@@ -195,7 +197,7 @@ object Widgets {
             val room = this.size.width * .075f
             inset(room) {
                 glow(s.progress, color)
-                ring(s.progress, color, glyphs[kind], s.flag != null, if (s.flag != null) color else ink, ink.copy(alpha = if (dark) .16f else .13f), null)
+                ring(s.progress, color, glyphs[kind], s.flag?.mark, if (s.flag != null) color else ink, ink.copy(alpha = if (dark) .16f else .13f), null)
             }
         }
 

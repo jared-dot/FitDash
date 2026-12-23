@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <files-path name="drafts" path="drafts/" />
+    <cache-path name="meal" path="meal/" />
     <cache-path name="updates" path="updates/" />
 </paths>

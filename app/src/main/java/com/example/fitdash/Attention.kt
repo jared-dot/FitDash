@@ -14,8 +14,14 @@ import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import kotlin.math.ceil
 
-/** A short callout for a card that needs attention. `level` 1 is a nudge, 2 is a warning. */
-data class Flag(val label: String, val level: Int)
+/** A short callout for a card that needs attention. `level` 1 is a nudge, 2 is a warning. A `calm` one only says how things are, with no mark on the ring. */
+data class Flag(val label: String, val level: Int, val calm: Boolean = false)
+
+/** What the badge on a ring shows. Only red ones look like an alarm. Orange is a heads-up: a clock for what's still to do, or a trend line for a direction. */
+enum class Mark { ALARM, CLOCK, TREND }
+
+private val directions = setOf("Off Trend", "Over Target", "Sleep Debt")
+val Flag.mark: Mark? get() = if (calm) null else if (level >= 2) Mark.ALARM else if (label in directions) Mark.TREND else Mark.CLOCK
 
 fun levelColor(level: Int, accent: Color) = if (level >= 2) Red else if (level == 1) Orange else accent
 
@@ -33,24 +39,6 @@ fun strengthFlag(sets: List<SetEntry>, goal: Int, today: LocalDate): Flag? {
         toGo > left -> Flag("Off Pace", 1)
         else -> null
     }
-}
-
-/** 0 on pace, 1 well behind (20 points under pace, or less than half of it), 2 when walking the rest (about 100 steps a minute) no longer fits before bed or midnight. */
-fun stepLevel(steps: Int, goal: Int, wake: Int?, bed: Int?, now: Int): Int {
-    if (steps >= goal) return 0
-    val start = wake ?: (7 * 60)
-    val end = if (bed == null) 22 * 60 else if (bed > start) bed else 1440
-    val span = (end - start).coerceAtLeast(60)
-    val left = (end - now).coerceIn(0, span)
-    val passed = 1f - left / span.toFloat()
-    val done = steps / goal.toFloat()
-    val behind = done < passed - 0.2f || (passed > 0.2f && done < passed / 2)
-    return if (ceil((goal - steps) / 100.0) > left) 2 else if (behind) 1 else 0
-}
-
-fun stepsFlag(d: Day, t: Targets, now: Int): Flag? {
-    if (d.steps == 0 && d.stepDays.none { it > 0 }) return null
-    return stepLevel(d.steps, t.steps, t.wakeTarget ?: d.wake, t.bedTarget ?: d.bed, now).takeIf { it > 0 }?.let { Flag("Behind Pace", it) }
 }
 
 fun sleepFlag(d: Day, t: Targets): Flag? {
@@ -83,10 +71,10 @@ fun weightFlag(b: BodyStats, goal: Double?): Flag? {
 
 @Composable
 fun Callout(flag: Flag) {
-    val color = levelColor(flag.level, Orange)
+    val color = if (flag.calm) Blue else levelColor(flag.level, Orange)
     Row(Modifier.background(color.copy(alpha = 0.16f), RoundedCornerShape(6.dp)).padding(start = 6.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        Icon24(Ico.Alert, null, color, 15.dp)
+        Icon24(when (flag.mark) { Mark.ALARM -> Ico.Alert; Mark.TREND -> Ico.Trend; else -> Ico.Clock }, null, color, 15.dp)
         Text(flag.label, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }

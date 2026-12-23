@@ -245,13 +245,105 @@ def references():
     expect(sql('SELECT name,basis,confidence FROM FoodLogEntry ORDER BY id DESC LIMIT 2') == 'Bok Choy|REFERENCE_ESTIMATE|Medium\nPork Adobo|REFERENCE_ESTIMATE|Medium', 'the diary keeps how it was measured')
     expect(shows('Ref Est.') and shows('Medium confidence'), 'and shows it')
     shot('30e_reference_diary')
+    # The scale turned up after all
+    kept = sql("SELECT id FROM FoodLogEntry WHERE basis='REFERENCE_ESTIMATE' AND name='Pork Adobo'")
+    calories = float(sql(f'SELECT kcal/grams FROM FoodLogEntry WHERE id={kept}'))
+    hits = [x for x in nodes() if x[0] == 'Pork Adobo']
+    touch(hits[-1][2], hits[-1][3])
+    fill(0, '180')
+    back()
+    expect(shows('Weighed on a scale') and shows('Was ', False), 'typing in grams says it was weighed, and shows the old numbers')
+    shot('30f_update_weight')
+    tap('Save', scroll=False)
+    time.sleep(1.5)
+    row = sql(f'SELECT basis,originalGrams,kcal FROM FoodLogEntry WHERE id={kept}').split('|')
+    expect(row[:2] == ['SCALE_GRAMS', '180.0'] and abs(float(row[2]) - calories * 180) < 0.1, f'the badge changes and the numbers follow: {row}')
     alive('references')
+
+
+def again():
+    """A second estimate for something that's already in the diary."""
+    open_diary()
+    rows = "SELECT group_concat(id || ':' || at || ':' || date) FROM (SELECT * FROM FoodLogEntry ORDER BY id)"
+    before = sql(rows)
+    expect(shows('Scale'), 'a weighed food says so')
+    tap('Pork Adobo')
+    tap('Re-estimate (AI / Paste)')
+    time.sleep(1)
+    expect(shows('In your diary now', False) and shows('Copy Prompt'), 'the entry opens for another estimate')
+    up()
+    fill_in_below('Weight (g), if you know it', '200')
+    shot('39e_reestimate')
+    shows('Paste AI Response')
+    type_in('Paste AI Response', json.dumps({'assumptions': '', 'items': [{'name': 'Adobo', 'category': 'meat', 'grams': 100, 'calories': 210, 'protein': 24, 'carbs': 2, 'fat': 12, 'confidence': 'high', 'assumptions': 'Lean'}]}, separators=(',', ':')))
+    tap('Review')
+    time.sleep(1.5)
+    expect(shows('Review Estimate') and shows('420 kcal', False), 'the answer is scaled to the new weight')
+    shot('39f_reestimate_review')
+    tap('Update', scroll=False)
+    time.sleep(1.5)
+    new = sql("SELECT name,source,basis,originalGrams FROM FoodLogEntry WHERE round(kcal)=420")
+    expect(new == 'Pork Adobo|PASTE|SCALE_GRAMS|200.0' and sql(rows) == before, f'the row has the new numbers, and nothing was added: {new}')
+    shot('39g_reestimated')
+    alive('estimating again')
 
 
 def store(query):
     """Asks Health Connect's own database what it holds."""
     path = sh('ls /data/system_ce/0/healthconnect/healthconnect.db /data/misc_ce/0/apexdata/com.android.healthfitness/healthconnect.db 2>/dev/null').split()
     return sh(f'sqlite3 {path[0]} "{query}"').strip() if path else 'no database'
+
+
+def waste():
+    """Takes the bones off something that was logged, and puts them back."""
+    open_diary()
+    before = sql("SELECT round(kcal, 1), grams FROM FoodLogEntry WHERE name='Pork Adobo' ORDER BY id LIMIT 1").split('|')
+    expect(before == ['352.5', '150.0'], f'the adobo is there to adjust: {before}')
+    tap('Pork Adobo')
+    tap('Adjust Leftovers / Bones')
+    fill_in('Waste / Bones (g)', '50')
+    tap('Bones')
+    expect(shows('150 g − 50 g bones = 100 g eaten') and shows('235 kcal, P 25 g'), 'the preview shows what was eaten')
+    shot('39_waste')
+    tap('Save Adjustment')
+    time.sleep(1.5)
+    expect(shows('−50 g waste'), 'the diary marks it')
+    shot('39b_waste_diary')
+    row = "SELECT round(kcal, 1), originalGrams, wasteGrams, wasteNote FROM FoodLogEntry WHERE name='Pork Adobo' ORDER BY id LIMIT 1"
+    expect(sql(row) == '352.5|150.0|50.0|Bones', f'the entry keeps what was logged: {sql(row)}')
+    fresh()
+    tap('Nutrition')
+    expect(shows('649', False), 'the dashboard counts what was eaten')
+    open_diary()
+    tap('Pork Adobo')
+    tap('Adjust Leftovers / Bones')
+    tap('Reset to 0')
+    tap('Save Adjustment')
+    time.sleep(1.5)
+    expect(sql(row) == '352.5|150.0|0.0|' and not find('−50 g waste'), f'undoing brings it all back: {sql(row)}')
+    alive('adjusting waste')
+
+
+def over():
+    """Smaller goals than what's been eaten, so every bar runs over."""
+    fresh()
+    tap('Settings')
+    fill_setting('Daily calories', '600')
+    fill_setting('Protein (g)', '30')
+    fresh()
+    tap('Nutrition')
+    time.sleep(1)
+    expect(shows('+16 g over') and shows('Over by'), f'the dashboard says how far over: {texts()}')
+    shot('39c_over_dashboard')
+    open_diary()
+    expect(find('167') and find('over') and not find('-167', False), f'the diary says over instead of left: {texts()}')
+    expect(find('+16 g over'), 'and so does a macro')
+    shot('39d_over_diary')
+    fresh()
+    tap('Settings')
+    fill_setting('Daily calories', '1700')
+    fill_setting('Protein (g)', '')
+    alive('over the goal')
 
 
 FOODS = "SELECT count(*) FROM nutrition_record_table WHERE client_record_id LIKE 'fitdash-food-%'"
@@ -303,6 +395,17 @@ def sharing():
     time.sleep(5)
     energy = store("SELECT count(*),max(energy) FROM nutrition_record_table WHERE meal_name='Garlic Rice'")
     expect(energy.startswith('1|') and '480' in energy, f'an edited food is replaced, not added: {energy}')
+    # Leftovers go the same way: smaller numbers in the same record
+    tap('Garlic Rice')
+    tap('Adjust Leftovers / Bones')
+    if find('Weight as served (g)'):
+        fill_in('Weight as served (g)', '300')
+    fill_in('Waste / Bones (g)', '100')
+    tap('Save Adjustment')
+    time.sleep(5)
+    left = store("SELECT count(*),max(energy) FROM nutrition_record_table WHERE meal_name='Garlic Rice'")
+    row = sql("SELECT kcal,originalGrams,wasteGrams FROM FoodLogEntry WHERE name='Garlic Rice'").split('|')
+    expect(left.startswith('1|') and abs(float(left.split('|')[1]) / 1000 - float(row[0]) * (float(row[1]) - 100) / float(row[1])) < 0.1, f'what was left over comes off the same record: {left} {row}')
     tap('Garlic Rice')
     tap('Delete', scroll=False)
     time.sleep(5)

@@ -498,17 +498,6 @@ class StatsTest {
         assertEquals("1 short", weekStrip(sets + set("2026-12-27", 100.0, 5), 3, LocalDate.parse("2026-12-27")).gauge.value)
     }
 
-    @Test fun `steps are flagged only when well behind pace`() {
-        // 588 of 6,500 at 12:17 pm, up since 8:16 am
-        assertEquals(1, stepLevel(588, 6500, 8 * 60 + 16, null, 12 * 60 + 17))
-        assertEquals(0, stepLevel(2400, 6500, 8 * 60 + 16, null, 14 * 60))
-        assertEquals(0, stepLevel(6500, 6500, null, null, 23 * 60))
-        assertEquals(0, stepLevel(0, 6500, 420, 60, 30))
-        assertEquals(2, stepLevel(0, 6500, 420, 23 * 60, 22 * 60 + 30))
-        assertNull(stepsFlag(Day(), targets, 20 * 60))
-        assertEquals(Flag("Behind Pace", 1), stepsFlag(Day(steps = 588, stepDays = listOf(7000, 588)), targets, 14 * 60))
-    }
-
     @Test fun `missed workouts are flagged`() {
         fun flag(vararg days: String, today: LocalDate = tuesday) = strengthFlag(days.map { set(it, 100.0, 5) }, 4, today)
         assertNull(flag())
@@ -577,7 +566,7 @@ class StatsTest {
             bed = 25, beds = listOf(1380, 1420, 20), activities = listOf(Activity("Walk", java.time.LocalDateTime.parse("2026-12-20T18:00"), 34)))
         val lifts = listOf(set("2026-12-16", 135.0, 5), set("2026-12-16", 95.0, 5, "Zercher Thing"))
         val text = weekSummary(d, t, lifts, tuesday, body, 14 * 60, Me(), strength(lifts, 172.0, tuesday))
-        for (line in listOf("alertsShownInApp: Workout Overdue, Behind Pace, Low Sleep", "timeNow: 2:00 pm",
+        for (line in listOf("alertsShownInApp: Workout Overdue, Low Sleep", "timeNow: 2:00 pm",
             "averageStepsLast7FullDays: 5000 (goal 6500)", "recentActivities: Walk 34 min on 2026-12-20",
             "averageBedtime: 12:25 am, varies by about 26 min either side", "targetBedtime: 11:00 pm, average is 1h 25m later",
             "calorieAdherence: 4 of 6 logged days within 10% of goal, 1 over, 1 under",
@@ -675,7 +664,7 @@ class StatsTest {
     @Test fun `protein and weight windows`() {
         assertEquals("100 of 128 g. 280 kcal left to fit it in.", proteinGauge(100, 128, 1420, 1700).note)
         assertEquals(1, proteinGauge(20, 128, 1420, 1700).level)
-        assertEquals("Done", proteinGauge(130, 128, 1420, 1700).value)
+        assertEquals("Done", proteinGauge(128, 128, 1420, 1700).value)
         assertEquals("Nothing logged yet today.", proteinGauge(0, 128, 0, 1700).note)
         val points = listOf(Point(tuesday.minusDays(40), 190.0), Point(tuesday.minusDays(10), 176.0), Point(tuesday.minusDays(5), 172.0), Point(tuesday, 173.0))
         assertEquals(WeightRange(172.0, 176.0, 0.25f), weightRange(points, tuesday))

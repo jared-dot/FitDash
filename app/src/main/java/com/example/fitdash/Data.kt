@@ -217,7 +217,7 @@ suspend fun latestWeight(dao: SetDao): Double? = timeline(dao.bodySnapshot(), da
         BodyScan::class, BodyProfile::class, ExerciseMapping::class, ExerciseAlias::class, MergeChoice::class,
         FoodItem::class, FoodLogEntry::class, SavedRecipe::class, RecipeIngredient::class, MealDraft::class,
         WorkoutDetail::class, PastActivity::class, HealthWrite::class, ImportedRecord::class, ImportRun::class],
-    version = 7, exportSchema = false
+    version = 9, exportSchema = false
 )
 abstract class Db : RoomDatabase() {
     abstract fun sets(): SetDao
@@ -232,11 +232,23 @@ private val addFood = object : Migration(5, 7) {
 private val addFoodAfterDexa = object : Migration(6, 7) {
     override fun migrate(db: SupportSQLiteDatabase) { (dexaScansAside + foodTables + syncTables).forEach { db.execSQL(it) } }
 }
+/** Version 8 can take bones and leftovers off a logged food, and keep its photo for another estimate. */
+private val addWaste = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) = versionEight.forEach { db.execSQL(it) }
+}
+/** Version 9 is for test builds that had a version 8 without the photo column. Everyone else has it already. */
+private val addPhotoIfMissing = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        val there = db.query("PRAGMA table_info(`FoodLogEntry`)").use { q -> val name = q.getColumnIndexOrThrow("name"); generateSequence { if (q.moveToNext()) q.getString(name) else null }.any { it == "localImageUri" } }
+        if (!there) db.execSQL("ALTER TABLE `FoodLogEntry` ADD COLUMN `localImageUri` TEXT")
+    }
+}
 
 private var instance: Db? = null
-fun database(context: Context): Db =
-    instance ?: Room.databaseBuilder(context, Db::class.java, "workouts.db")
-        .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa).build().also { instance = it }
+fun database(context: Context): Db = instance ?: openDatabase(context, "workouts.db").also { instance = it }
+/** Any version from 1 on is brought up to date without losing anything. */
+fun openDatabase(context: Context, name: String): Db = Room.databaseBuilder(context, Db::class.java, name)
+    .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste, addPhotoIfMissing).build()
 
 fun parseCsv(text: String, by: Char = ','): List<List<String>> {
     val rows = mutableListOf<List<String>>()

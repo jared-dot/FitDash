@@ -2,4 +2,5 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="secrets.xml" />
     <exclude domain="sharedpref" path="health_cache.xml" />
+    <exclude domain="file" path="drafts/" />
 </full-backup-content>

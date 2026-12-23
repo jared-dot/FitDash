@@ -23,7 +23,7 @@ fun KeyEntry(name: String, label: String, version: Int = 0, saved: () -> Unit) {
     LaunchedEffect(name, version) { apiKey(context, name).let { if (it != known) { known = it; text = it } } }
     var failed by remember(name) { mutableStateOf(false) }
     fun save() { if (text.trim() != known) { known = text.trim(); failed = !SecretBox.put(context, name, text); saved() } }
-    val saveNow by rememberUpdatedState(::save)
+    val saveNow by rememberUpdatedState { save() }
     LaunchedEffect(name, text) { delay(500); save() }
     DisposableEffect(name) { onDispose { saveNow() } }
     Entry(text, { text = it }, label, keyboard = KeyboardType.Password, transformation = PasswordVisualTransformation())
@@ -48,6 +48,14 @@ fun MealAiSettings(version: Int, changed: () -> Unit) {
             Text(if (others.isEmpty()) "No other provider is set up yet. Choose one above to add its key, then switch back." else "After ${p.short}: ${others.joinToString(", ") { it.short }}.", color = if (others.isEmpty()) Gold else Muted, fontSize = 13.sp)
         }
         Text("Copy Prompt + Paste JSON is always there as well, whatever is chosen here.", color = Muted, fontSize = 13.sp)
+    }
+    Rule()
+    var keep by remember { mutableStateOf(keepsPhotos(context)) }
+    ToggleRow("Keep Meal Photos", "A small copy stays on this phone until the day is over, so a food can be estimated again", keep) { on ->
+        keep = on
+        prefs(context).edit().putBoolean("keep_photos", on).apply()
+        val app = context.applicationContext
+        if (!on) HealthSync.scope.launch { DraftPhotos.tidy(app) }
     }
 }
 

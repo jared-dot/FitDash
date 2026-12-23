@@ -144,8 +144,8 @@ fun DraftScreen(dao: FoodDao, d: MealDraft, aiReady: Boolean, back: () -> Unit) 
         // Fixed while it's open, so saving changes on the way out doesn't start it over
         val shown = remember { reading }
         ReviewMeal(shown, d.source ?: FoodSource.PASTE, d.meal, "Confirm & Log to", MealReference.read(d.reference), { items -> scope.launch { dao.changeDraft(d.id) { it.edited(items) }; reviewing = false } }) { items, to, recipe ->
-            if (dao.logDraft(d.id, items, to, recipe, System.currentTimeMillis())) DraftPhotos.drop(context, d.photo)
-            back()
+            // Logging it twice is refused, which isn't a failure
+            saved("the draft") { if (dao.logDraft(d.id, items, to, recipe, System.currentTimeMillis(), keepsPhotos(context))) DraftPhotos.drop(context, d.photo); true }.also { if (it) back() }
         }
         return
     }
