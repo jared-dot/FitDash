@@ -48,6 +48,13 @@ def nodes():
     for _ in range(4):
         sh('uiautomator dump /sdcard/u.xml')
         dump = sh('cat /sdcard/u.xml')
+        # The emulator's own launcher sometimes hangs and asks whether to wait for it
+        wait = "isn't responding" in html.unescape(dump) and re.search(r'text="Wait"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]', dump)
+        if wait:
+            a = [int(x) for x in wait.groups()]
+            sh(f'input tap {(a[0] + a[2]) // 2} {(a[1] + a[3]) // 2}')
+            time.sleep(4)
+            continue
         if '<node' in dump:
             break
         time.sleep(1)
