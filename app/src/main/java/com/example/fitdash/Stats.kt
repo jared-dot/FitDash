@@ -166,13 +166,6 @@ fun linkSuperset(slots: List<Slot>, anchor: String, others: Set<String>): List<S
     return tidySupersets(list)
 }
 
-/** The exercise after `name` in its superset, wrapping round. Null when it isn't in one. */
-fun nextInSuperset(slots: List<Slot>, name: String): String? {
-    val group = slots.firstOrNull { it.key == name }?.superset?.takeIf { it != 0 } ?: return null
-    val members = slots.filter { it.superset == group }.map { it.key }
-    return members[(members.indexOf(name) + 1) % members.size].takeIf { it != name }
-}
-
 fun parseSets(text: String): List<Pair<Double, Int>> = text.split(";").mapNotNull { part ->
     val (w, r) = part.split("x").takeIf { it.size == 2 } ?: return@mapNotNull null
     (w.trim().toDoubleOrNull() ?: return@mapNotNull null) to (r.trim().toIntOrNull() ?: return@mapNotNull null)
@@ -217,6 +210,7 @@ fun calibratedFat(entry: BodyEntry, t: Targets): Double? =
 const val DEXA = "DEXA scan"
 const val MANUAL = "Manual"
 const val SYNCED = "Health Connect"
+const val IMPORTED = "Imported"
 
 /** How far from the first recorded value to the goal, 0 to 1. Works for losing and gaining. */
 fun goalProgress(start: Double, now: Double, goal: Double): Float {

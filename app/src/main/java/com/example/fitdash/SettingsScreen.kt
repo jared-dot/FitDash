@@ -24,9 +24,11 @@ import kotlinx.coroutines.launch
 
 /** Everything here saves as it is changed. `changed` tells the rest of the app to re-read the settings. */
 @Composable
-fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: Me, t: Targets, resumes: Int, changed: () -> Unit, back: () -> Unit) {
+fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: Me, t: Targets, resumes: Int, changed: () -> Unit, openImport: () -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var secretEdits by remember { mutableIntStateOf(0) }
+    var restored by remember { mutableIntStateOf(0) }
     val p = prefs(context)
     Column(Modifier.fillMaxSize().background(Bg).systemBarsPadding().imePadding().padding(horizontal = 14.dp)) {
         TopBar("Settings", back, "Back to dashboard", "Changes save as you make them")
@@ -82,7 +84,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                 TwoSettings("sleep", "Sleep goal (hours)", "8", changed, "kcal", "Daily calories", "1700")
                 TwoSettings("protein", "Protein (g)", "${t.protein} auto", changed, "carbs", "Carbs (g)", "${t.carbs} auto")
                 TwoSettings("fat", "Fat (g)", "${t.fat} auto", changed, "bw", "Bodyweight (lbs)", "170")
-                Text("MyFitnessPal shares what you eat through Health Connect but not your goals, so copy those here. " +
+                Text("Food you log in FitDash counts first, and days without any use Health Connect. " +
                     "Blank macros are split from your calories. Bodyweight is only used until you log a weigh-in.", color = Muted, fontSize = 13.sp)
                 Rule()
                 TwoSettings("inc", "Weight step (lbs)", "5", changed, "rest", "Rest timer (sec)", "90")
@@ -103,11 +105,17 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
             SectionBar("AI Coach")
             Group {
                 var key by remember { mutableStateOf(secrets(context).getString("gemini", null).orEmpty()) }
-                Entry(key, { key = it; secrets(context).edit().putString("gemini", it.trim()).apply(); changed() }, "Gemini API key (optional)",
+                Entry(key, { key = it; secrets(context).edit().putString("gemini", it.trim()).apply(); secretEdits++; changed() }, "Gemini API key (optional)",
                     keyboard = KeyboardType.Password, transformation = PasswordVisualTransformation())
                 Text("Get a free key at aistudio.google.com. It stays on this phone. Tapping Analyze sends a summary of your " +
                     "workouts, steps, sleep, nutrition, body profile and DEXA results to Google. When a new exercise isn't recognized, its name is sent once with your other exercise names, to match and clean it up. Google may use free-tier content to improve its products.", color = Muted, fontSize = 13.sp)
             }
+
+            SectionBar("Portion References")
+            Group { PortionSettings(restored) }
+
+            SectionBar("API Keys & Food Sources")
+            Group { FoodSourceSettings(remember(secretEdits) { !secrets(context).getString("gemini", null).isNullOrBlank() }) { secretEdits++; changed() } }
 
             SectionBar("Backup / CSV")
             Group {
@@ -115,13 +123,17 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                 val importCsv = rememberCsvImport(dao)
                 val exportCsv = rememberCsvExport(sets)
                 val backup = rememberSaveFile("application/json", "FitDash_Backup.json", "Backup saved") { writeBackup(context) }
-                val restore = rememberOpen { text -> restoreBackup(context, text).also { changed() } }
+                val restore = rememberOpen { text -> restoreBackup(context, text).also { restored++; changed() } }
                 Text("Full backup", color = Color.White, fontSize = 16.sp)
-                Text("Workouts, routines, exercise notes, weigh-ins, DEXA scans, your profile and settings. Your Gemini key and photo aren't included.", color = Muted, fontSize = 13.sp)
+                Text("Workouts, routines, exercise notes, food diary, recipes, imported activities, weigh-ins, DEXA scans, your profile, portion references and settings. Your API keys and photos aren't included.", color = Muted, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MainButton("Back up", Modifier.weight(1f), onClick = backup)
                     QuietButton("Restore", Modifier.weight(1f)) { confirming = true }
                 }
+                Rule()
+                Text("Import from other apps", color = Color.White, fontSize = 16.sp)
+                Text("Meals, workouts and weight from Health Connect's history, or from a CSV, JSON or zip file such as MyFitnessPal's export.", color = Muted, fontSize = 13.sp)
+                MainButton("Import Data", Modifier.fillMaxWidth(), onClick = openImport)
                 Rule()
                 Text("FitNotes CSV", color = Color.White, fontSize = 16.sp)
                 Text("Finished sets only. Importing skips sets you already have.", color = Muted, fontSize = 13.sp)
@@ -129,7 +141,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                     QuietButton("Import", Modifier.weight(1f), onClick = importCsv)
                     QuietButton("Export", Modifier.weight(1f), onClick = exportCsv)
                 }
-                if (confirming) ConfirmPanel("Restore a backup?", "This replaces every workout, routine, weigh-in, scan and setting in the app with what's in the file.", "Choose file",
+                if (confirming) ConfirmPanel("Restore a backup?", "This replaces every workout, routine, food, recipe, weigh-in, scan and setting in the app with what's in the file.", "Choose file",
                     { confirming = false }, restore)
             }
         }
@@ -196,8 +208,12 @@ private fun ColumnScope.Connections(resumes: Int, changed: () -> Unit, back: () 
     }
     Text(label, color = color, fontSize = 15.sp)
     if (missing.isNotEmpty()) {
-        MainButton(if (missing.size == wanted.size) "Connect Health Connect" else "Allow the rest", Modifier.fillMaxWidth(), enabled = available) { connect.launch(wanted) }
+        MainButton(if (missing.size == wanted.size) "Connect Health Connect" else "Allow the rest", Modifier.fillMaxWidth(), enabled = available) { connect.launch(wanted + HealthSync.permissions.values) }
         Text("If no permission screen appears, open Health Connect with the button further down and allow FitDash there.", color = Muted, fontSize = 13.sp)
+    }
+    if (available) {
+        Rule()
+        HealthSyncSettings(granted, { connect.launch(HealthSync.permissions.values.toSet()) }, changed)
     }
     if (live && available) {
         var diagnosing by remember { mutableStateOf(false) }

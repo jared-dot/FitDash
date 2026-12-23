@@ -21,7 +21,9 @@ data class SetEntry(
     val position: Int = 0, val superset: Int = 0, val done: Boolean = true,
     @ColumnInfo(defaultValue = "PRIMARY") val sessionRole: SessionRole = SessionRole.PRIMARY,
     @ColumnInfo(defaultValue = "AUTO") val roleFrom: RoleFrom = RoleFrom.AUTO,
-    val rawName: String? = null
+    val rawName: String? = null,
+    /** When it was ticked off, in milliseconds. Null for imported sets and ones filled in for another day. */
+    val at: Long? = null
 ) {
     val e1rm get() = weight * repFactor(reps)
     val key get() = listOf(date, exercise, weight, reps, notes)
@@ -80,7 +82,7 @@ data class MergeChoice(@PrimaryKey(autoGenerate = true) val id: Long = 0, val so
 interface SetDao {
     @Query("SELECT * FROM SetEntry ORDER BY date, position, id") fun all(): Flow<List<SetEntry>>
     @Query("SELECT * FROM SetEntry ORDER BY date, position, id") suspend fun snapshot(): List<SetEntry>
-    @Insert suspend fun insert(sets: List<SetEntry>)
+    @Insert suspend fun insert(sets: List<SetEntry>): List<Long>
     @Update suspend fun update(set: SetEntry)
     @Delete suspend fun delete(sets: List<SetEntry>)
     @Query("UPDATE SetEntry SET position = :position, superset = :superset WHERE date = :date AND exercise = :exercise")
@@ -212,17 +214,31 @@ suspend fun latestWeight(dao: SetDao): Double? = timeline(dao.bodySnapshot(), da
 
 @Database(
     entities = [SetEntry::class, Exercise::class, Routine::class, RoutineDay::class, RoutineExercise::class, BodyEntry::class,
-        BodyScan::class, BodyProfile::class, ExerciseMapping::class, ExerciseAlias::class, MergeChoice::class],
-    version = 5, exportSchema = false
+        BodyScan::class, BodyProfile::class, ExerciseMapping::class, ExerciseAlias::class, MergeChoice::class,
+        FoodItem::class, FoodLogEntry::class, SavedRecipe::class, RecipeIngredient::class, MealDraft::class,
+        WorkoutDetail::class, PastActivity::class, HealthWrite::class, ImportedRecord::class, ImportRun::class],
+    version = 7, exportSchema = false
 )
-abstract class Db : RoomDatabase() { abstract fun sets(): SetDao }
+abstract class Db : RoomDatabase() {
+    abstract fun sets(): SetDao
+    abstract fun food(): FoodDao
+    abstract fun sync(): SyncDao
+}
+
+/** Version 7 adds the food diary and what Health Connect sync and imports need. Version 6 is only in the DEXA build, so there is a way up from both. */
+private val addFood = object : Migration(5, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) { (foodTables + syncTables).forEach { db.execSQL(it) } }
+}
+private val addFoodAfterDexa = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) { (dexaScansAside + foodTables + syncTables).forEach { db.execSQL(it) } }
+}
 
 private var instance: Db? = null
 fun database(context: Context): Db =
     instance ?: Room.databaseBuilder(context, Db::class.java, "workouts.db")
-        .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles).build().also { instance = it }
+        .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa).build().also { instance = it }
 
-private fun parseCsv(text: String): List<List<String>> {
+fun parseCsv(text: String, by: Char = ','): List<List<String>> {
     val rows = mutableListOf<List<String>>()
     var row = mutableListOf<String>()
     val cell = StringBuilder()
@@ -236,7 +252,7 @@ private fun parseCsv(text: String): List<List<String>> {
             else quoted = false
         } else when (c) {
             '"' -> quoted = true
-            ',' -> { row.add(cell.toString()); cell.clear() }
+            by -> { row.add(cell.toString()); cell.clear() }
             '\n' -> { row.add(cell.toString()); cell.clear(); rows.add(row); row = mutableListOf() }
             '\r' -> {}
             else -> cell.append(c)
@@ -275,17 +291,34 @@ fun newSets(parsed: List<SetEntry>, existing: List<SetEntry>): List<SetEntry> {
     return parsed.groupBy { it.key }.flatMap { (key, list) -> list.drop(have[key] ?: 0) }
 }
 
-suspend fun importCsv(dao: SetDao, text: String): Int {
-    val existing = dao.snapshot()
-    val saved = dao.aliasSnapshot().associateBy { it.rawName }
-    val (sets, aliases) = normalizeSets(readCsv(text), existing.map { it.exercise }.distinct(), saved, dao.mappingSnapshot().associateBy { it.name })
-    val fresh = newSets(sets, existing)
-    // A name cleaned for the first time is listed as a merge, so it can be undone
-    val cleaned = aliases.filter { a -> saved[a.rawName]?.canonicalName != a.canonicalName && fresh.any { it.rawName == a.rawName } }
+/** Sets that aren't in the log yet, under their clean names, and the aliases for names cleaned for the first time. */
+fun setsToAdd(parsed: List<SetEntry>, existing: List<SetEntry>, saved: Map<String, ExerciseAlias>, mapping: Map<String, ExerciseMapping>): Pair<List<SetEntry>, List<ExerciseAlias>> {
+    val (sets, aliases) = normalizeSets(parsed, existing.map { it.exercise }.distinct(), saved, mapping)
+    val fresh = afterLogged(newSets(sets, existing), existing)
+    val names = fresh.map { it.rawName }.toSet()
+    return fresh to aliases.filter { a -> saved[a.rawName]?.canonicalName != a.canonicalName && a.rawName in names }
+}
+
+/** On a day that already has a workout, imported exercises go after it. The first exercise of a movement is primary, so putting them first would demote yours. */
+private fun afterLogged(fresh: List<SetEntry>, existing: List<SetEntry>): List<SetEntry> {
+    val days = existing.groupBy { it.date }
+    val order = fresh.groupBy { it.date }.mapValues { (_, sets) -> sets.map { it.exercise }.distinct() }
+    return fresh.map { s ->
+        val day = days[s.date] ?: return@map s
+        s.copy(position = day.firstOrNull { it.exercise == s.exercise }?.position ?: (day.maxOf { it.position } + 1 + order.getValue(s.date).indexOf(s.exercise)))
+    }
+}
+
+/** Returns the new sets' ids. A name cleaned for the first time is listed as a merge, so it can be undone. */
+suspend fun addSets(dao: SetDao, fresh: List<SetEntry>, cleaned: List<ExerciseAlias>): List<Long> {
     dao.saveAliases(cleaned)
     dao.saveChoices(cleaned.map { MergeChoice(source = it.rawName, target = it.canonicalName, merged = true, at = System.currentTimeMillis()) })
-    dao.insert(fresh)
-    return fresh.size
+    return dao.insert(fresh)
+}
+
+suspend fun importCsv(dao: SetDao, text: String): Int {
+    val (fresh, cleaned) = setsToAdd(readCsv(text), dao.snapshot(), dao.aliasSnapshot().associateBy { it.rawName }, dao.mappingSnapshot().associateBy { it.name })
+    return addSets(dao, fresh, cleaned).size
 }
 
 /** The last column holds roles you set or imported. Automatic ones are left blank, because the order gives them again. */

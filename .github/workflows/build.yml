@@ -65,6 +65,10 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [app, food, data]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v7
@@ -81,10 +85,10 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: python3 ci/check.py app-debug.apk
+          script: python3 ci/check.py app-debug.apk ${{ matrix.part }}
       - if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: check-screenshots
+          name: check-screenshots-${{ matrix.part }}
           path: screenshots
           if-no-files-found: ignore

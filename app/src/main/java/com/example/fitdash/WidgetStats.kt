@@ -28,13 +28,15 @@ private fun near(day: LocalDate, today: LocalDate): String = when (daysBetween(t
 }
 
 /** Strength, Steps, Sleep and Nutrition, in that order. `d` is null when today hasn't been synced yet. `asOf` is the time of an older sync. */
-fun widgetStats(sets: List<SetEntry>, d: Day?, t: Targets, today: LocalDate, now: Int, asOf: Int? = null): List<Stat> {
+fun widgetStats(sets: List<SetEntry>, d: Day?, t: Targets, today: LocalDate, now: Int, asOf: Int? = null, diary: Map<String, DayFood> = emptyMap()): List<Stat> {
     val done = workoutsThisWeek(sets, today)
     val last = workoutDays(sets).lastOrNull { it <= today }
     val strength = Stat("Strength", "$done/${t.gym}", "workouts", "", listOf(if (last == null) "No workouts yet" else "Last: ${near(last, today)}",
         "Next: ${near(nextWorkout(sets, t.gym, today), today)}"), 4f * done / t.gym, strengthFlag(sets, t.gym, today))
     fun waiting(title: String) = Stat(title, "–", "", "", listOf("Open to sync"), 0f)
-    if (d == null) return listOf(strength, waiting("Steps"), waiting("Sleep"), waiting("Nutrition"))
+    // The diary is on this phone, so it can be shown before anything has synced
+    if (d == null) return listOf(strength, waiting("Steps"), waiting("Sleep"), if (diary["$today"] == null) waiting("Nutrition") else widgetStats(sets, Day(), t, today, now, null, diary)[3])
+    val food = d.withDiary(diary, today)
     val late = asOf?.let { "As of ${clock(it)}" }
     val steps = "%,d".format(t.steps)
     val kcal = "%,d".format(t.kcal)
@@ -45,8 +47,8 @@ fun widgetStats(sets: List<SetEntry>, d: Day?, t: Targets, today: LocalDate, now
         Stat("Sleep", if (d.sleepMin > 0) hm(d.sleepMin) else "–", "of ${hm(t.sleepMin)}", " / ${hm(t.sleepMin)}",
             listOfNotNull(if (d.nights.isEmpty()) "No nights recorded" else if (balance < 0) "${hm(balance)} weekly debt" else "No sleep debt", t.bedTarget?.let { "Bed at ${clock(it)}" }),
             4f * d.sleepMin / t.sleepMin, sleepFlag(d, t)),
-        Stat("Nutrition", "%,d".format(d.kcal), "of $kcal kcal", " / $kcal", listOfNotNull("Protein ${d.protein} / ${t.protein} g", late),
-            4f * d.kcal / t.kcal, nutritionFlag(d, t, now), d.protein / t.protein.toFloat()))
+        Stat("Nutrition", "%,d".format(food.kcal), "of $kcal kcal", " / $kcal", listOfNotNull("Protein ${food.protein} / ${t.protein} g", late.takeIf { !food.foodFromFitDash }),
+            4f * food.kcal / t.kcal, nutritionFlag(food, t, now), food.protein / t.protein.toFloat()))
 }
 
 /** The last health data read, kept so widgets can draw without asking Health Connect. Never leaves this phone. */
@@ -67,7 +69,7 @@ object HealthCache {
 fun packDay(d: Day): String {
     fun list(l: List<Int>) = l.joinToString(",")
     return listOf(d.steps, d.stepStreak, d.sleepMin, d.sleepScore ?: "", d.sleepStreak, d.kcal, d.logStreak, d.protein, d.carbs, d.fat,
-        list(d.stepDays), list(d.sleepDays), list(d.kcalDays), list(d.proteinDays), d.bed ?: "", d.wake ?: "").joinToString(";")
+        list(d.stepDays), list(d.sleepDays), list(d.kcalDays), list(d.proteinDays), d.bed ?: "", d.wake ?: "", list(d.carbDays), list(d.fatDays), list(d.foodDaysAgo)).joinToString(";")
 }
 
 fun unpackDay(text: String): Day? = runCatching {
@@ -76,5 +78,5 @@ fun unpackDay(text: String): Day? = runCatching {
     fun list(i: Int) = p[i].split(",").filter { it.isNotEmpty() }.map { it.toInt() }
     Day(steps = n(0), stepStreak = n(1), sleepMin = n(2), sleepScore = p[3].toIntOrNull(), sleepStreak = n(4), kcal = n(5), logStreak = n(6),
         protein = n(7), carbs = n(8), fat = n(9), stepDays = list(10), sleepDays = list(11), kcalDays = list(12), proteinDays = list(13),
-        bed = p[14].toIntOrNull(), wake = p[15].toIntOrNull())
+        bed = p[14].toIntOrNull(), wake = p[15].toIntOrNull(), carbDays = if (p.size > 18) list(16) else emptyList(), fatDays = if (p.size > 18) list(17) else emptyList(), foodDaysAgo = if (p.size > 18) list(18) else emptyList())
 }.getOrNull()

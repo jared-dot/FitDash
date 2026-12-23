@@ -81,12 +81,17 @@ def touch(x, y):
 
 
 def tap(text, exact=True, n=0, scroll=True):
-    for _ in range(18):
+    before, still = None, 0
+    for _ in range(70):
         hit = find(text, exact, n)
         if hit:
             touch(hit[2], hit[3])
             return True
-        if not scroll:
+        now = texts()
+        still = still + 1 if now == before else 0
+        before = now
+        # A swipe can land on something that takes it, so the page has only ended once a few did nothing
+        if not scroll or still == 3:
             break
         sh('input swipe 540 1700 540 1000 250')
         time.sleep(0.6)
@@ -105,13 +110,17 @@ def tap_last(text):
 
 def shows(text, scroll=True):
     """True once the text is on screen, scrolling down to look for it."""
-    for _ in range(18 if scroll else 1):
+    before, still = None, 0
+    while True:
         if find(text, False):
             return True
-        if scroll:
-            sh('input swipe 540 1700 540 1000 250')
-            time.sleep(0.6)
-    return False
+        now = texts()
+        still = still + 1 if now == before else 0
+        before = now
+        if not scroll or still == 3:
+            return False
+        sh('input swipe 540 1700 540 1000 250')
+        time.sleep(0.6)
 
 
 def fill(field, text):
@@ -121,9 +130,49 @@ def fill(field, text):
         return fail(f'no text field {field}')
     touch(boxes[field][2], boxes[field][3])
     sh('input keyevent KEYCODE_MOVE_END')
-    sh('input keyevent ' + ' '.join(['67'] * 12))
+    sh('input keyevent ' + ' '.join(['67'] * 24))
     sh('input text "' + text.replace(' ', '%s') + '"')
     time.sleep(0.4)
+
+
+def fill_in(label, text, keyboard=False):
+    """Fills the field with this label, wherever the screen has scrolled to. Closes the keyboard after, unless asked not to."""
+    for swipe in ('', '540 1300 540 900 300', '540 1300 540 900 300', '540 700 540 1500 300', '540 700 540 1500 300'):
+        if swipe:
+            sh(f'input swipe {swipe}')
+            time.sleep(0.8)
+        spot = find(label)
+        boxes = [x[5] for x in nodes() if 'EditText' in x[4]]
+        for i, (l, t, r, b) in enumerate(boxes):
+            if spot and l <= spot[2] <= r and t - 40 <= spot[3] <= b + 40:
+                fill(i, text)
+                if not keyboard:
+                    back()
+                return
+    fail(f'no field called "{label}"')
+
+
+def fill_in_below(label, text):
+    """Scrolls down until the field shows, then fills it."""
+    shows(label)
+    fill_in(label, text)
+
+
+def type_in(label, text):
+    """For long text with quotes and brackets, such as JSON. It mustn't contain an apostrophe."""
+    spot = find(label)
+    if not spot:
+        return fail(f'no field called "{label}"')
+    touch(spot[2], spot[3])
+    sh("input text '" + text.replace(' ', '%s') + "'")
+    # A slow emulator is still typing when the command returns, and closing the keyboard would cut it off
+    for _ in range(30):
+        if any(text in x[0] for x in nodes() if 'EditText' in x[4]):
+            break
+        time.sleep(2)
+    else:
+        fail(f'"{label}" took only part of the text')
+    back()
 
 
 def back():
@@ -135,6 +184,14 @@ def up():
     for _ in range(4):
         sh('input swipe 540 700 540 1900 150')
     time.sleep(0.5)
+
+
+def fresh():
+    """Starts over at the top of the dashboard, whatever was open before."""
+    sh(f'am force-stop {PKG}')
+    launch()
+    # The cards move a little while the log is still loading
+    time.sleep(3)
 
 
 def launch():

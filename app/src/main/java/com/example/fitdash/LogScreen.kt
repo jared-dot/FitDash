@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,7 +64,7 @@ data class Session(val name: String, val sets: List<SetEntry>) {
 fun sessions(day: List<SetEntry>): List<Session> =
     day.sortedWith(compareBy({ it.position }, { it.id })).groupBy { it.exercise }.map { (name, sets) -> Session(name, sets.sortedBy { it.id }) }
 
-private enum class Sheet { None, Calendar, Copy, SaveRoutine }
+private enum class Sheet { None, Calendar, Copy, SaveRoutine, Finish }
 
 @Composable
 fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movements, back: () -> Unit) {
@@ -87,6 +88,11 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
     val lifts = remember(sets, saved) { library(sets, saved) }
     val won = remember(sets) { trophies(sets) }
     val byDate = remember(sets) { sets.groupBy { it.date } }
+    val context = LocalContext.current
+    val sync = remember { database(context).sync() }
+    val finishes by remember { sync.details() }.collectAsState(emptyList())
+    val activities by remember { sync.activities() }.collectAsState(emptyList())
+    val alsoOn = remember(activities) { activities.groupBy { it.date } }
     val importCsv = rememberCsvImport(dao)
     val exportCsv = rememberCsvExport(sets)
     val now = remember(byDate, iso) { sessions(byDate[iso].orEmpty()) }
@@ -146,6 +152,8 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
                         ExerciseCard(session, won, handle, { training = session.name }, if (showsRole(session, movements)) ({ scope.launch { flipRole(dao, session) } }) else null) { options = session }
                     }
                 }
+                if (page <= today && byDate[pageDate].orEmpty().any { it.done }) FinishCard(byDate[pageDate].orEmpty(), finishes.firstOrNull { it.date == pageDate }, page == today) { sheet = Sheet.Finish }
+                alsoOn[pageDate]?.let { list -> ActivityList(list) { a -> scope.launch { sync.deleteActivity(a) } } }
             }
         }
     }
@@ -164,7 +172,7 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
             val groupBase = slots.maxOfOrNull { it.superset } ?: 0
             scope.launch {
                 dao.insert(copied.map {
-                    it.copy(id = 0, date = iso, notes = "", done = false, rawName = null, position = last + 1 + order.indexOf(it.exercise),
+                    it.copy(id = 0, date = iso, notes = "", done = false, rawName = null, at = null, position = last + 1 + order.indexOf(it.exercise),
                         superset = if (it.superset == 0) 0 else groupBase + it.superset)
                 })
             }
@@ -179,6 +187,12 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
                     RoutineExercise(dayId = day, exercise = s.name, category = s.sets.first().category, position = i + 1, superset = s.superset, role = s.role.takeIf { s.fixed && !s.mixed })
                 })
             }
+        }
+        Sheet.Finish -> WorkoutDetailsPanel(iso, byDate[iso].orEmpty(), finishes.firstOrNull { it.date == iso }, close) { detail ->
+            close()
+            // Not tied to this screen, so leaving right away doesn't stop it
+            val app = context.applicationContext
+            HealthSync.scope.launch { sync.saveDetail(detail); HealthSync.push(app) }
         }
         Sheet.None -> {}
     }

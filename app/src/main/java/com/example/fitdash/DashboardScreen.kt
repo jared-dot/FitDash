@@ -37,7 +37,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.delay
 
 /** Where the dashboard can take you. */
-class Go(val log: () -> Unit, val body: () -> Unit, val settings: () -> Unit)
+class Go(val log: () -> Unit, val body: () -> Unit, val settings: () -> Unit, val food: () -> Unit)
 
 /** `at` is the time of the last successful read, or 0. */
 class Sync(val live: Boolean, val busy: Boolean, val at: Long, val failed: Boolean, val now: () -> Unit)
@@ -165,17 +165,23 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
         val room = t.kcal - d.kcal
         StatCard("Nutrition", "%,d / %,d kcal".format(d.kcal, t.kcal), if (d.logStreak == 0) "No logging streak" else "${d.logStreak}-day logging streak",
             Gold, 4f * ratio, Glyph.Flame, nutritionFlag(d, t, minute), open == 3, spots[3], { toggle(3) }) {
+            MainButton("Open Food Diary", Modifier.fillMaxWidth(), onClick = go.food)
+            val pending by remember { database(context).food().draftCount() }.collectAsState(0)
+            if (pending > 0) Text(if (pending == 1) "1 meal is waiting for an estimate and isn't counted yet." else "$pending meals are waiting for an estimate and aren't counted yet.", color = Gold, fontSize = 13.sp)
             GaugeWindow("Protein window", proteinGauge(d.protein, t.protein, d.kcal, t.kcal), Gold)
             Macro("Carbs", d.carbs, t.carbs, Teal)
             Macro("Fat", d.fat, t.fat, Violet)
             Fact(if (room >= 0) "Calories left" else "Over by", "%,d kcal".format(kotlin.math.abs(room)), if (room >= 0) Color.White else kcalColor)
             Fact("7-day average", d.avgKcal?.let { "%,d kcal".format(it) } ?: "No data")
-            if (sync.live) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Today's source", Modifier.weight(1f), color = Muted, fontSize = 14.sp)
+                if (d.foodFromFitDash) Badge("FitDash", Pink) else Badge(if (sync.live) "Health Connect" else "Sample data", Blue)
+            }
+            if (sync.live && !d.foodFromFitDash) {
                 Fact("Last food received", d.food?.let { "${if (it.received.toLocalDate() == today) "" else dayTitle(it.received.toLocalDate()) + ", "}${clock(it.received.hour * 60 + it.received.minute)}" } ?: "Nothing yet")
-                Text(if (d.food == null) "To connect it: in MyFitnessPal, tap More, Apps & Devices, Health Connect, then Connect and allow everything."
+                Text(if (d.food == null) "Using MyFitnessPal as well? There, tap More, Apps & Devices, Health Connect, then Connect and allow everything."
                     else "Missing something? In MyFitnessPal, tap More, then Sync at the bottom. It decides when to share, and FitDash picks it up from there.", color = Muted, fontSize = 13.sp)
             }
-            QuietButton("Open MyFitnessPal", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, MYFITNESSPAL) }
         }
         val fatLine = b.fat?.let {
             val old = daysBetween(it.date, today) > 14

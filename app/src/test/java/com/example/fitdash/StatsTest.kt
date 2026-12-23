@@ -372,9 +372,6 @@ class StatsTest {
         assertEquals(listOf(0, 0, 1, 1), linkSuperset(two, "a", emptySet()).map { it.superset })
         // Taking one from a pair dissolves what's left of it
         assertEquals(listOf(0, 1, 1, 1), linkSuperset(two, "b", setOf("d", "c")).sortedBy { it.key }.map { it.superset })
-        assertEquals("c", nextInSuperset(two, "a"))
-        assertEquals("a", nextInSuperset(two, "c"))
-        assertNull(nextInSuperset(slots, "a"))
     }
 
     @Test fun `logging a routine day copies previous sets and keeps supersets apart`() {

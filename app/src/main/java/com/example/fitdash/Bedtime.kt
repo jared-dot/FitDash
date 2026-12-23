@@ -178,7 +178,7 @@ fun ColumnScope.BedtimeSettings(t: Targets, changed: () -> Unit) {
 }
 
 @Composable
-private fun TimeRow(label: String, minutes: Int?, empty: String, open: () -> Unit) {
+fun TimeRow(label: String, minutes: Int?, empty: String, open: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(SmallShape).clickable(onClick = open).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), color = Color.White, fontSize = 16.sp)
         Text(minutes?.let { clock(it) } ?: empty, color = if (minutes == null) Pink else Violet, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -189,7 +189,7 @@ private fun TimeRow(label: String, minutes: Int?, empty: String, open: () -> Uni
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TimePanel(title: String, start: Int, canClear: Boolean, close: () -> Unit, save: (Int?) -> Unit) {
+fun TimePanel(title: String, start: Int, canClear: Boolean, close: () -> Unit, save: (Int?) -> Unit) {
     val state = rememberTimePickerState(start / 60, start % 60, false)
     Panel(title, close, listOfNotNull("Cancel" to close, if (canClear) "Clear" to { save(null) } else null, "Save" to { save(state.hour * 60 + state.minute) })) {
         TimePicker(state, Modifier.align(Alignment.CenterHorizontally), colors = TimePickerDefaults.colors(

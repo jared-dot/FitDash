@@ -1,6 +1,7 @@
 """Installs the built APK on an emulator, adds sample workouts and walks through the app."""
 import datetime, random, sys, time, traceback
 from phone import *
+import check_food
 
 BENCH = 'Flat Barbell Bench Press'
 EXTRAS = ['EZ-Bar Preacher Curl', 'Lateral Raise', 'Cable Crossover', 'Hanging Leg Raise', 'Triceps Pushdown', 'Barbell Shrug', 'Calf Raise', 'Face Pull']
@@ -45,6 +46,9 @@ def dashboard():
         expect(shows(inside), f'{card} opens')
         expect(not find('Walk window'), 'no walk window')
         expect(not find('Recent activities'), 'no activities until they are turned on')
+        if card == 'Nutrition':
+            expect(shows("Today's source") and shows('7-day average', False), 'Nutrition ends with the average and where the numbers are from')
+            expect(not find('Open MyFitnessPal'), 'Nutrition has no button to another app')
         shot(f'03_card_{i}_{card.lower()}')
         alive(card)
 
@@ -265,7 +269,11 @@ if __name__ == '__main__':
     boot()
     print(adb('install', sys.argv[1]))
     launch()
-    for part in (seed, dashboard, strength, history, profile, settings, widgets, reminder):
+    # Split up, so each part is done within a quarter of an hour
+    parts = {'app': (seed, dashboard, strength, history, profile, settings, widgets, reminder),
+             'food': (seed, check_food.diary, check_food.repair, check_food.drafts, check_food.references),
+             'data': (seed, check_food.diary, check_food.scanner, check_food.sharing, check_food.imports)}
+    for part in parts[sys.argv[2]] if len(sys.argv) > 2 else dict.fromkeys(sum(parts.values(), ())):
         try:
             part()
         except Exception:

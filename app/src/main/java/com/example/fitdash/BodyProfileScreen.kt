@@ -11,7 +11,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -20,7 +19,7 @@ import java.time.Period
 import java.time.format.DateTimeFormatter
 
 private val scanDate = DateTimeFormatter.ofPattern("MMM d yyyy")
-private fun number(s: String) = s.trim().replace(',', '.').toDoubleOrNull()
+fun number(s: String) = s.trim().replace(',', '.').toDoubleOrNull()
 
 /** Height, sex, lifting experience and phase. Saved as you type, on this phone. */
 @Composable
