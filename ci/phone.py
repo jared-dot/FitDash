@@ -142,9 +142,11 @@ def fill_in(label, text, keyboard=False):
             sh(f'input swipe {swipe}')
             time.sleep(0.8)
         spot = find(label)
-        boxes = [x[5] for x in nodes() if 'EditText' in x[4]]
-        for i, (l, t, r, b) in enumerate(boxes):
-            if spot and l <= spot[2] <= r and t - 40 <= spot[3] <= b + 40:
+        fields = [x for x in nodes() if 'EditText' in x[4]]
+        for i, x in enumerate(fields):
+            l, t, r, b = x[5]
+            # The label is on the field, or it's what the field is called when the label stands above it
+            if x[1] == label or spot and l <= spot[2] <= r and t - 40 <= spot[3] <= b + 40:
                 fill(i, text)
                 if not keyboard:
                     back()

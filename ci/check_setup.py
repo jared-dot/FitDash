@@ -5,7 +5,7 @@ from phone import *
 def guide():
     expect(find('Step 1 of 5') and shows('Welcome to FitDash'), 'a new install opens with the guide')
     shot('40_guide_welcome')
-    expect(find('Display Name'), 'the first thing it asks is what to call you, if you want')
+    expect(find('Display Name') and find('Your name (optional)'), 'the first thing it asks is what to call you, if you want')
     fill_in('Display Name', 'Sam')
     fill_in('Age', '30')
     fill_in('Feet', '5')

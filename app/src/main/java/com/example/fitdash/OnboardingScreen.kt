@@ -130,7 +130,11 @@ private fun ProfileStep(dao: SetDao, profile: BodyProfile, lastWeight: Double?, 
 
     Heading("Welcome to FitDash", "A few answers set your daily calories and macros. Everything stays on this phone, and you can change it later in Settings.")
     Glass {
-        Entry(name, { name = it.take(40); saveDisplayName(context, name); changed() }, "Display Name", placeholder = "Your name (optional)")
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            // The label sits above, so what to type, and that it's optional, shows right away
+            Text("Display Name", color = Muted, fontSize = 13.sp)
+            Entry(name, { name = it.take(40); saveDisplayName(context, name); changed() }, null, Modifier.fillMaxWidth().semantics { contentDescription = "Display Name" }, placeholder = "Your name (optional)")
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Entry(age, { age = it }, "Age", Modifier.weight(1f), KeyboardType.Number)
             Entry(feet, { feet = it }, "Feet", Modifier.weight(1f), KeyboardType.Number)
