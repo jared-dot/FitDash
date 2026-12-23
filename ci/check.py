@@ -49,6 +49,9 @@ def dashboard():
         if card == 'Nutrition':
             expect(shows("Today's source") and shows('7-day average', False), 'Nutrition ends with the average and where the numbers are from')
             expect(not find('Open MyFitnessPal'), 'Nutrition has no button to another app')
+            shows('Open Food Diary')
+            source, button = find("Today's source"), find('Open Food Diary')
+            expect(source and button and button[3] > source[3], 'its button is at the bottom, as on the other cards')
         shot(f'03_card_{i}_{card.lower()}')
         alive(card)
 

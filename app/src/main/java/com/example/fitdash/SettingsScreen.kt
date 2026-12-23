@@ -36,22 +36,22 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
 
             SectionBar("Profile")
             Group {
-                var name by remember { mutableStateOf(displayName(context)) }
+                var name by remember(restored) { mutableStateOf(displayName(context)) }
                 val photo = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
                     if (uri != null) scope.launch {
                         try { Photo.save(context, uri) } catch (e: Exception) { toast(context, "That photo couldn't be used") }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Avatar(name.ifBlank { "Jared" }, 64.dp)
+                    Avatar(name, 64.dp)
                     val hasPhoto = remember(Photo.version) { Photo.file(context).exists() }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         QuietButton(if (hasPhoto) "Change photo" else "Choose photo", Modifier.fillMaxWidth()) { photo.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
                         if (hasPhoto) QuietButton("Remove photo", Modifier.fillMaxWidth(), Muted) { Photo.remove(context) }
                     }
                 }
-                Entry(name, { name = it; p.edit().putString("name", it).apply(); changed() }, "Display name")
-                Text("Your photo is copied into the app and stays on this phone.", color = Muted, fontSize = 13.sp)
+                Entry(name, { name = it.take(40); saveDisplayName(context, name); changed() }, "Display Name", placeholder = "Your name (optional)")
+                Text("Without a name, the dashboard greets you by the time of day. Your photo is copied into the app. Both stay on this phone.", color = Muted, fontSize = 13.sp)
             }
 
             SectionBar("Body Profile & DEXA Baseline")

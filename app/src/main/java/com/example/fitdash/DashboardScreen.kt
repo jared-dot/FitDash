@@ -82,7 +82,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(name, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(headline(name, minute / 60), color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(status.first, color = status.second, fontSize = 16.sp)
                 // Reading `minute` keeps "3 min ago" current
                 if (sync.live) Text(when {
@@ -166,9 +166,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
         val room = t.kcal - d.kcal
         StatCard("Nutrition", "%,d / %,d kcal".format(d.kcal, t.kcal), if (d.logStreak == 0) "No logging streak" else "${d.logStreak}-day logging streak",
             Gold, 4f * ratio, Glyph.Flame, nutritionFlag(d, t, minute), open == 3, spots[3], { toggle(3) }) {
-            MainButton("Open Food Diary", Modifier.fillMaxWidth(), onClick = go.food)
             val pending by remember { database(context).food().draftCount() }.collectAsState(0)
-            if (pending > 0) Text(if (pending == 1) "1 meal is waiting for an estimate and isn't counted yet." else "$pending meals are waiting for an estimate and aren't counted yet.", color = Gold, fontSize = 13.sp)
             GaugeWindow("Protein window", proteinGauge(d.protein, t.protein, d.kcal, t.kcal), Gold, goal = GoalProgress(d.protein, t.protein))
             Macro("Carbs", d.carbs, t.carbs, Teal)
             Macro("Fat", d.fat, t.fat, Violet)
@@ -183,6 +181,9 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
                 Text(if (d.food == null) "Using MyFitnessPal as well? There, tap More, Apps & Devices, Health Connect, then Connect and allow everything."
                     else "Missing something? In MyFitnessPal, tap More, then Sync at the bottom. It decides when to share, and FitDash picks it up from there.", color = Muted, fontSize = 13.sp)
             }
+            if (pending > 0) Text(if (pending == 1) "1 meal is waiting for an estimate and isn't counted yet." else "$pending meals are waiting for an estimate and aren't counted yet.", color = Gold, fontSize = 13.sp)
+            // Last, like the main button of every other card
+            MainButton("Open Food Diary", Modifier.fillMaxWidth(), onClick = go.food)
         }
         val fatLine = b.fat?.let {
             val old = daysBetween(it.date, today) > 14
