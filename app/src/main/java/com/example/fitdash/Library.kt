@@ -3,7 +3,7 @@ package com.example.fitdash
 /** The categories FitNotes starts with. Others found in imported data are added after them. */
 val categories = listOf("Abs", "Back", "Biceps", "Chest", "Forearms", "Legs", "Shoulders", "Triceps")
 
-private val builtIn = mapOf(
+internal val builtIn = mapOf(
     "Abs" to "Cable Crunch|Crunch|Decline Crunch|Hanging Leg Raise|Hanging Knee Raise|Ab-Wheel Rollout|Plank",
     "Back" to "Deadlift|Barbell Row|Pendlay Row|Dumbbell Row|T-Bar Row|Seated Cable Row|Lat Pulldown|Pull Up|" +
         "Chin Up|Straight-Arm Cable Pushdown|Rack Pull|Barbell Shrug|Good Morning",

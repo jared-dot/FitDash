@@ -31,7 +31,7 @@ private enum class Open { None, Rest, Records, Info }
 
 @Composable
 fun TrainingScreen(dao: SetDao, all: List<SetEntry>, lift: Lift, details: Exercise?, date: LocalDate, won: Set<Long>,
-    t: Targets, slots: List<Slot>, open: (String) -> Unit, back: () -> Unit) {
+    t: Targets, slots: List<Slot>, movements: Movements, open: (String) -> Unit, back: () -> Unit) {
     val scope = rememberCoroutineScope()
     val mine = remember(all, lift.name) { all.filter { it.exercise.equals(lift.name, ignoreCase = true) } }
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -48,9 +48,9 @@ fun TrainingScreen(dao: SetDao, all: List<SetEntry>, lift: Lift, details: Exerci
         Segments(listOf("Track", "History", "Graph"), tab) { tab = it }
         WorkoutWindow(Modifier.padding(top = 12.dp))
         when (tab) {
-            0 -> TrackTab(dao, all, mine, lift, date.toString(), won, saved.increment ?: t.increment, rest, slots, open)
+            0 -> TrackTab(dao, all, mine, lift, date.toString(), movements, won, saved.increment ?: t.increment, rest, slots, open)
             1 -> HistoryTab(dao, all, mine, won, saved.increment ?: t.increment)
-            else -> GraphTab(all, won, mine, Metric.entries.firstOrNull { it.name == saved.graph } ?: Metric.E1rm)
+            else -> GraphTab(all, won, mine, movements, { scope.launch { flipRole(dao, it) } }, Metric.entries.firstOrNull { it.name == saved.graph } ?: Metric.E1rm)
         }
     }
     when (panel) {
@@ -62,12 +62,14 @@ fun TrainingScreen(dao: SetDao, all: List<SetEntry>, lift: Lift, details: Exerci
 }
 
 @Composable
-private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lift: Lift, date: String, won: Set<Long>,
+private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lift: Lift, date: String, movements: Movements, won: Set<Long>,
     increment: Double, rest: Int, slots: List<Slot>, open: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val p = prefs(LocalContext.current)
     val today = mine.filter { it.date == date }.sortedBy { it.id }
-    val last = remember(mine, date) { previousSets(mine, lift.name, date) }
+    // A tired set is compared with other tired ones
+    val role = remember(all, date, movements) { roleOn(date, lift.name, all, movements) }
+    val last = remember(mine, date, role) { previousSets(mine, lift.name, date, role) }
     // Start from the next planned set, then the last one logged today, then the previous workout
     val start = today.firstOrNull { !it.done && it.reps > 0 } ?: today.lastOrNull { it.reps > 0 } ?: last.firstOrNull()
     var weight by rememberSaveable(lift.name, date) { mutableStateOf(start?.let { fmt(it.weight) }.orEmpty()) }
@@ -196,7 +198,10 @@ private fun HistoryTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, w
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(days) { (date, sets) ->
             Column(Modifier.fillMaxWidth().card().padding(horizontal = 14.dp, vertical = 12.dp)) {
-                Text(dayTitle(LocalDate.parse(date)), color = Pink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(dayTitle(LocalDate.parse(date)), Modifier.weight(1f), color = Pink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    if (sets.any { it.sessionRole == SessionRole.SECONDARY }) Text(if (sets.all { it.sessionRole == SessionRole.SECONDARY }) "Secondary" else "Primary + Secondary", color = Teal, fontSize = 13.sp)
+                }
                 Text("%,d lbs volume, %d reps".format(volume(sets).toLong(), sets.sumOf { it.reps }), color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(4.dp))
                 sets.sortedBy { it.id }.forEachIndexed { i, set ->
@@ -221,7 +226,7 @@ private fun HistoryTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, w
 fun copyToToday(set: SetEntry, all: List<SetEntry>, today: LocalDate): SetEntry {
     val day = all.filter { it.date == today.toString() }
     val same = day.firstOrNull { it.exercise == set.exercise }
-    return set.copy(id = 0, date = today.toString(), notes = "", done = false,
+    return set.copy(id = 0, date = today.toString(), notes = "", done = false, rawName = null, sessionRole = (same ?: set).sessionRole, roleFrom = (same ?: set).roleFrom,
         position = same?.position ?: ((day.maxOfOrNull { it.position } ?: 0) + 1), superset = same?.superset ?: 0)
 }
 
@@ -233,7 +238,8 @@ private fun SetPanel(set: SetEntry, pr: Boolean, close: () -> Unit, edit: () -> 
             if (pr) Icon24(Ico.Trophy, "Personal record", Gold, 26.dp)
         }
         Rule()
-        Fact("Estimated 1RM", "%.1f lbs".format(set.e1rm))
+        Fact("Estimated 1RM", e1rmText(set))
+        if (set.rough) Text(ROUGH_NOTE, color = Gold, fontSize = 13.sp)
         Fact("Total Volume", "%,.0f lbs".format(set.weight * set.reps))
         if (set.notes.isNotBlank()) Text(set.notes, color = Muted, fontSize = 15.sp)
     }
@@ -259,9 +265,9 @@ private fun EditSetPanel(set: SetEntry, increment: Double, close: () -> Unit, sa
 
 private val fullDate = java.time.format.DateTimeFormatter.ofPattern("EEEE, MMM d yyyy")
 
-/** Everything done on one day, opened from the graph. The exercise the graph is about stands out. */
+/** Everything done on one day, opened from the graph. The exercise the graph is about stands out, and roles can be switched here too. */
 @Composable
-fun DayPanel(date: LocalDate, all: List<SetEntry>, won: Set<Long>, viewing: String?, close: () -> Unit) {
+fun DayPanel(date: LocalDate, all: List<SetEntry>, won: Set<Long>, viewing: String?, movements: Movements, flip: (Session) -> Unit, close: () -> Unit) {
     val day = all.filter { it.date == date.toString() && it.done }
     Panel(date.format(fullDate), close) {
         val exercises = sessions(day)
@@ -273,6 +279,7 @@ fun DayPanel(date: LocalDate, all: List<SetEntry>, won: Set<Long>, viewing: Stri
                     Text(s.name, Modifier.weight(1f), color = Color.White, fontSize = 16.sp, fontWeight = if (here) FontWeight.SemiBold else FontWeight.Medium)
                     if (here) Text("Viewing", Modifier.background(Pink, SmallShape).padding(horizontal = 8.dp, vertical = 2.dp), color = Bg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
+                if (showsRole(s, movements)) RoleChip(s) { flip(s) }
                 Box(Modifier.padding(top = 5.dp, bottom = 2.dp).fillMaxWidth().height(2.dp).background(groupColor(categoryOf(s.sets.first().category, s.name))))
                 s.sets.forEachIndexed { i, set -> SetLine(set, set.id in won, i + 1) }
             }
@@ -282,12 +289,16 @@ fun DayPanel(date: LocalDate, all: List<SetEntry>, won: Set<Long>, viewing: Stri
 
 @Composable
 private fun RecordsPanel(mine: List<SetEntry>, close: () -> Unit) {
-    val records = remember(mine) { repMaxes(mine) }
+    val roles = SessionRole.entries.filter { r -> mine.any { it.done && it.sessionRole == r } }
+    var role by remember { mutableStateOf(roles.firstOrNull() ?: SessionRole.PRIMARY) }
+    val shown = remember(mine, role) { mine.filter { it.sessionRole == role } }
+    val records = remember(shown) { repMaxes(shown) }
     Panel("Personal records", close) {
+        if (roles.size > 1) Segments(roles.map { it.label }, roles.indexOf(role).coerceAtLeast(0), compact = true) { role = roles[it] }
         if (records.isEmpty()) Text("Finish a set to start your records.", color = Muted)
         else {
-            val best = mine.filter { it.done && it.reps > 0 }.maxByOrNull { it.e1rm }
-            if (best != null) Fact("Estimated 1RM", "%.1f lbs, from %s × %d".format(best.e1rm, fmt(best.weight), best.reps))
+            val best = shown.filter { it.done && it.reps > 0 }.maxByOrNull { it.e1rm }
+            if (best != null) Fact("Estimated 1RM", "${e1rmText(best)}, from ${fmt(best.weight)} × ${best.reps}")
             Rule()
             records.forEach { r ->
                 val color = if (r.own) Color.White else Color(0xFF7A7A86)

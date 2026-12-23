@@ -106,7 +106,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                 Entry(key, { key = it; secrets(context).edit().putString("gemini", it.trim()).apply(); changed() }, "Gemini API key (optional)",
                     keyboard = KeyboardType.Password, transformation = PasswordVisualTransformation())
                 Text("Get a free key at aistudio.google.com. It stays on this phone. Tapping Analyze sends a summary of your " +
-                    "workouts, steps, sleep, nutrition, body profile and DEXA results to Google, which may use free-tier content to improve its products.", color = Muted, fontSize = 13.sp)
+                    "workouts, steps, sleep, nutrition, body profile and DEXA results to Google. When a new exercise isn't recognized, its name is sent once with your other exercise names, to match and clean it up. Google may use free-tier content to improve its products.", color = Muted, fontSize = 13.sp)
             }
 
             SectionBar("Backup / CSV")

@@ -31,15 +31,16 @@ enum class Core(val label: String, val men: List<Double>, val women: List<Double
 }
 
 const val OTHER = "OTHER"
+/** Saved when Gemini was asked and couldn't place a name, so the same name isn't sent again. */
+const val UNSURE = "UNSURE"
 const val BY_YOU = "You"
 const val BY_RULE = "Auto"
 const val BY_GEMINI = "Gemini"
 val tiers = listOf("Untrained", "Beginner", "Novice", "Intermediate", "Advanced")
 
 /** What an exercise counts as. `core` is null for exercises that aren't part of the level, such as curls. */
-data class Match(val core: Core?, val variant: Variant?, val source: String)
+data class Match(val core: Core?, val variant: Variant?, val source: String, val movement: Movement? = null)
 
-/** "🟥 Lat Pulldown (Primary)" and "Lat Pulldown (Light)" share one key, so one mapping covers both. */
 fun mappingKey(name: String): String = plainName(name).lowercase()
 
 private val notCore = Regex("\\b(curls?|raises?|fly|flye|flyes|flies|crossovers?|pec deck|extensions?|push ?downs?|skull ?crushers?|dips?|calf|calves|crunch|crunches|sit ?ups?|plank|" +
@@ -77,57 +78,71 @@ fun resolve(name: String, saved: Map<String, ExerciseMapping>): Match? {
     val own = saved[mappingKey(name)]
     fun ExerciseMapping.match(): Match {
         val core = Core.entries.firstOrNull { it.name == lift }
-        return Match(core, core?.variant(variant), source)
+        return Match(core, core?.variant(variant), source, Movement.entries.firstOrNull { it.name == movement })
     }
     if (own?.source == BY_YOU) return own.match()
-    return ruleFor(name) ?: own?.match()
+    return ruleFor(name) ?: own?.takeIf { it.lift != UNSURE }?.match()
 }
 
-/** Where one lift stands. `raw` is your e1RM, and `next` how much more of it the next tier takes, both in the pounds you load. */
+/**
+ * What a tier takes, as an estimated one-rep max in the pounds you load on that variant. This is the only place a variant's
+ * factor touches a target, and nothing scales the shown e1RM, so targets, e1RM and the gap between them share one basis.
+ */
+fun tierTarget(core: Core, tier: Int, variant: Variant, bodyweight: Double, female: Boolean): Double = core.ratios(female)[tier - 1] * bodyweight / variant.factor
+
+/** Where one lift stands. `raw` is your e1RM, and `next` how much more e1RM the next tier takes. */
 data class LiftLevel(val core: Core, val set: SetEntry, val variant: Variant, val score: Double, val next: Double?) {
     val raw get() = set.e1rm
     val level get() = score.toInt()
 }
 
 data class Strength(val rank: String, val progress: Float, val level: Int, val weekSessions: Int, val pr: String,
-    val lifts: List<LiftLevel> = emptyList(), val unmapped: List<String> = emptyList(), val bodyweight: Double = 0.0, val female: Boolean = false) {
+    val lifts: List<LiftLevel> = emptyList(), val unmapped: List<String> = emptyList(), val bodyweight: Double = 0.0, val female: Boolean = false,
+    val secondary: Map<Core, SetEntry> = emptyMap()) {
     val ranked get() = lifts.isNotEmpty()
     val basis get() = "Based on ${lifts.size} of ${Core.entries.size} lifts"
 }
 
-/** The best set of each core lift over the last 90 days it was trained, rated against bodyweight. */
+/** Each core lift's sets from the last 90 days it was trained in that way, best first by barbell equivalent. */
+private fun bestSets(sets: List<SetEntry>, matches: Map<String, Match?>): Map<Core, SetEntry> =
+    sets.filter { it.weight > 0 }.groupBy { matches[it.exercise]?.core }.mapNotNull { (core, mine) ->
+        if (core == null) return@mapNotNull null
+        val from = LocalDate.parse(mine.maxOf { it.date }).minusDays(90).toString()
+        // Only picks which set to show when variants differ. The e1RM itself is never scaled.
+        core to mine.filter { it.date >= from }.maxBy { it.e1rm * (matches[it.exercise]?.variant ?: core.variants.first()).factor }
+    }.toMap()
+
+/** The best primary set of each core lift, rated against bodyweight. Secondary sets are left out, so a lift done tired can't pull a tier down. */
 fun liftLevels(done: List<SetEntry>, bodyweight: Double, female: Boolean, saved: Map<String, ExerciseMapping>): List<LiftLevel> {
     val matches = done.map { it.exercise }.distinct().associateWith { resolve(it, saved) }
-    val byCore = done.filter { it.weight > 0 }.groupBy { matches[it.exercise]?.core }
+    val best = bestSets(done.filter { it.sessionRole == SessionRole.PRIMARY }, matches)
     return Core.entries.mapNotNull { core ->
-        val sets = byCore[core] ?: return@mapNotNull null
-        val from = LocalDate.parse(sets.maxOf { it.date }).minusDays(90).toString()
-        fun variant(s: SetEntry) = matches[s.exercise]?.variant ?: core.variants.first()
-        val best = sets.filter { it.date >= from }.maxBy { it.e1rm * variant(it).factor }
-        val factor = variant(best).factor
-        val ratios = core.ratios(female)
-        val ratio = best.e1rm * factor / bodyweight
-        val k = ratios.count { ratio >= it }
-        val lower = if (k == 0) 0.0 else ratios[k - 1]
-        LiftLevel(core, best, variant(best), if (k == 4) 4.0 else k + (ratio - lower) / (ratios[k] - lower),
-            if (k == 4) null else ratios[k] * bodyweight / factor - best.e1rm)
+        val set = best[core] ?: return@mapNotNull null
+        val variant = matches[set.exercise]?.variant ?: core.variants.first()
+        val targets = (1..4).map { tierTarget(core, it, variant, bodyweight, female) }
+        val k = targets.count { set.e1rm >= it }
+        val lower = if (k == 0) 0.0 else targets[k - 1]
+        LiftLevel(core, set, variant, if (k == 4) 4.0 else k + (set.e1rm - lower) / (targets[k] - lower), if (k == 4) null else targets[k] - set.e1rm)
     }
 }
 
 fun strength(all: List<SetEntry>, bodyweight: Double, today: LocalDate = LocalDate.now(), saved: Map<String, ExerciseMapping> = emptyMap(), female: Boolean = false): Strength {
     val sets = all.filter { it.done && it.reps > 0 && it.date <= today.toString() }
     val weekAgo = today.minusDays(6).toString()
-    var pr = "No new e1RM PR in the last 7 days"
-    var bestGain = 0.0
-    for (lift in sets.groupBy { it.exercise.lowercase() }.values) {
+    // The biggest gain on a primary lift. A secondary lift's record is only the headline when there's no other.
+    val gains = sets.groupBy { it.exercise.lowercase() to it.sessionRole }.values.mapNotNull { lift ->
         val (recent, older) = lift.partition { it.date >= weekAgo }
-        val best = recent.maxByOrNull { it.e1rm } ?: continue
-        val previous = older.maxOfOrNull { it.e1rm } ?: continue
-        val gain = best.e1rm - previous
-        if (gain > bestGain) { bestGain = gain; pr = "+%.1f lbs e1RM on %s in the last 7 days".format(gain, plainName(best.exercise)) }
+        val best = recent.maxByOrNull { it.e1rm } ?: return@mapNotNull null
+        val gain = best.e1rm - (older.maxOfOrNull { it.e1rm } ?: return@mapNotNull null)
+        if (gain > 0) Triple(gain, best, best.sessionRole == SessionRole.SECONDARY) else null
     }
+    val top = gains.filter { !it.third }.maxByOrNull { it.first } ?: gains.maxByOrNull { it.first }
+    val pr = if (top == null) "No new e1RM PR in the last 7 days"
+        else (if (top.third) "Secondary PR: " else "") + "+%.1f lbs e1RM on %s in the last 7 days".format(top.first, plainName(top.second.exercise))
     val lifts = liftLevels(sets, bodyweight, female, saved)
+    val matches = sets.map { it.exercise }.distinct().associateWith { resolve(it, saved) }
+    val secondary = bestSets(sets.filter { it.sessionRole == SessionRole.SECONDARY }, matches)
     val p = if (lifts.isEmpty()) 0.0 else lifts.map { it.score }.average()
-    val unknown = sets.map { it.exercise }.distinct().filter { resolve(it, saved) == null }.map { plainName(it).ifEmpty { it } }.distinct()
-    return Strength(if (lifts.isEmpty()) "No level yet" else tiers[p.toInt()], p.toFloat(), p.toInt(), workoutsThisWeek(all, today), pr, lifts, unknown, bodyweight, female)
+    val unknown = matches.filterValues { it == null }.keys.map { plainName(it) }.distinctBy { it.lowercase() }
+    return Strength(if (lifts.isEmpty()) "No level yet" else tiers[p.toInt()], p.toFloat(), p.toInt(), workoutsThisWeek(all, today), pr, lifts, unknown, bodyweight, female, secondary)
 }

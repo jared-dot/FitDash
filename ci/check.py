@@ -64,9 +64,10 @@ def strength():
     shot('03c_mapping')
     tap('Lat Pulldown')
     shot('03d_mapping_choice')
+    # One tap on a lift saves it
     tap('Not part of the level')
-    tap('Save', scroll=False)
     expect(sql("SELECT lift,source FROM ExerciseMapping WHERE name='lat pulldown'") == 'OTHER|You', 'a changed mapping is saved')
+    tap('Done', scroll=False)
     tap('Close', scroll=False)
     expect(shows('Based on 2 of 6 lifts', False), 'the level follows the mapping')
     tap('Close', scroll=False)
@@ -122,6 +123,14 @@ def history():
     # The last workout is six days back
     for _ in range(6):
         tap('Previous day', scroll=False)
+    # Every exercise is alone in its movement here, so all are primary until one is switched
+    role = f"SELECT DISTINCT sessionRole,roleFrom FROM SetEntry WHERE exercise='{BENCH}' AND date=(SELECT max(date) FROM SetEntry)"
+    expect(sql(role) == 'PRIMARY|AUTO', 'the first lift of a movement starts as primary')
+    tap('Primary', scroll=False)
+    expect(sql(role) == 'SECONDARY|YOU', 'one tap makes it secondary')
+    shot('03e_roles')
+    tap('Secondary', scroll=False)
+    expect(sql(role) == 'PRIMARY|YOU', 'another tap makes it primary again')
     tap(BENCH, exact=False)
     tap('History', exact=False)
     shot('04_history')
@@ -203,6 +212,9 @@ def widgets():
     shot('14_widget_settings')
     for name in ('4-in-1', 'Steps', 'Nutrition'):
         if name != '4-in-1':
+            # The buttons for single widgets are a little further down
+            sh('input swipe 540 1500 540 1100 400')
+            time.sleep(1)
             tap_last(name)
         time.sleep(1.5)
         if name == '4-in-1':

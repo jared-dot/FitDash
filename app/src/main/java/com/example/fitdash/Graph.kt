@@ -48,7 +48,7 @@ private val shortDate = DateTimeFormatter.ofPattern("d MMM")
 private val longDate = DateTimeFormatter.ofPattern("MMMM d yyyy")
 
 @Composable
-fun GraphTab(all: List<SetEntry>, won: Set<Long>, mine: List<SetEntry>, defaultMetric: Metric) {
+fun GraphTab(all: List<SetEntry>, won: Set<Long>, mine: List<SetEntry>, movements: Movements, flip: (Session) -> Unit, defaultMetric: Metric) {
     val p = prefs(LocalContext.current)
     val today = LocalDate.now()
     var metric by rememberSaveable { mutableStateOf(defaultMetric) }
@@ -92,24 +92,28 @@ fun GraphTab(all: List<SetEntry>, won: Set<Long>, mine: List<SetEntry>, defaultM
                 LineChart(points, picked, { picked = it }, Pink, showPoints = dots, showTrend = trend, fromZero = zero,
                     label = "${metric.label}, ${points.size} workouts")
             }
+            if (metric == Metric.E1rm && remember(mine) { val done = mine.filter { it.done }; headline(done).size < done.size })
+                Text("Primary sets only. Secondary ones are left out, because they're done tired.", color = Muted, fontSize = 13.sp)
             val point = points.getOrNull(picked)
             Row(Modifier.fillMaxWidth().card().clickable(enabled = point != null, onClickLabel = "Open this day's workout") { opened = point?.date }
                 .heightIn(min = 72.dp).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (point == null) Text("Tap a point on the graph to view more details", Modifier.fillMaxWidth(), color = Muted, fontSize = 15.sp, textAlign = TextAlign.Center)
                 else {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val rough = metric == Metric.E1rm && headline(mine).filter { it.done && it.date == point.date.toString() }.maxByOrNull { it.e1rm }?.rough == true
                         Text(buildAnnotatedString {
+                            if (rough) append("≈ ")
                             append("%,.1f ${metric.unit}".format(point.value).replace(".0 reps", " reps"))
                             withStyle(SpanStyle(Muted, 15.sp, FontWeight.Normal)) { append(" (${pointDetail(mine, metric, reps, point.date)})") }
                         }, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                        Text(point.date.format(longDate), color = Muted, fontSize = 14.sp)
+                        Text(point.date.format(longDate) + if (rough) ", rougher estimate at 10+ reps" else "", color = Muted, fontSize = 14.sp)
                     }
                     Icon24(Ico.Right, null, Muted, 20.dp)
                 }
             }
         }
     }
-    opened?.let { DayPanel(it, all, won, mine.firstOrNull()?.exercise) { opened = null } }
+    opened?.let { DayPanel(it, all, won, mine.firstOrNull()?.exercise, movements, flip) { opened = null } }
 }
 
 /** Dates run to scale, so gaps between workouts show as gaps. `picked` is the ringed point, or -1. */

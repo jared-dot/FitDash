@@ -46,18 +46,25 @@ class MainActivity : ComponentActivity() {
                 // Settings live in SharedPreferences, so this counter is what makes the screens re-read them
                 var edits by remember { mutableIntStateOf(0) }
                 val changed: () -> Unit = { edits++ }
-                val sets by allSets.collectAsState(emptyList())
+                val stored by allSets.collectAsState(emptyList())
                 val raw by allBody.collectAsState(emptyList())
                 val scans by allScans.collectAsState(emptyList())
                 val profile by myProfile.collectAsState(null)
-                val mappings by myMappings.collectAsState(emptyList())
-                val me = remember(profile, scans, mappings) { Me(profile ?: BodyProfile(), scans, mappings.associateBy { it.name }) }
+                // Null until it has loaded
+                val mappings by myMappings.collectAsState(null)
+                val me = remember(profile, scans, mappings) { Me(profile ?: BodyProfile(), scans, mappings.orEmpty().associateBy { it.name }) }
+                // Primary or secondary follows from each workout's order, so any change to a workout or a mapping settles it again
+                val movements = remember(mappings) { Movements(me.mapping) }
+                val sets = remember(stored, movements) { assignRoles(stored, movements) }
+                LaunchedEffect(stored, mappings) { if (mappings != null) saveRoles(dao, stored, sets) }
                 val body = remember(raw, scans) { timeline(raw, scans) }
                 val t = remember(edits, body) { targets(p, body.lastOrNull { it.weight != null }?.weight) }
                 val live = remember(edits) { p.getBoolean("live", false) }
                 val name = remember(edits) { displayName(this) }
                 val key = remember(edits) { secrets(this).getString("gemini", null).orEmpty() }
                 val cardio = remember(edits) { p.getBoolean("cardio", false) }
+                // A name nobody knows is asked about once, when it first shows up. Every later look uses the saved answer.
+                LaunchedEffect(sets, mappings, key, resumes) { if (mappings != null && key.isNotBlank() && namesToAsk(sets, me.mapping).isNotEmpty()) NameCheck.start(applicationContext, dao) }
                 // Keeps the bedtime reminder in step with the settings
                 LaunchedEffect(edits) { Bedtime.schedule(applicationContext) }
                 val mock = remember(edits) { p.getInt("mock", 0) }
@@ -122,7 +129,7 @@ class MainActivity : ComponentActivity() {
                 val home = { screen = "home" }
                 if (screen != "home") BackHandler { screen = "home" }
                 when (screen) {
-                    "log" -> LogScreen(dao, sets, t, home)
+                    "log" -> LogScreen(dao, sets, t, movements, home)
                     "body" -> BodyScreen(dao, raw, me, bodySync.takeIf { live }, t, changed, home)
                     "settings" -> SettingsScreen(dao, sets, raw, me, t, resumes, changed, home)
                     else -> DashboardScreen(dao, name, sets, body, me, bodySync.takeIf { live }, day, t, shown, insights, key.isNotBlank(), cardio, { mode ->

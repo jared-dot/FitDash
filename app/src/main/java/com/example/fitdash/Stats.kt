@@ -24,9 +24,9 @@ fun longestStreak(days: List<Boolean>): Int {
 
 fun startOfWeek(today: LocalDate): LocalDate = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
 
-/** Drops color squares and tags, so "🟥 Lat Pulldown (Primary)" matches "Lat Pulldown". */
+/** A name for showing and matching, without symbols or old role markers. Words in brackets, such as "(Dumbbell)", stay. */
 fun plainName(name: String): String =
-    name.replace(Regex("\\([^)]*\\)"), " ").replace(Regex("[^\\p{L}\\p{N} /&'.-]"), " ").replace(Regex("\\s+"), " ").trim()
+    parseName(name).name.replace(Regex("[^\\p{L}\\p{N} /&'.-]"), " ").replace(Regex("\\s+"), " ").trim()
 
 /** Days with at least one finished set, oldest first. */
 fun workoutDays(sets: List<SetEntry>): List<LocalDate> =
@@ -37,11 +37,12 @@ fun workoutsThisWeek(sets: List<SetEntry>, today: LocalDate): Int =
 
 /**
  * Ids of sets that were a personal record when performed: more weight than any earlier set of that exercise
- * with the same reps or more. The first day an exercise is logged sets the baseline and earns nothing.
+ * with the same reps or more. The first day an exercise is logged sets the baseline and earns nothing. Secondary sets
+ * are only compared with other secondary sets, so a lift done tired can still earn its own records.
  */
 fun trophies(sets: List<SetEntry>): Set<Long> {
     val won = mutableSetOf<Long>()
-    for (lift in sets.filter { it.done && it.reps > 0 }.groupBy { it.exercise.lowercase() }.values) {
+    for (lift in sets.filter { it.done && it.reps > 0 }.groupBy { it.exercise.lowercase() to it.sessionRole }.values) {
         val ordered = lift.sortedWith(compareBy({ it.date }, { it.id }))
         val best = DoubleArray(101)
         for (s in ordered) {
@@ -79,9 +80,9 @@ enum class Metric(val label: String, val unit: String, val needsReps: Boolean = 
 
 data class Point(val date: LocalDate, val value: Double)
 
-/** One point per workout day, oldest first. `reps` is used by the two metrics that ask for a rep count. */
+/** One point per workout day, oldest first. `reps` is used by the two metrics that ask for a rep count. The e1RM only looks at headline sets. */
 fun series(mine: List<SetEntry>, metric: Metric, reps: Int = 1): List<Point> {
-    val days = mine.filter { it.done && it.reps > 0 }.groupBy { it.date }.toList().sortedBy { it.first }
+    val days = (if (metric == Metric.E1rm) headline(mine) else mine).filter { it.done && it.reps > 0 }.groupBy { it.date }.toList().sortedBy { it.first }
     var record = 0.0
     return days.mapNotNull { (date, sets) ->
         val value: Double? = when (metric) {
@@ -101,7 +102,7 @@ fun series(mine: List<SetEntry>, metric: Metric, reps: Int = 1): List<Point> {
 
 /** The set behind a point on the graph, such as "105.0 lbs × 10 reps", or how many sets a total adds up. */
 fun pointDetail(mine: List<SetEntry>, metric: Metric, reps: Int, date: LocalDate): String {
-    val sets = mine.filter { it.done && it.reps > 0 && it.date == date.toString() }
+    val sets = (if (metric == Metric.E1rm) headline(mine) else mine).filter { it.done && it.reps > 0 && it.date == date.toString() }
     val heaviest = compareBy<SetEntry> { it.weight }.thenBy { it.reps }
     val set = when (metric) {
         Metric.E1rm -> sets.maxByOrNull { it.e1rm }
@@ -179,25 +180,32 @@ fun parseSets(text: String): List<Pair<Double, Int>> = text.split(";").mapNotNul
 
 fun writeSets(sets: List<Pair<Double, Int>>): String = sets.joinToString(";") { "${it.first}x${it.second}" }
 
-/** The finished sets from the last workout before `date` that included this exercise. */
-fun previousSets(all: List<SetEntry>, exercise: String, date: String): List<SetEntry> {
-    val mine = all.filter { it.done && it.reps > 0 && it.date < date && it.exercise.equals(exercise, ignoreCase = true) }
+/** The finished sets from the last workout before `date` that included this exercise, in the same role if it was ever done that way. */
+fun previousSets(all: List<SetEntry>, exercise: String, date: String, role: SessionRole? = null): List<SetEntry> {
+    val every = all.filter { it.done && it.reps > 0 && it.date < date && it.exercise.equals(exercise, ignoreCase = true) }
+    val mine = every.filter { role == null || it.sessionRole == role }.ifEmpty { every }
     val last = mine.maxOfOrNull { it.date } ?: return emptyList()
     return mine.filter { it.date == last }
 }
 
 /** Turns routine exercises into unticked sets for a day. Exercises already in that day are left alone. */
-fun planSets(plans: List<RoutineExercise>, all: List<SetEntry>, date: String): List<SetEntry> {
+fun planSets(plans: List<RoutineExercise>, all: List<SetEntry>, date: String, movements: Movements = Movements()): List<SetEntry> {
     val today = all.filter { it.date == date }
     val present = today.map { it.exercise.lowercase() }.toSet()
     val lastPosition = today.maxOfOrNull { it.position } ?: 0
     val lastSuperset = today.maxOfOrNull { it.superset } ?: 0
-    return plans.filter { it.exercise.lowercase() !in present }.flatMapIndexed { i, plan ->
-        val sets = parseSets(plan.sets).ifEmpty { previousSets(all, plan.exercise, date).map { it.weight to it.reps } }
+    val fresh = plans.filter { it.exercise.lowercase() !in present }
+    // The roles these will get from their order, so each one copies a workout where it was done the same way
+    val roles = assignRoles(today + fresh.mapIndexed { i, plan ->
+        SetEntry(id = -1L - i, date = date, exercise = plan.exercise, category = "", weight = 0.0, reps = 0, position = lastPosition + i + 1, done = false,
+            sessionRole = plan.role ?: SessionRole.PRIMARY, roleFrom = if (plan.role == null) RoleFrom.AUTO else RoleFrom.YOU) }, movements).takeLast(fresh.size).map { it.sessionRole }
+    return fresh.flatMapIndexed { i, plan ->
+        val sets = parseSets(plan.sets).ifEmpty { previousSets(all, plan.exercise, date, roles[i]).map { it.weight to it.reps } }
             .ifEmpty { listOf(0.0 to 0) }
         sets.map { (w, r) ->
             SetEntry(date = date, exercise = plan.exercise, category = plan.category, weight = w, reps = r,
-                position = lastPosition + i + 1, superset = if (plan.superset == 0) 0 else lastSuperset + plan.superset, done = false)
+                position = lastPosition + i + 1, superset = if (plan.superset == 0) 0 else lastSuperset + plan.superset, done = false,
+                sessionRole = roles[i], roleFrom = if (plan.role == null) RoleFrom.AUTO else RoleFrom.YOU)
         }
     }
 }

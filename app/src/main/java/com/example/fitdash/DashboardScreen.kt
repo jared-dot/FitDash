@@ -107,6 +107,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             if (!resting) WeekWindow(remember(sets, t, today) { weekStrip(sets, t.gym, today) })
             Text(s.pr, color = Color.White, fontSize = 14.sp)
             Text(if (s.ranked) s.basis + if (s.unmapped.isEmpty()) "." else ". ${s.unmapped.size} exercise${if (s.unmapped.size == 1) " isn't" else "s aren't"} matched to a lift yet."
+                else if (s.secondary.isNotEmpty()) "Only secondary sets so far. Your level comes from primary ones. To change a role, tap it in the workout log."
                 else "Your level comes from bench, incline bench, squat, deadlift or RDL, pulldown or row, and overhead press. Log one to get it.", color = Muted, fontSize = 13.sp)
             QuietButton("Strength Standards", Modifier.fillMaxWidth(), icon = Ico.Trophy) { standards = true }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

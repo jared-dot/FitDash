@@ -76,7 +76,7 @@ private sealed interface Task {
 
 /** FitNotes' exercise screen: "All Exercises" or one of your routines, switched from the title. */
 @Composable
-fun ExerciseHub(dao: SetDao, lifts: List<Lift>, saved: List<Exercise>, all: List<SetEntry>, book: Book, date: String, t: Targets,
+fun ExerciseHub(dao: SetDao, lifts: List<Lift>, saved: List<Exercise>, all: List<SetEntry>, book: Book, date: String, t: Targets, movements: Movements,
     back: () -> Unit, open: (String) -> Unit, logged: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -99,7 +99,7 @@ fun ExerciseHub(dao: SetDao, lifts: List<Lift>, saved: List<Exercise>, all: List
         dao.saveExercise(now.copy(favorite = !lift.favorite))
     }
     fun log(plans: List<RoutineExercise>, then: () -> Unit) = scope.launch {
-        val sets = planSets(plans, all, date)
+        val sets = planSets(plans, all, date, movements)
         if (sets.isEmpty()) toast(context, "Already in this workout") else dao.insert(sets)
         then()
     }
@@ -198,6 +198,9 @@ fun ExerciseHub(dao: SetDao, lifts: List<Lift>, saved: List<Exercise>, all: List
         is Task.Options -> Panel(now.plan.exercise, close, listOf("Close" to close)) {
             ActionRow(Ico.Pencil, "Edit sets") { task = Task.Sets(now.plan) }
             ActionRow(Ico.Link, if (now.plan.superset == 0) "Add to superset" else "Edit superset") { task = Task.Link(now.plan) }
+            val next = if (now.plan.role == SessionRole.SECONDARY) SessionRole.PRIMARY else SessionRole.SECONDARY
+            ActionRow(if (next == SessionRole.PRIMARY) Ico.Up else Ico.Down, "Always log as ${next.label.lowercase()}") { close(); scope.launch { dao.updatePlans(listOf(now.plan.copy(role = next))) } }
+            if (now.plan.role != null) ActionRow(Ico.Refresh, "Set role by order") { close(); scope.launch { dao.updatePlans(listOf(now.plan.copy(role = null))) } }
             ActionRow(Ico.Drag, "Move to another day") { task = Task.Move(now.plan) }
             ActionRow(Ico.Info, "Exercise details") { task = Task.Details(now.plan) }
         }
@@ -235,8 +238,10 @@ fun ExerciseHub(dao: SetDao, lifts: List<Lift>, saved: List<Exercise>, all: List
             addingTo = null
             chosen = emptyList()
         }
-        Task.NewExercise -> CreateExercisePanel(query.trim(), group ?: "Chest", close) { name, category ->
+        Task.NewExercise -> CreateExercisePanel(query.trim(), group ?: "Chest", close) { typed, category ->
             close()
+            // The role belongs to the workout, so it isn't kept in the name
+            val name = parseName(typed).name
             // An existing exercise is used instead of being created twice
             val known = lifts.firstOrNull { it.name.equals(name, ignoreCase = true) }?.name
             scope.launch {
@@ -294,6 +299,7 @@ private fun ColumnScope.RoutineDays(dao: SetDao, scope: CoroutineScope, book: Bo
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     val sets = parseSets(plan.sets)
                                     if (plan.superset != 0) SupersetBadge(plan.superset)
+                                    plan.role?.let { Text(it.label, color = if (it == SessionRole.PRIMARY) Pink else Teal, fontSize = 13.sp) }
                                     Text(if (sets.isEmpty()) "Copy previous sets" else sets.joinToString { "${fmt(it.first)} × ${it.second}" },
                                         color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }

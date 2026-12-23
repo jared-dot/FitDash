@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.fitdash"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.6.1"
+        versionCode = 11
+        versionName = "0.6.2"
     }
     System.getenv("KEYSTORE_FILE")?.let { path ->
         signingConfigs.getByName("debug") {
@@ -44,4 +44,6 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     testImplementation("junit:junit:4.13.2")
+    // Android's own JSON classes are empty stubs in unit tests
+    testImplementation("org.json:json:20240303")
 }

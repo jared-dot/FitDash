@@ -65,7 +65,8 @@ class StatsTest {
     @Test fun `tagged FitNotes names still get a strength rank`() {
         assertEquals("Incline Barbell Bench Press", plainName("🟥 Incline Barbell Bench Press (Primary)"))
         assertEquals("Cable Low Row - Narrow Grip", plainName("🟩 Cable Low Row - Narrow Grip (Light)"))
-        val ranked = strength(listOf(set("2026-12-16", 135.0, 5, "🟩 Flat Barbell Bench Press (Light)")), 170.0, tuesday)
+        assertEquals("Bench Press Dumbbell", plainName("Bench Press (Dumbbell)"))
+        val ranked = strength(listOf(set("2026-12-16", 135.0, 5)), 170.0, tuesday)
         assertEquals("Novice", ranked.rank)
         assertEquals(2, ranked.level)
         val gain = strength(listOf(set("2026-12-09", 100.0, 5, "🟥 Lat Pulldown (Primary)"), set("2026-12-16", 105.0, 5, "🟥 Lat Pulldown (Primary)")), 170.0, tuesday)
@@ -77,7 +78,7 @@ class StatsTest {
     }
 
     @Test fun `machine lifts count at a cautious factor`() {
-        val s = strength(listOf(set("2026-12-16", 200.0, 8, "🟥 Hack Squat (Primary)"), set("2026-12-16", 150.0, 8, "Romanian Deadlift - Smith Machine")), 170.0, tuesday)
+        val s = strength(listOf(set("2026-12-16", 200.0, 8, "Hack Squat"), set("2026-12-16", 150.0, 8, "Romanian Deadlift - Smith Machine")), 170.0, tuesday)
         assertEquals("Beginner", s.rank); assertEquals("Based on 2 of 6 lifts", s.basis); assertEquals(1.62f, s.progress, .01f)
         val hack = s.lifts.first { it.core == Core.SQUAT_HACK }
         assertTrue(hack.variant.estimate)
@@ -89,6 +90,43 @@ class StatsTest {
         val women = strength(listOf(set("2026-12-16", 135.0, 5)), 170.0, tuesday, female = true)
         assertEquals("Intermediate", women.rank)
         assertEquals(null, strength(listOf(set("2026-12-16", 400.0, 5)), 170.0, tuesday).lifts.single().next)
+    }
+
+    @Test fun `e1RM rises with reps and flattens on long sets`() {
+        fun epley(reps: Int) = 1 + reps / 30.0
+        assertEquals(1.0, repFactor(1), 1e-9); assertEquals(1.1667, repFactor(5), 1e-4)
+        assertEquals(1.3176, repFactor(10), 1e-4); assertEquals(1.3541, repFactor(12), 1e-4); assertEquals(1.4265, repFactor(15), 1e-4)
+        // More reps at the same weight never lowers it
+        for (r in 1..59) assertTrue("$r to ${r + 1}", repFactor(r + 1) > repFactor(r))
+        // Epley up to 9, below it from 10, and further below the longer the set
+        for (r in 2..9) assertEquals(epley(r), repFactor(r), 1e-9)
+        fun wathan(reps: Int) = 1 / (0.488 + 0.538 * Math.exp(-0.075 * reps))
+        fun mayhew(reps: Int) = 1 / (0.522 + 0.419 * Math.exp(-0.055 * reps))
+        for (r in 10..30) assertTrue("$r", repFactor(r) < wathan(r))
+        // Within 1% of the formula that did best in tests, over the reps most sets are done at
+        for (r in 10..15) assertEquals("$r", mayhew(r), repFactor(r), mayhew(r) * 0.01)
+        for (r in 10..30) assertTrue("$r", repFactor(r) < epley(r) && epley(r + 1) - repFactor(r + 1) > epley(r) - repFactor(r))
+        // No jump where the formulas meet, and no single extra rep past 10 is worth more than Epley's
+        for (r in 9..40) assertTrue("$r", repFactor(r + 1) - repFactor(r) < 1 / 30.0)
+        val ten = set("2026-12-16", 105.0, 10)
+        assertEquals(138.3, ten.e1rm, .05); assertTrue(ten.rough); assertFalse(set("2026-12-16", 105.0, 9).rough)
+        assertEquals("≈ 138.3 lbs ± 12", e1rmText(ten)); assertEquals("116.7 lbs ± 6", e1rmText(set("2026-12-16", 100.0, 5))); assertEquals("100.0 lbs", e1rmText(set("2026-12-16", 100.0, 1)))
+    }
+
+    @Test fun `variant factors are applied exactly once`() {
+        for (core in Core.entries) for (v in core.variants) for (female in listOf(false, true)) for (tier in 1..4) {
+            val saved = mapOf("lift x" to ExerciseMapping("lift x", core.name, v.id, BY_YOU))
+            fun at(weight: Double) = strength(listOf(set("2026-12-16", weight, 1, "Lift X")), 170.0, tuesday, saved, female).lifts.single()
+            val what = "$core ${v.id} $tier"
+            // The target in the table is the barbell ratio over the factor, once
+            val target = tierTarget(core, tier, v, 170.0, female)
+            assertEquals(what, core.ratios(female)[tier - 1] * 170.0 / v.factor, target, 1e-9)
+            // Lifting exactly the target reaches the tier, and a pound less doesn't
+            assertEquals(what, tier, at(target + 1e-6).level); assertEquals(what, tier - 1, at(target - 1).level)
+            // The gap is the target minus the shown e1RM, and closing it is what it takes
+            val short = at(target * 0.99)
+            assertEquals(what, target, short.raw + short.next!!, 1e-6); assertEquals(what, short.level + 1, at(short.raw + short.next!! + 1e-6).level)
+        }
     }
 
     @Test fun `exercise names map to the right lift`() {
@@ -111,6 +149,159 @@ class StatsTest {
         assertEquals(Core.PULL_ROW, resolve("Lat Pulldown", saved("Lat Pulldown", OTHER, "", BY_GEMINI))!!.core)
         val zercher = resolve("Zercher Thing", saved("Zercher Thing", "SQUAT_HACK", "barbell", BY_GEMINI))!!
         assertEquals(Core.SQUAT_HACK to BY_GEMINI, zercher.core to zercher.source)
+    }
+
+    private val noMappings = Movements()
+    private fun roles(sets: List<SetEntry>) = assignRoles(sets, noMappings).map { it.sessionRole.name.take(1) }.joinToString("")
+
+    @Test fun `the first lift of a movement is primary and later ones are secondary`() {
+        val day = "2026-12-16"
+        // Incline takes the horizontal push slot. Other movements keep their own, and curls never compete.
+        val names = listOf("Incline Barbell Bench Press", "Lat Pulldown", "Flat Barbell Bench Press", "Hack Squat", "Romanian Deadlift", "Seated Cable Row", "Overhead Press", "Barbell Curl", "Dumbbell Curl", "Barbell Squat")
+        assertEquals("PPSPPPPPPS", roles(names.mapIndexed { i, n -> set(day, 100.0, 8, n, position = i) }))
+        // Order comes from the workout, not from when sets were saved
+        assertEquals("SP", roles(listOf(set(day, 100.0, 8, "Flat Barbell Bench Press", position = 5), set(day, 100.0, 8, "Incline Barbell Bench Press", position = 2))))
+        // Push-ups to warm up aren't a rated lift, so they don't take the slot
+        assertEquals("PP", roles(listOf(set(day, 0.0, 20, "Push Up", position = 0), set(day, 135.0, 5, position = 1))))
+    }
+
+    @Test fun `supersets and split blocks count each exercise once`() {
+        val day = "2026-12-16"
+        val names = listOf("Flat Barbell Bench Press", "Lat Pulldown", "Flat Barbell Bench Press", "Lat Pulldown", "Incline Barbell Bench Press", "Flat Barbell Bench Press")
+        assertEquals("PPPPSP", roles(names.mapIndexed { i, n -> set(day, 100.0, 8, n, position = i, superset = if (i < 4) 1 else 0) }))
+        // A planned exercise that was skipped doesn't hold the slot
+        assertEquals("SP", roles(listOf(set(day, 100.0, 8, "Incline Barbell Bench Press", done = false, position = 1), set(day, 100.0, 8, position = 2))))
+    }
+
+    @Test fun `order never changes a role that was imported or set by hand`() {
+        val light = set("2026-12-10", 100.0, 10, "Lat Pulldown").copy(sessionRole = SessionRole.SECONDARY, roleFrom = RoleFrom.IMPORT)
+        val heavy = set("2026-12-16", 130.0, 8, "Lat Pulldown")
+        // Alone on its day, a light pulldown would be first in line, and still stays secondary
+        assertEquals("SP", roles(listOf(light, heavy)))
+        assertEquals("SP", roles(listOf(light.copy(roleFrom = RoleFrom.YOU), heavy)))
+        // A set added to that exercise follows it
+        assertEquals("SSP", roles(listOf(light, set("2026-12-10", 105.0, 8, "Lat Pulldown"), heavy)))
+        // With the first bench marked secondary, the slot is free for the next one
+        assertEquals("SP", roles(listOf(set("2026-12-11", 95.0, 10, position = 1).copy(sessionRole = SessionRole.SECONDARY, roleFrom = RoleFrom.YOU), set("2026-12-11", 135.0, 5, "Incline Barbell Bench Press", position = 2))))
+        // Copying it to today keeps the choice, and an automatic one is worked out again
+        assertEquals(SessionRole.SECONDARY to RoleFrom.IMPORT, copyToToday(light, listOf(light), tuesday).let { it.sessionRole to it.roleFrom })
+        assertEquals(SessionRole.SECONDARY, roleOn("2026-12-10", "lat pulldown", listOf(light, heavy), noMappings))
+        assertEquals(SessionRole.PRIMARY, roleOn("2026-12-22", "Lat Pulldown", listOf(light, heavy), noMappings))
+    }
+
+    @Test fun `secondary sets never touch the tier but earn their own records`() {
+        val heavy = set("2026-08-01", 145.0, 5)
+        val tired = listOf(set("2026-12-10", 115.0, 10), set("2026-12-16", 120.0, 10)).map { it.copy(sessionRole = SessionRole.SECONDARY, roleFrom = RoleFrom.IMPORT) }
+        val s = strength(listOf(heavy) + tired, 170.0, tuesday)
+        // The heavy set is over 90 days older than the light ones, and still rates the lift
+        assertEquals(145.0, s.lifts.single().set.weight, 0.0); assertEquals(120.0, s.secondary.getValue(Core.BENCH).weight, 0.0)
+        assertEquals("Secondary PR: +6.6 lbs e1RM on Flat Barbell Bench Press in the last 7 days", s.pr)
+        assertEquals(setOf(tired[1].id), trophies(listOf(heavy) + tired))
+        assertEquals(listOf(heavy.e1rm), series(listOf(heavy) + tired, Metric.E1rm).map { it.value })
+        assertEquals(3, series(listOf(heavy) + tired, Metric.WorkoutVolume).size)
+        // Only ever done tired: no tier, but the graph still has something to show
+        val only = strength(tired, 170.0, tuesday)
+        assertFalse(only.ranked); assertEquals(2, series(tired, Metric.E1rm).size)
+        // Last time compares like with like
+        assertEquals(listOf(120.0), previousSets(listOf(heavy) + tired, "Flat Barbell Bench Press", "2026-12-22", SessionRole.SECONDARY).map { it.weight })
+        assertEquals(listOf(145.0), previousSets(listOf(heavy) + tired, "Flat Barbell Bench Press", "2026-12-22", SessionRole.PRIMARY).map { it.weight })
+    }
+
+    @Test fun `old markers become a role and leave the name`() {
+        for ((raw, name, role) in listOf(Triple("🟥 Lat Pulldown (Primary)", "Lat Pulldown", SessionRole.PRIMARY), Triple("🟩 Lat Pulldown (Light)", "Lat Pulldown", SessionRole.SECONDARY), Triple("🔴 Hack Squat", "Hack Squat", SessionRole.PRIMARY),
+            Triple("Hack Squat 🟢", "Hack Squat", SessionRole.SECONDARY), Triple("Leg Curl (secondary)", "Leg Curl", SessionRole.SECONDARY), Triple("Leg Curl - Secondary", "Leg Curl", SessionRole.SECONDARY),
+            Triple("🟥 Bench Press (Dumbbell) (Secondary)", "Bench Press (Dumbbell)", SessionRole.SECONDARY), Triple("Leg Curl (Light)", "Leg Curl", SessionRole.SECONDARY), Triple("Cable Low Row - Narrow Grip", "Cable Low Row - Narrow Grip", null)))
+            assertEquals(raw, ParsedName(name, role), parseName(raw))
+    }
+
+    @Test fun `names resolve from saved aliases, then rules, and never from an unreviewed suggestion`() {
+        fun alias(raw: String, name: String, by: String, role: SessionRole? = null) = mapOf(raw to ExerciseAlias(raw, name, role, by))
+        fun of(raw: String, known: List<String> = emptyList(), aliases: Map<String, ExerciseAlias> = emptyMap(), mapping: Map<String, ExerciseMapping> = emptyMap()) = normalize(raw, known, aliases, mapping)
+        val red = "🟥 lat pulldown (Primary)"
+        // Rules use the spelling already in the log, then the built-in one
+        assertEquals("Lat pulldown", of(red, listOf("Lat pulldown")).canonicalName); assertEquals("Lat Pulldown", of(red).canonicalName)
+        val n = of(red)
+        assertEquals(listOf(red, Movement.VERTICAL_PULL, "cable", SessionRole.PRIMARY), listOf(n.rawName, n.movement, n.variant!!.id, n.role))
+        assertEquals("Pulldown, wide", of(red, aliases = alias(red, "Pulldown, wide", BY_YOU, SessionRole.PRIMARY)).canonicalName)
+        assertEquals("lat pull dn", of("lat pull dn", aliases = alias("lat pull dn", "Lat Pulldown", BY_GEMINI)).canonicalName)
+        // Kept as it is after undoing a clean-up
+        assertEquals(red, of(red, listOf(red, "Lat Pulldown")).canonicalName)
+        // A saved Gemini answer fills in the movement
+        assertEquals(Movement.HORIZONTAL_PULL, of("Meadows", mapping = mapOf("meadows" to ExerciseMapping("meadows", "PULL_ROW", "cable", BY_GEMINI, "HORIZONTAL_PULL"))).movement)
+        assertEquals(listOf(Movement.VERTICAL_PULL, Movement.HORIZONTAL_PULL, Movement.HORIZONTAL_PUSH, Movement.HORIZONTAL_PUSH, Movement.SQUAT, Movement.HINGE, Movement.OHP, null),
+            listOf("Lat Pulldown", "Seated Cable Row", "Incline Dumbbell Press", "Bench Press", "Hack Squat", "Smith RDL", "Overhead Press", "Leg Press").map { noMappings[it] })
+        // Imported twice, the second time after a merge, the same file adds nothing
+        val csv = "Date,Exercise,Category,Weight (lbs),Reps,Comment\n2026-12-10,🟩 Lat Pulldown (Light),Back,100,10,\n2026-12-16,🟥 Lat Pulldown (Primary),Back,130,8,\n"
+        val (sets, aliases) = normalizeSets(readCsv(csv), emptyList(), emptyMap(), emptyMap())
+        assertEquals(listOf("Lat Pulldown", "Lat Pulldown"), sets.map { it.exercise }); assertEquals("🟩 Lat Pulldown (Light)", sets[0].rawName)
+        assertEquals(listOf(SessionRole.SECONDARY to RoleFrom.IMPORT, SessionRole.PRIMARY to RoleFrom.IMPORT), sets.map { it.sessionRole to it.roleFrom })
+        assertEquals(2, aliases.size)
+        assertTrue(newSets(normalizeSets(readCsv(csv), listOf("Lat Pulldown"), aliases.associateBy { it.rawName }, emptyMap()).first, sets).isEmpty())
+        // The app's own export carries roles that were set
+        assertEquals(sets.map { it.sessionRole to it.roleFrom }, readCsv(exportCsv(sets)).map { it.sessionRole to it.roleFrom })
+        assertEquals(RoleFrom.AUTO, readCsv(exportCsv(listOf(set("2026-12-16", 100.0, 5)))).single().roleFrom)
+    }
+
+    @Test fun `duplicates are suggested, and different exercises aren't`() {
+        for ((a, b) in listOf("Lat Pulldown" to "lat pull-down", "Lat Pulldown" to "🟥 Lat Pulldown (Primary)", "DB Bench Press" to "Flat Dumbbell Bench Press", "Bench Press" to "Flat Barbell Bench Press", "Smith Machine RDL" to "Romanian Deadlift - Smith Machine",
+            "Cable Lat Pulldown" to "Lat Pulldown", "Seated Row" to "Seated Cable Row", "Tricep Push Downs" to "Triceps Pushdown", "OHP" to "Overhead Press", "Cable Flyes" to "Cable Fly", "Bench Press (Dumbbell)" to "Dumbbell Bench Press"))
+            assertEquals("$a = $b", signature(a), signature(b))
+        for ((a, b) in listOf("Lat Pulldown" to "Seated Cable Row", "Barbell Curl" to "Dumbbell Curl", "Bench Press" to "Incline Bench Press", "Front Squat" to "Barbell Squat", "Smith Machine Bench Press" to "Bench Press", "Leg Curl" to "Leg Extension", "Barbell Row" to "Dumbbell Row"))
+            assertFalse("$a = $b", signature(a) == signature(b))
+        val twins = library(emptyList(), emptyList()).map { it.name }.groupBy { signature(it) }.filterValues { it.size > 1 }
+        assertEquals("built-in exercises that look alike", emptyMap<String, List<String>>(), twins)
+
+        val sets = List(3) { set("2026-12-1$it", 100.0, 8, "Lat Pulldown") } + set("2026-12-16", 100.0, 8, "lat pull-down") + set("2026-12-16", 50.0, 8, "Zercher Thing") + set("2026-12-16", 50.0, 8, "Leg Curl")
+        val gemini = listOf(ExerciseAlias("Zercher Thing", "Zercher Squat", null, BY_GEMINI))
+        val ideas = mergeIdeas(sets, gemini, emptyList())
+        assertEquals(setOf(MergeIdea("lat pull-down", "Lat Pulldown", 1, 3, false), MergeIdea("Zercher Thing", "Zercher Squat", 1, 0, true)), ideas.toSet())
+        // Kept separate, in either order, it doesn't come back
+        assertEquals(listOf("Zercher Thing"), mergeIdeas(sets, gemini, listOf(MergeChoice(1, "Lat Pulldown", "lat pull-down", false, 0))).map { it.source })
+    }
+
+    @Test fun `a merge can be undone exactly`() {
+        val from = Exercise("lat pull-down", "Back", true, "slow", 5.0, null, null)
+        val to = Exercise("Lat Pulldown", "Back", false, "wide grip", null, 90, null)
+        val aliases = listOf(ExerciseAlias("🟩 lat pull-down (Light)", "lat pull-down", SessionRole.SECONDARY, BY_RULE)).associateBy { it.rawName }
+        val start = NameState(listOf(NamedRow(1, "Lat Pulldown"), NamedRow(2, "lat pull-down", "🟩 lat pull-down (Light)"), NamedRow(3, "Squat"), NamedRow(4, "lat pull-down")), listOf(NamedRow(1, "lat pull-down"), NamedRow(2, "Lat Pulldown")),
+            listOf(from, to).associateBy { it.name }, aliases)
+        val (merged, record) = merge(start, "lat pull-down", "Lat Pulldown")
+        assertEquals(listOf("Lat Pulldown", "Lat Pulldown", "Squat", "Lat Pulldown"), merged.sets.map { it.name })
+        assertEquals("🟩 lat pull-down (Light)", merged.sets[1].raw)
+        assertEquals(Exercise("Lat Pulldown", "Back", true, "wide grip\nslow", 5.0, 90, null), merged.exercises.values.single())
+        // Both the old name and the one that pointed to it now lead to the new one, and the role hint is kept
+        assertEquals(listOf("Lat Pulldown", "Lat Pulldown"), listOf("lat pull-down", "🟩 lat pull-down (Light)").map { normalize(it, emptyList(), merged.aliases, emptyMap()).canonicalName })
+        assertEquals(SessionRole.SECONDARY, merged.aliases.getValue("🟩 lat pull-down (Light)").role)
+        // The record survives being stored as text
+        val saved = MergeRecord.read(record.write())
+        assertEquals(record, saved); assertEquals(start, unmerge(merged, "lat pull-down", "Lat Pulldown", saved))
+        // Logged under the new name since then: stays. Imported under the old one: goes back. Settings changed since then: kept.
+        val later = merged.copy(sets = merged.sets + NamedRow(5, "Lat Pulldown") + NamedRow(6, "Lat Pulldown", "lat pull-down"), exercises = mapOf("Lat Pulldown" to to.copy(rest = 120)))
+        val undone = unmerge(later, "lat pull-down", "Lat Pulldown", saved)
+        assertEquals(listOf("Lat Pulldown", "lat pull-down", "Squat", "lat pull-down", "Lat Pulldown", "lat pull-down"), undone.sets.map { it.name })
+        assertEquals(120, undone.exercises.getValue("Lat Pulldown").rest); assertEquals(from, undone.exercises["lat pull-down"])
+        // A chain comes apart from the end
+        val chain = listOf(MergeChoice(1, "a", "b", true, 0), MergeChoice(2, "b", "c", true, 0))
+        assertEquals(listOf(false, true), chain.map { canUndo(it, chain) })
+        assertTrue(canUndo(chain[0], chain.take(1)))
+    }
+
+    @Test fun `Gemini is asked about a name once`() {
+        val sets = listOf(set("2026-12-16", 50.0, 8, "Zercher Thing"), set("2026-12-16", 50.0, 8, "zercher thing"), set("2026-12-16", 50.0, 8, "Pec Blaster back-off"), set("2026-12-16", 50.0, 8, "Lat Pulldown"), set("2026-12-16", 50.0, 8, "Mystery", done = false))
+        val names = namesToAsk(sets, emptyMap())
+        assertEquals(listOf("Zercher Thing", "Pec Blaster back-off"), names)
+        val answers = readNames("""```json
+            {"results": [{"n": 1, "name": "Zercher Squat", "lift": "SQUAT_HACK", "variant": "barbell", "movement": "SQUAT", "role": "SECONDARY"}, {"n": 9, "lift": "BENCH"}]}
+            ```""", names)
+        assertEquals(NameAnswer("Zercher Thing", "Zercher Squat", ExerciseMapping("zercher thing", "SQUAT_HACK", "barbell", BY_GEMINI, "SQUAT"), null), answers[0])
+        // Not placed, so it's saved as such and still needs you
+        assertEquals(UNSURE, answers[1].mapping.lift)
+        val saved = answers.associate { it.mapping.name to it.mapping }
+        assertNull(resolve("Pec Blaster back-off", saved)); assertEquals(Core.SQUAT_HACK, resolve("zercher thing", saved)!!.core)
+        assertEquals(emptyList<String>(), namesToAsk(sets, saved))
+        // A role only counts when the name says so
+        assertEquals(SessionRole.SECONDARY, readNames("""{"results": [{"n": 1, "lift": "BENCH", "variant": "machine", "role": "SECONDARY"}]}""", listOf("Pec Blaster back-off"))[0].role)
+        try { readNames("sorry", names); org.junit.Assert.fail() } catch (e: java.io.IOException) { }
     }
 
     @Test fun `DEXA scans stay apart from scale readings`() {
@@ -379,7 +570,7 @@ class StatsTest {
             "calorieAdherence: 4 of 6 logged days within 10% of goal, 1 over, 1 under",
             "protein: average 98 g of 128 g goal (30 g short), today so far 40 g", "carbs: average 180 g of 170 g goal (10 g over)", "fat: average 57 g of 57 g goal (0 g over)",
             "scaleWeight: 172.0 lbs on 2026-12-22, −7.0 lbs to goal", "weeklyTrend: ", "goalWeight: 165 lbs, goal body fat 15%", "scaleBodyFat (ESTIMATE): 29.6% on 2026-12-22 (scale reading 18.5% × 1.6, my own calibration)",
-            "strengthTier (computed by the app, final): Novice, 2.3 on a 0 to 4 scale, based on 1 of 6 lifts at 172.0 lbs bodyweight", "- Bench Press: Novice, e1RM 157.5 lbs from Flat Barbell Bench Press, 57.5 lbs short of Intermediate",
+            "strengthTier (computed by the app, final): Novice, 2.3 on a 0 to 4 scale, based on 1 of 6 lifts at 172.0 lbs bodyweight", "- Bench Press: Novice, e1RM 157.5 lbs from Flat Barbell Bench Press 135x5, 57.5 lbs of e1RM short of Intermediate",
             "coreLiftsNotLogged: Incline Bench, Squat / Hack Squat, Deadlift / RDL, Pulldown / Row, Overhead Press", "exercisesNotMatchedToALift: Zercher Thing"))
             assertTrue("$line\nmissing from\n$text", line in text)
         assertFalse("ABOUT ME" in weekSummary(d, t, emptyList(), tuesday))

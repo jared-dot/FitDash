@@ -119,19 +119,20 @@ fun weekSummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, body:
     val last = days.lastOrNull()
     val week = sets.filter { it.date >= from.toString() }
     val won = trophies(sets)
-    fun name(raw: String) = plainName(raw).ifEmpty { raw }
+    fun name(raw: String, role: SessionRole = SessionRole.PRIMARY) = plainName(raw) + if (role == SessionRole.SECONDARY) " (secondary)" else ""
     // One line per exercise: its heaviest record in the last 7 days
-    val prs = week.filter { it.id in won }.groupBy { it.exercise }.values.map { l -> l.maxByOrNull { it.weight }!! }
+    val prs = week.filter { it.id in won }.groupBy { it.exercise to it.sessionRole }.values.map { l -> l.maxByOrNull { it.weight }!! }
     val monthAgo = today.minusDays(27).toString()
     val twoMonthsAgo = today.minusDays(55).toString()
-    val trends = sets.filter { it.date >= monthAgo && it.weight > 0 }.groupBy { it.exercise }
-        .entries.sortedByDescending { e -> e.value.map { it.date }.distinct().size }.take(6).mapNotNull { (exercise, recent) ->
-            val before = sets.filter { it.exercise == exercise && it.date >= twoMonthsAgo && it.date < monthAgo }
+    val trends = sets.filter { it.date >= monthAgo && it.weight > 0 }.groupBy { it.exercise to it.sessionRole }
+        .entries.sortedByDescending { e -> e.value.map { it.date }.distinct().size }.take(6).mapNotNull { (lift, recent) ->
+            val (exercise, role) = lift
+            val before = sets.filter { it.exercise == exercise && it.sessionRole == role && it.date >= twoMonthsAgo && it.date < monthAgo }
                 .maxOfOrNull { it.e1rm } ?: return@mapNotNull null
             val best = recent.maxOf { it.e1rm }
             val change = (best - before) / before.coerceAtLeast(1.0)
             val tag = if (change < -0.02) "down" else if (change < 0.01) "plateau" else "up"
-            "%s %.1f -> %.1f lbs (%s)".format(name(exercise), before, best, tag)
+            "%s %.1f -> %.1f lbs (%s)".format(name(exercise, role), before, best, tag)
         }
     fun gap(label: String, average: Int?, goal: Int, today: Int) = "$label: " + (average?.let {
         "average $it g of $goal g goal (${if (it >= goal) "${it - goal} g over" else "${goal - it} g short"})" } ?: "no data") + ", today so far $today g"
@@ -152,16 +153,17 @@ fun weekSummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, body:
         appendLine("daysSinceLastWorkout: ${last?.let { daysBetween(it, today) } ?: "n/a"}")
         appendLine("workoutDatesLast14Days: " + days.filter { it > today.minusDays(14) }.joinToString().ifEmpty { "none" })
         appendLine("exercisesInLast7Days: " + week.map { name(it.exercise) }.distinct().joinToString().ifEmpty { "none" })
-        appendLine("newPRsInLast7Days: " + prs.joinToString { "${name(it.exercise)} ${fmt(it.weight)} lbs x ${it.reps} on ${it.date}" }.ifEmpty { "none" })
+        appendLine("newPRsInLast7Days: " + prs.joinToString { "${name(it.exercise, it.sessionRole)} ${fmt(it.weight)} lbs x ${it.reps} on ${it.date}" }.ifEmpty { "none" })
         appendLine("bestEstimated1RM, previous 4 weeks -> latest 4 weeks: " + trends.joinToString("; ").ifEmpty { "not enough history" })
         if (level != null) {
             appendLine("strengthTier (computed by the app, final): " + if (!level.ranked) "none yet, no core lifts logged" else
                 "${level.rank}, %.1f on a 0 to 4 scale, ${level.basis.lowercase()} at %.1f lbs bodyweight".format(level.progress, level.bodyweight))
             level.lifts.forEach { l ->
-                appendLine("- ${l.core.label}: ${tiers[l.level]}, e1RM %.1f lbs from ${plainName(l.set.exercise)}${if (l.variant.estimate) " (estimated tier)" else ""}".format(l.raw) +
-                    (l.next?.let { ", %.1f lbs short of ${tiers[l.level + 1]}".format(it) } ?: ""))
+                appendLine("- ${l.core.label}: ${tiers[l.level]}, e1RM %.1f lbs from ${plainName(l.set.exercise)} ${fmt(l.set.weight)}x${l.set.reps}${if (l.variant.estimate) " (estimated tier)" else ""}".format(l.raw) +
+                    (if (l.set.rough) " (rough at 10+ reps, about ±9%)" else "") + (l.next?.let { ", %.1f lbs of e1RM short of ${tiers[l.level + 1]}".format(it) } ?: ""))
             }
-            appendLine("coreLiftsNotLogged: " + Core.entries.filter { c -> level.lifts.none { it.core == c } }.joinToString { it.label }.ifEmpty { "none" })
+            appendLine("coreLiftsNotLogged: " + Core.entries.filter { c -> level.lifts.none { it.core == c } && c !in level.secondary }.joinToString { it.label }.ifEmpty { "none" })
+            appendLine("bestSecondarySets (done tired, not rated): " + level.secondary.entries.joinToString { (c, s) -> "${c.label} ${fmt(s.weight)}x${s.reps}" }.ifEmpty { "none" })
             appendLine("exercisesNotMatchedToALift: " + level.unmapped.take(12).joinToString().ifEmpty { "none" })
         }
         appendLine()
@@ -201,7 +203,7 @@ fun recentWorkouts(all: List<SetEntry>, today: LocalDate, count: Int = 6): Strin
     val sets = all.filter { it.done && it.reps > 0 && it.date <= today.toString() }
     return sets.groupBy { it.date }.toList().sortedByDescending { it.first }.take(count).joinToString("\n") { (date, day) ->
         "$date: " + sessions(day).joinToString("; ") { s ->
-            plainName(s.name).ifEmpty { s.name } + " " + s.sets.joinToString(", ") { "${fmt(it.weight)}x${it.reps}" + if (it.notes.isBlank()) "" else " (${it.notes})" }
+            plainName(s.name) + (if (s.role == SessionRole.SECONDARY) " (secondary) " else " ") + s.sets.joinToString(", ") { "${fmt(it.weight)}x${it.reps}" + if (it.notes.isBlank()) "" else " (${it.notes})" }
         }
     }.ifEmpty { "none" }
 }
@@ -261,32 +263,26 @@ Where two problems feed each other, such as short sleep and a stalled lift, say 
 - Today isn't over at timeNow, so judge steps, calories and macros on the averages.
 - calorieCall is worked out by the app from the two-week trend. Add "calorie_call" to the JSON: one sentence under 30 words saying why, in plain cause and effect, such as muscle-loss risk, a two-week plateau or being on track. Put protein first, and if loggingCompleteness is LOW, say to log every day before cutting further. Don't restate or change the call or its numbers, and don't suggest any other calorie change in the bullets.
 - strengthTier and the tier of each lift are computed by the app. Quote them as they are. Never work out, change or dispute a level.
+- Exercises marked (secondary) are done tired, later in the session. Judge them by volume and their own records, and never call one a drop in strength against the primary lift.
 - If exercisesNotMatchedToALift isn't "none", you may use one bullet to say which core lift one of them belongs to, to be set under Exercise Mapping."""
 
     /** Returns the status label and the insight. Throws IOException with a message that can be shown. */
     suspend fun analyze(key: String, mode: Mode, summary: String): Pair<String, String> =
         parse(ask(key, "$VOICE\n${if (mode == Mode.Today) TODAY else WEEK}\n\nSummary:\n$summary"), if (mode == Mode.Week) callFrom(summary) else null)
 
-    /** Sorts exercise names the rules don't know. Only the names are sent. Names it can't place are left out. */
-    suspend fun classify(key: String, names: List<String>): List<ExerciseMapping> {
+    /** Sorts exercise names the rules don't know. Only the names are sent. */
+    suspend fun classify(key: String, names: List<String>, known: List<String>): List<NameAnswer> {
         val options = Core.entries.joinToString("\n") { c -> "${c.name}: " + c.variants.joinToString { "${it.id} (${it.label})" } }
-        val text = ask(key, """Sort these gym exercises by the main lift they train the same way. Reply with JSON only: {"results": [{"n": 1, "lift": "BENCH", "variant": "barbell"}]}
+        return readNames(ask(key, """Clean up these exercise names from a gym log and sort them by the main lift they train the same way.
+Reply with JSON only: {"results": [{"n": 1, "name": "Flat Barbell Bench Press", "lift": "BENCH", "variant": "barbell", "movement": "HORIZONTAL_PUSH", "role": "NONE"}]}
+name: the usual full English name, without role words, colors or notes. If it's the same exercise as one in this list, copy that name exactly: ${known.joinToString("; ")}
 Use one of these lifts and one of the variants listed for it:
 $options
 Use lift $OTHER with an empty variant for anything else, such as isolation, bodyweight, core or cardio exercises. Leave out names you don't recognize.
+movement: one of ${Movement.entries.joinToString()}, or empty with $OTHER.
+role: SECONDARY if the name itself says back-off, light, volume or accessory, PRIMARY if it says main or top set, otherwise NONE.
 
-""" + names.mapIndexed { i, n -> "${i + 1}. $n" }.joinToString("\n"))
-        try {
-            val results = JSONObject(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1)).getJSONArray("results")
-            return (0 until results.length()).map { results.getJSONObject(it) }.mapNotNull { row ->
-                val name = names.getOrNull(row.optInt("n") - 1) ?: return@mapNotNull null
-                val core = Core.entries.firstOrNull { it.name == row.optString("lift") }
-                if (core == null && row.optString("lift") != OTHER) return@mapNotNull null
-                ExerciseMapping(mappingKey(name), core?.name ?: OTHER, core?.variant(row.optString("variant"))?.id.orEmpty(), BY_GEMINI)
-            }
-        } catch (e: Exception) {
-            throw IOException("Gemini sent an answer the app couldn't read. Try again.")
-        }
+""" + names.mapIndexed { i, n -> "${i + 1}. $n" }.joinToString("\n")), names)
     }
 
     /** Sends one prompt and returns the text of the answer. */

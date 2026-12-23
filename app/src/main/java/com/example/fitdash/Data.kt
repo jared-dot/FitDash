@@ -10,15 +10,20 @@ import java.time.LocalDate
 /**
  * One set. `position` orders exercises within a day, `superset` links exercises that share a number (0 is none),
  * and `done` is false for sets a routine planned that haven't been ticked off. Only done sets count in stats.
+ * `sessionRole` says whether the exercise was done fresh or tired that day, and `roleFrom` who decided that.
+ * `rawName` is what an imported set was called in its file. It never changes, whatever the exercise is called now.
  */
 @Entity
 data class SetEntry(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val date: String, val exercise: String, val category: String,
     val weight: Double, val reps: Int, val notes: String = "",
-    val position: Int = 0, val superset: Int = 0, val done: Boolean = true
+    val position: Int = 0, val superset: Int = 0, val done: Boolean = true,
+    @ColumnInfo(defaultValue = "PRIMARY") val sessionRole: SessionRole = SessionRole.PRIMARY,
+    @ColumnInfo(defaultValue = "AUTO") val roleFrom: RoleFrom = RoleFrom.AUTO,
+    val rawName: String? = null
 ) {
-    val e1rm get() = weight * (1 + reps / 30.0)
+    val e1rm get() = weight * repFactor(reps)
     val key get() = listOf(date, exercise, weight, reps, notes)
 }
 
@@ -37,11 +42,11 @@ data class RoutineDay(
     @PrimaryKey(autoGenerate = true) val id: Long = 0, val routineId: Long, val name: String, val position: Int = 0
 )
 
-/** `sets` is blank to copy the previous workout, or fixed sets written as "135x5;135x5". */
+/** `sets` is blank to copy the previous workout, or fixed sets written as "135x5;135x5". `role` is null to follow the order. */
 @Entity
 data class RoutineExercise(
     @PrimaryKey(autoGenerate = true) val id: Long = 0, val dayId: Long, val exercise: String, val category: String,
-    val position: Int = 0, val superset: Int = 0, val sets: String = ""
+    val position: Int = 0, val superset: Int = 0, val sets: String = "", val role: SessionRole? = null
 )
 
 /** One weigh-in per day. `fat` is the raw percentage; the calibration multiplier is applied when it is shown. */
@@ -58,9 +63,18 @@ data class BodyScan(
 @Entity
 data class BodyProfile(@PrimaryKey val id: Int = 1, val height: Double? = null, val sex: String? = null, val since: String? = null, val phase: String? = null)
 
-/** Which core lift an exercise counts towards, chosen by you or suggested by Gemini. `name` is its mappingKey. */
+/** Which core lift an exercise counts towards, chosen by you or suggested by Gemini. `name` is its mappingKey, `lift` is UNSURE when Gemini couldn't say,
+ * and `movement` is only filled in by Gemini, for names that don't show it. */
 @Entity
-data class ExerciseMapping(@PrimaryKey val name: String, val lift: String, val variant: String, val source: String)
+data class ExerciseMapping(@PrimaryKey val name: String, val lift: String, val variant: String, val source: String, @ColumnInfo(defaultValue = "") val movement: String = "")
+
+/** What a logged or imported name stands for, so importing it again gives the same exercise. Rows from Gemini are only suggestions until you merge them. */
+@Entity
+data class ExerciseAlias(@PrimaryKey val rawName: String, val canonicalName: String, val role: SessionRole?, val source: String)
+
+/** Two names you merged or kept apart. `undo` is a MergeRecord with everything the merge changed. */
+@Entity
+data class MergeChoice(@PrimaryKey(autoGenerate = true) val id: Long = 0, val source: String, val target: String, val merged: Boolean, val at: Long, val undo: String = "")
 
 @Dao
 interface SetDao {
@@ -71,6 +85,9 @@ interface SetDao {
     @Delete suspend fun delete(sets: List<SetEntry>)
     @Query("UPDATE SetEntry SET position = :position, superset = :superset WHERE date = :date AND exercise = :exercise")
     suspend fun arrange(date: String, exercise: String, position: Int, superset: Int)
+    @Query("UPDATE SetEntry SET sessionRole = :role WHERE id IN (:ids) AND roleFrom = 'AUTO'") suspend fun saveAutoRoles(ids: List<Long>, role: SessionRole)
+    @Query("UPDATE SetEntry SET sessionRole = :role, roleFrom = :from WHERE date = :date AND exercise = :exercise")
+    suspend fun setRole(date: String, exercise: String, role: SessionRole, from: RoleFrom)
 
     @Query("SELECT * FROM Exercise") fun exercises(): Flow<List<Exercise>>
     @Upsert suspend fun saveExercise(exercise: Exercise)
@@ -104,6 +121,18 @@ interface SetDao {
     @Query("SELECT * FROM ExerciseMapping") fun mappings(): Flow<List<ExerciseMapping>>
     @Upsert suspend fun saveMappings(mappings: List<ExerciseMapping>)
     @Query("DELETE FROM ExerciseMapping WHERE name = :name") suspend fun deleteMapping(name: String)
+    @Query("SELECT * FROM ExerciseMapping") suspend fun mappingSnapshot(): List<ExerciseMapping>
+    // Gemini's answers never replace a row that's already there
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun fillMappings(mappings: List<ExerciseMapping>)
+    @Query("DELETE FROM ExerciseMapping WHERE lift = '$UNSURE'") suspend fun forgetUnsure()
+    @Query("SELECT * FROM ExerciseAlias") fun aliases(): Flow<List<ExerciseAlias>>
+    @Query("SELECT * FROM ExerciseAlias") suspend fun aliasSnapshot(): List<ExerciseAlias>
+    @Upsert suspend fun saveAliases(aliases: List<ExerciseAlias>)
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun fillAliases(aliases: List<ExerciseAlias>)
+    // Only imported sets that nobody gave a role yet
+    @Query("UPDATE SetEntry SET sessionRole = :role, roleFrom = 'IMPORT' WHERE exercise = :name AND rawName IS NOT NULL AND roleFrom = 'AUTO'") suspend fun hintRole(name: String, role: SessionRole)
+    @Query("SELECT * FROM MergeChoice ORDER BY id DESC") fun choices(): Flow<List<MergeChoice>>
+    @Insert suspend fun saveChoices(choices: List<MergeChoice>)
 }
 
 private val addExercisesAndRoutines = object : Migration(1, 2) {
@@ -156,6 +185,21 @@ private val addProfileScansAndMappings = object : Migration(3, 4) {
     }
 }
 
+/** Version 5 stores primary or secondary on each set, takes the old markers out of exercise names, and remembers aliases and merges. */
+private val addRoles = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `SetEntry` ADD COLUMN `sessionRole` TEXT NOT NULL DEFAULT 'PRIMARY'")
+        db.execSQL("ALTER TABLE `SetEntry` ADD COLUMN `roleFrom` TEXT NOT NULL DEFAULT 'AUTO'")
+        db.execSQL("ALTER TABLE `SetEntry` ADD COLUMN `rawName` TEXT")
+        db.execSQL("ALTER TABLE `RoutineExercise` ADD COLUMN `role` TEXT")
+        db.execSQL("ALTER TABLE `ExerciseMapping` ADD COLUMN `movement` TEXT NOT NULL DEFAULT ''")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `ExerciseAlias` (`rawName` TEXT NOT NULL, `canonicalName` TEXT NOT NULL, `role` TEXT, `source` TEXT NOT NULL, PRIMARY KEY(`rawName`))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS `MergeChoice` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `source` TEXT NOT NULL, `target` TEXT NOT NULL, " +
+            "`merged` INTEGER NOT NULL, `at` INTEGER NOT NULL, `undo` TEXT NOT NULL)")
+        stripMarkers(db)
+    }
+}
+
 /** Also used when restoring a backup made before scans had their own table. */
 fun moveScans(db: SupportSQLiteDatabase) {
     db.execSQL("INSERT INTO `BodyScan` (`date`, `weight`, `fat`, `lean`, `notes`) SELECT `date`, `weight`, `fat`, NULL, '' FROM `BodyEntry` WHERE `source` = '$DEXA' AND `fat` IS NOT NULL")
@@ -168,15 +212,15 @@ suspend fun latestWeight(dao: SetDao): Double? = timeline(dao.bodySnapshot(), da
 
 @Database(
     entities = [SetEntry::class, Exercise::class, Routine::class, RoutineDay::class, RoutineExercise::class, BodyEntry::class,
-        BodyScan::class, BodyProfile::class, ExerciseMapping::class],
-    version = 4, exportSchema = false
+        BodyScan::class, BodyProfile::class, ExerciseMapping::class, ExerciseAlias::class, MergeChoice::class],
+    version = 5, exportSchema = false
 )
 abstract class Db : RoomDatabase() { abstract fun sets(): SetDao }
 
 private var instance: Db? = null
 fun database(context: Context): Db =
     instance ?: Room.databaseBuilder(context, Db::class.java, "workouts.db")
-        .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings).build().also { instance = it }
+        .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles).build().also { instance = it }
 
 private fun parseCsv(text: String): List<List<String>> {
     val rows = mutableListOf<List<String>>()
@@ -209,7 +253,7 @@ fun readCsv(text: String): List<SetEntry> {
     fun col(vararg names: String) = head.indexOfFirst { it in names }
     val date = col("date"); val ex = col("exercise"); val cat = col("category"); val reps = col("reps")
     val lbs = col("weight (lbs)"); val kg = col("weight (kg)", "weight (kgs)")
-    val plain = col("weight"); val unit = col("weight unit"); val note = col("notes", "comment")
+    val plain = col("weight"); val unit = col("weight unit"); val note = col("notes", "comment"); val role = col("session role")
     require(date >= 0 && ex >= 0 && reps >= 0 && maxOf(lbs, kg, plain) >= 0) { "Not a FitNotes export" }
     val weightCol = if (lbs >= 0) lbs else if (kg >= 0) kg else plain
     return rows.drop(1).mapNotNull { r ->
@@ -219,7 +263,9 @@ fun readCsv(text: String): List<SetEntry> {
         val isKg = lbs < 0 && (kg >= 0 || at(unit).lowercase().startsWith("kg"))
         val raw = at(weightCol).toDoubleOrNull() ?: 0.0
         val w = if (isKg) Math.round(raw * 2.20462 * 10) / 10.0 else raw
-        SetEntry(date = day, exercise = at(ex), category = at(cat), weight = w, reps = n, notes = at(note))
+        val saved = SessionRole.entries.firstOrNull { it.label.equals(at(role), ignoreCase = true) }
+        SetEntry(date = day, exercise = at(ex), category = at(cat), weight = w, reps = n, notes = at(note),
+            sessionRole = saved ?: SessionRole.PRIMARY, roleFrom = if (saved == null) RoleFrom.AUTO else RoleFrom.IMPORT)
     }
 }
 
@@ -230,15 +276,23 @@ fun newSets(parsed: List<SetEntry>, existing: List<SetEntry>): List<SetEntry> {
 }
 
 suspend fun importCsv(dao: SetDao, text: String): Int {
-    val fresh = newSets(readCsv(text), dao.snapshot())
+    val existing = dao.snapshot()
+    val saved = dao.aliasSnapshot().associateBy { it.rawName }
+    val (sets, aliases) = normalizeSets(readCsv(text), existing.map { it.exercise }.distinct(), saved, dao.mappingSnapshot().associateBy { it.name })
+    val fresh = newSets(sets, existing)
+    // A name cleaned for the first time is listed as a merge, so it can be undone
+    val cleaned = aliases.filter { a -> saved[a.rawName]?.canonicalName != a.canonicalName && fresh.any { it.rawName == a.rawName } }
+    dao.saveAliases(cleaned)
+    dao.saveChoices(cleaned.map { MergeChoice(source = it.rawName, target = it.canonicalName, merged = true, at = System.currentTimeMillis()) })
     dao.insert(fresh)
     return fresh.size
 }
 
+/** The last column holds roles you set or imported. Automatic ones are left blank, because the order gives them again. */
 fun exportCsv(sets: List<SetEntry>) = buildString {
     fun q(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
-    append("Date,Exercise,Category,Weight (lbs),Reps,Comment\n")
+    append("Date,Exercise,Category,Weight (lbs),Reps,Comment,Session Role\n")
     sets.filter { it.done }.forEach {
-        append("${it.date},${q(it.exercise)},${q(it.category)},${it.weight},${it.reps},${q(it.notes)}\n")
+        append("${it.date},${q(it.exercise)},${q(it.category)},${it.weight},${it.reps},${q(it.notes)},${if (it.roleFrom == RoleFrom.AUTO) "" else it.sessionRole.label}\n")
     }
 }
