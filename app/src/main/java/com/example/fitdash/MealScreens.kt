@@ -134,7 +134,9 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, aiReady: Boolean, pas
     if (shooting) { MealCameraScreen({ shooting = false }, { shooting = false; choose() }) { file -> shooting = false; use(Uri.fromFile(file)) }; return }
 
     MealScan.reading?.let { r ->
-        ReviewMeal(r, MealScan.source, slot, "Log to", fields.weights.reference, { MealScan.clear() }) { items, to, recipe -> dao.logMeal(mealEntries(items, MealScan.source, date, to, System.currentTimeMillis(), if (keepsPhotos(context)) DraftPhotos.keep(context) else null), recipe, mealIngredients(items)); leave() }
+        ReviewMeal(r, MealScan.source, slot, "Log to", fields.weights.reference, { MealScan.clear() }) { items, to, recipe -> 
+            saved("the scanned meal") { dao.logMeal(mealEntries(items, MealScan.source, date, to, System.currentTimeMillis(), if (keepsPhotos(context)) DraftPhotos.keep(context) else null), recipe, mealIngredients(items)); true }.also { if (it) leave() }
+        }
         return
     }
     BackHandler(onBack = leave)
@@ -154,7 +156,7 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, aiReady: Boolean, pas
             }
             Picker(Meal.entries.map { it.name }, slot.ordinal) { slot = Meal.entries[it] }
             Weights(fields)
-            if (aiReady) Text("The photo, sizes and note go to ${remember { MealAi.first(context)?.preset?.short }} when you tap Estimate. The photo's location and other details are removed first, and FitDash ${if (keepsPhotos(context)) "keeps a small copy on this phone for $PHOTO_DAYS days" else "deletes its copy once you're done"}.", color = Muted, fontSize = 13.sp)
+            if (aiReady) Text("The photo, sizes and note go to ${remember { MealAi.first(context)?.preset?.short }} when you tap Estimate. The photo's location and other details are removed first, and FitDash ${if (keepsPhotos(context)) "keeps a small copy on this phone until the day is over" else "deletes its copy once you're done"}.", color = Muted, fontSize = 13.sp)
         }
         // Stays above the keyboard, outside the part that scrolls
         Column(Modifier.padding(top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -195,7 +197,9 @@ fun PasteMealScreen(dao: FoodDao, date: String, meal: Meal, back: () -> Unit) {
         try { reading = holdToScale(readMeal(text), fields.weights) } catch (e: MealProblem) { problem = e.message }
     }
     reading?.let { r ->
-        ReviewMeal(r, FoodSource.PASTE, r.meal ?: slot, "Log to", fields.weights.reference, { reading = null }) { items, to, recipe -> dao.logMeal(mealEntries(items, FoodSource.PASTE, date, to, System.currentTimeMillis()), recipe, mealIngredients(items)); back() }
+        ReviewMeal(r, FoodSource.PASTE, r.meal ?: slot, "Log to", fields.weights.reference, { reading = null }) { items, to, recipe -> 
+            saved("the pasted meal") { dao.logMeal(mealEntries(items, FoodSource.PASTE, date, to, System.currentTimeMillis()), recipe, mealIngredients(items)); true }.also { if (it) back() }
+        }
         return
     }
     BackHandler(onBack = back)
@@ -263,7 +267,7 @@ fun AnswerBox(answer: String, change: (String) -> Unit, problem: String?, setPro
 
 /** What the AI found, to check and correct. Nothing is logged until the button at the bottom, which starts with `action`. `replacing` is the entry that gets the new numbers. */
 @Composable
-fun ReviewMeal(reading: MealReading, source: FoodSource, meal: Meal, action: String, reference: MealReference?, back: (List<MealItem>) -> Unit, replacing: FoodLogEntry? = null, save: suspend (List<MealItem>, Meal, SavedRecipe?) -> Unit) {
+fun ReviewMeal(reading: MealReading, source: FoodSource, meal: Meal, action: String, reference: MealReference?, back: (List<MealItem>) -> Unit, replacing: FoodLogEntry? = null, save: suspend (List<MealItem>, Meal, SavedRecipe?) -> Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val items = remember(reading) { reading.items.toMutableStateList() }
@@ -271,11 +275,12 @@ fun ReviewMeal(reading: MealReading, source: FoodSource, meal: Meal, action: Str
     var keep by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf(mealName(reading.items)) }
     var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
     val leave = { back(items.toList()) }
     BackHandler(onBack = leave)
     val total = mealTotal(items)
     Column(Modifier.fillMaxSize().glassBackdrop().systemBarsPadding().imePadding().padding(horizontal = 14.dp)) {
-        TopBar(if (replacing != null) "Review Estimate" else "Review Meal", leave) { Badge(source.label, sourceColor(source)); Spacer(Modifier.width(6.dp)) }
+        TopBar(if (replacing != null) "Review Estimate" else "Review Meal", leave) { SourceBadge(source.label); Spacer(Modifier.width(6.dp)) }
         // Above the scrolling part, so it's still there when you reach the button
         val byReference = items.count { it.basis == WeightBasis.REFERENCE_ESTIMATE }
         if (byReference > 0) Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(SmallShape).background(Gold.copy(alpha = 0.12f)).border(1.dp, Gold.copy(alpha = 0.6f), SmallShape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -293,6 +298,7 @@ fun ReviewMeal(reading: MealReading, source: FoodSource, meal: Meal, action: Str
             if (keep) Entry(name, { name = it }, "Recipe name")
         }
         Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (failed) Text("That couldn't be saved. Nothing was changed. Try again.", color = Red, fontSize = 14.sp)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text("%,d kcal".format(total.kcal.roundToInt()), color = Gold, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
@@ -306,8 +312,10 @@ fun ReviewMeal(reading: MealReading, source: FoodSource, meal: Meal, action: Str
                     val list = items.map { it.copy(name = it.name.trim()) }
                     // Logging a draft closes this screen before everything is tidied up
                     withContext(NonCancellable) {
-                        save(list, slot, if (keep) SavedRecipe(name = name.trim(), basis = WeightBasis.REFERENCE_ESTIMATE.takeIf { b -> list.any { it.basis == b } }) else null)
-                        toast(context, if (replacing != null) "Updated ${list.first().name}" else "Logged ${list.size} ${if (list.size == 1) "food" else "foods"} to $slot" + if (keep) " and saved the recipe" else "")
+                        val ok = save(list, slot, if (keep) SavedRecipe(name = name.trim(), basis = WeightBasis.REFERENCE_ESTIMATE.takeIf { b -> list.any { it.basis == b } }) else null)
+                        failed = !ok
+                        if (!ok) saving = false
+                        else toast(context, if (replacing != null) "Updated ${list.first().name}" else "Logged ${list.size} ${if (list.size == 1) "food" else "foods"} to $slot" + if (keep) " and saved the recipe" else "")
                     }
                 }
             }

@@ -11,7 +11,7 @@ enum class Meal { Breakfast, Lunch, Dinner, Snacks }
 fun mealAt(hour: Int): Meal = if (hour < 11) Meal.Breakfast else if (hour < 16) Meal.Lunch else if (hour < 21) Meal.Dinner else Meal.Snacks
 
 /** Where a food's numbers came from. */
-enum class FoodSource(val label: String) { LOCAL("Local"), OFF("OFF"), USDA("USDA"), FATSECRET("FatSecret"), GEMINI("Gemini Est."), PHOTO("Gemini"), PASTE("AI Paste"), RECIPE("Recipe"), HEALTH("Health Connect"), IMPORT("Imported"),
+enum class FoodSource(val label: String) { LOCAL("My Food"), OFF("Open Food Facts"), USDA("USDA"), FATSECRET("FatSecret"), GEMINI("Gemini Est."), PHOTO("Gemini"), PASTE("AI Paste"), RECIPE("Recipe"), HEALTH("Health Connect"), IMPORT("Imported"),
     OPENROUTER("OpenRouter"), GROQ("Groq"), OLLAMA("Ollama");
     /** Estimated by an AI, so it gets the violet badge and its assumptions are shown. */
     val byAi get() = this in setOf(GEMINI, PHOTO, PASTE, OPENROUTER, GROQ, OLLAMA)
@@ -147,7 +147,9 @@ interface FoodDao {
     @Query(DAY_TOTALS) fun totals(): Flow<List<DayFood>>
     @Query(DAY_TOTALS) suspend fun totalsNow(): List<DayFood>
     @Insert suspend fun log(entries: List<FoodLogEntry>)
-    @Update suspend fun updateEntry(entry: FoodLogEntry)
+    /** Finds the row by its id. Returns how many were changed, which is 0 when it's gone. */
+    @Update suspend fun updateEntry(entry: FoodLogEntry): Int
+    @Query("SELECT * FROM FoodLogEntry WHERE id = :id") suspend fun entry(id: Long): FoodLogEntry?
     @Delete suspend fun deleteEntries(entries: List<FoodLogEntry>)
 
     @Query("SELECT * FROM FoodItem") fun foods(): Flow<List<FoodItem>>
@@ -202,7 +204,8 @@ interface FoodDao {
     @Query("SELECT * FROM MealDraft WHERE id = :id") suspend fun draft(id: Long): MealDraft?
     @Query("SELECT photo FROM MealDraft WHERE photo IS NOT NULL") suspend fun draftPhotos(): List<String>
     @Query("SELECT localImageUri FROM FoodLogEntry WHERE localImageUri IS NOT NULL") suspend fun loggedPhotos(): List<String>
-    @Query("UPDATE FoodLogEntry SET localImageUri = NULL WHERE localImageUri IS NOT NULL AND at < :before") suspend fun forgetPhotos(before: Long)
+    /** `today` as in the diary, such as 2026-12-23. Everything before it lets go of its photo, and keeps its numbers. */
+    @Query("UPDATE FoodLogEntry SET localImageUri = NULL WHERE localImageUri IS NOT NULL AND date < :today") suspend fun forgetPhotos(today: String): Int
     @Insert suspend fun addDraft(draft: MealDraft): Long
     @Update suspend fun updateDraft(draft: MealDraft)
     @Query("DELETE FROM MealDraft WHERE id = :id") suspend fun deleteDraft(id: Long)

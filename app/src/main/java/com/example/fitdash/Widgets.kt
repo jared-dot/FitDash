@@ -72,6 +72,8 @@ abstract class GlassWidget : AppWidgetProvider() {
 class WidgetWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val c = applicationContext
+        // Meal photos only last for the day, even if the app isn't opened on the next one
+        runCatching { DraftPhotos.tidy(c) }
         try {
             if (prefs(c).getBoolean("live", false) && Health.inBackground(c)) {
                 val dao = database(c).sets()

@@ -128,7 +128,7 @@ fun WindowBox(title: String, value: String, note: String, accent: Color, valueCo
 /** `goal` is for food, where going over shows as a striped end. */
 @Composable
 fun GaugeWindow(title: String, g: Gauge, accent: Color, icon: Ico = Ico.Hourglass, goal: GoalProgress? = null) =
-    WindowBox(title, g.value, g.note, accent, if (goal?.isOver == true) Orange else if (g.level == 0) Color.White else levelColor(g.level, accent), icon) {
+    WindowBox(title, g.value, g.note, accent, if (goal?.isOver == true) accent else if (g.level == 0) Color.White else levelColor(g.level, accent), icon) {
         if (goal != null) GoalBar(goal, levelColor(g.level, accent), modifier = Modifier.fillMaxWidth().height(9.dp))
         else Bar(g.fraction, levelColor(g.level, accent), Modifier.fillMaxWidth().height(9.dp), WindowTrack)
     }

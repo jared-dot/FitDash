@@ -13,6 +13,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -41,12 +42,9 @@ data class GoalProgress(val eaten: Int, val goal: Int) {
 const val LEAST_OVER = 0.08f
 const val MOST_OVER = 0.32f
 
-/** Calories a little over are orange, and more than a tenth over are red. */
-fun overColor(p: GoalProgress): Color = if (p.overRatio > 0.1f) Red else Orange
-
-/** A progress bar that shows going past the goal: the goal itself stays full in its own color, then a gap, then a striped piece for the rest. */
+/** A progress bar that shows going past the goal: the goal itself stays full, then a gap, then a striped piece for the rest, in darker and lighter shades of the same color. */
 @Composable
-fun GoalBar(p: GoalProgress, color: Color, over: Color = Orange, modifier: Modifier = Modifier.fillMaxWidth().height(10.dp), track: Color = WindowTrack) = Canvas(modifier) {
+fun GoalBar(p: GoalProgress, color: Color, modifier: Modifier = Modifier.fillMaxWidth().height(10.dp), track: Color = WindowTrack) = Canvas(modifier) {
     val round = CornerRadius(size.height / 2)
     if (!p.isOver) {
         drawRoundRect(track, cornerRadius = round)
@@ -58,11 +56,11 @@ fun GoalBar(p: GoalProgress, color: Color, over: Color = Orange, modifier: Modif
     val from = size.width - extra
     drawRoundRect(color, size = Size(from - gap, size.height), cornerRadius = round)
     clipPath(Path().apply { addRoundRect(RoundRect(Rect(from, 0f, size.width, size.height), round)) }) {
-        drawRect(over.copy(alpha = 0.3f), Offset(from, 0f), Size(extra, size.height))
+        drawRect(lerp(color, Color.Black, 0.62f), Offset(from, 0f), Size(extra, size.height))
         val step = 5.dp.toPx()
         var x = from - size.height
         while (x < size.width) {
-            drawLine(over, Offset(x, size.height), Offset(x + size.height, 0f), strokeWidth = 2.dp.toPx())
+            drawLine(color, Offset(x, size.height), Offset(x + size.height, 0f), strokeWidth = 2.dp.toPx())
             x += step
         }
     }

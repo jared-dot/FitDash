@@ -217,7 +217,7 @@ suspend fun latestWeight(dao: SetDao): Double? = timeline(dao.bodySnapshot(), da
         BodyScan::class, BodyProfile::class, ExerciseMapping::class, ExerciseAlias::class, MergeChoice::class,
         FoodItem::class, FoodLogEntry::class, SavedRecipe::class, RecipeIngredient::class, MealDraft::class,
         WorkoutDetail::class, PastActivity::class, HealthWrite::class, ImportedRecord::class, ImportRun::class],
-    version = 8, exportSchema = false
+    version = 9, exportSchema = false
 )
 abstract class Db : RoomDatabase() {
     abstract fun sets(): SetDao
@@ -236,11 +236,18 @@ private val addFoodAfterDexa = object : Migration(6, 7) {
 private val addWaste = object : Migration(7, 8) {
     override fun migrate(db: SupportSQLiteDatabase) = versionEight.forEach { db.execSQL(it) }
 }
+/** Version 9 is for test builds that had a version 8 without the photo column. Everyone else has it already. */
+private val addPhotoIfMissing = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        val there = db.query("PRAGMA table_info(`FoodLogEntry`)").use { q -> val name = q.getColumnIndexOrThrow("name"); generateSequence { if (q.moveToNext()) q.getString(name) else null }.any { it == "localImageUri" } }
+        if (!there) db.execSQL("ALTER TABLE `FoodLogEntry` ADD COLUMN `localImageUri` TEXT")
+    }
+}
 
 private var instance: Db? = null
 fun database(context: Context): Db =
     instance ?: Room.databaseBuilder(context, Db::class.java, "workouts.db")
-        .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste).build().also { instance = it }
+        .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste, addPhotoIfMissing).build().also { instance = it }
 
 fun parseCsv(text: String, by: Char = ','): List<List<String>> {
     val rows = mutableListOf<List<String>>()

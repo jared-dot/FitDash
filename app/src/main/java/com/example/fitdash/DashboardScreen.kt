@@ -162,7 +162,6 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
 
         SectionBar("Body & Nutrition")
         val ratio = d.kcal / t.kcal.toFloat()
-        val kcalColor = if (ratio > 1.1f) Red else if (ratio > 1f) Orange else Gold
         val room = t.kcal - d.kcal
         StatCard("Nutrition", "%,d / %,d kcal".format(d.kcal, t.kcal), if (d.logStreak == 0) "No logging streak" else "${d.logStreak}-day logging streak",
             Gold, 4f * ratio, Glyph.Flame, nutritionFlag(d, t, minute), open == 3, spots[3], { toggle(3) }) {
@@ -170,7 +169,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             GaugeWindow("Protein window", proteinGauge(d.protein, t.protein, d.kcal, t.kcal), Gold, goal = GoalProgress(d.protein, t.protein))
             Macro("Carbs", d.carbs, t.carbs, Teal)
             Macro("Fat", d.fat, t.fat, Violet)
-            Fact(if (room >= 0) "Calories left" else "Over by", "%,d kcal".format(kotlin.math.abs(room)), if (room >= 0) Color.White else kcalColor)
+            Fact(if (room >= 0) "Calories left" else "Over by", "%,d kcal".format(kotlin.math.abs(room)), if (room >= 0) Color.White else Gold)
             Fact("7-day average", d.avgKcal?.let { "%,d kcal".format(it) } ?: "No data")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Today's source", Modifier.weight(1f), color = Muted, fontSize = 14.sp)
@@ -362,7 +361,7 @@ private fun Macro(label: String, grams: Int, goal: Int, color: Color) {
         GoalBar(p, color, modifier = Modifier.weight(1f).height(7.dp), track = Track)
         Column(Modifier.width(98.dp), horizontalAlignment = Alignment.End) {
             Text("$grams / $goal g", color = Color.White, fontSize = 14.sp)
-            p.overText("g")?.let { Text(it, color = Orange, fontSize = 12.sp, fontWeight = FontWeight.Medium) }
+            p.overText("g")?.let { Text(it, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
         }
     }
 }

@@ -87,9 +87,11 @@ fun ReEstimateScreen(dao: FoodDao, e: FoodLogEntry, aiReady: Boolean, back: () -
         val source = if (pasted != null) FoodSource.PASTE else MealScan.source
         ReviewMeal(r, source, e.meal, "Update", weights.reference, { pasted = null; MealScan.clear() }, replacing = e) { items, into, _ ->
             val photo = if (!changed) e.localImageUri else if (keepsPhotos(context)) DraftPhotos.keep(context) else null
-            dao.updateEntry(e.reestimated(items.first(), source, into, photo))
-            if (photo != e.localImageUri) DraftPhotos.drop(context, e.localImageUri)
-            leave()
+            if (saved("the new estimate for ${e.name}") { dao.updateEntry(e.reestimated(items.first(), source, into, photo)) == 1 }) {
+                if (photo != e.localImageUri) DraftPhotos.drop(context, e.localImageUri)
+                leave()
+                true
+            } else false
         }
         return
     }

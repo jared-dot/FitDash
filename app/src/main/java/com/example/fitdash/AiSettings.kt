@@ -51,7 +51,7 @@ fun MealAiSettings(version: Int, changed: () -> Unit) {
     }
     Rule()
     var keep by remember { mutableStateOf(keepsPhotos(context)) }
-    ToggleRow("Keep Meal Photos", "A small copy stays on this phone for $PHOTO_DAYS days after logging, so a food can be estimated again", keep) { on ->
+    ToggleRow("Keep Meal Photos", "A small copy stays on this phone until the day is over, so a food can be estimated again", keep) { on ->
         keep = on
         prefs(context).edit().putBoolean("keep_photos", on).apply()
         val app = context.applicationContext

@@ -13,6 +13,7 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import java.io.File
 import java.io.IOException
+import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -141,9 +142,11 @@ fun batchRepair(problem: String, drafts: List<MealDraft>): String = "Your last a
 
 // ---- Photos ----
 
-/** How long a logged meal's photo stays, for estimating it again. */
-const val PHOTO_DAYS = 30
+/** A logged meal's photo stays until the end of the day, for estimating it again. */
 fun keepsPhotos(c: Context) = prefs(c).getBoolean("keep_photos", true)
+
+/** The first day that still keeps its photos: today, or none at all when they aren't kept. */
+fun photosFrom(today: LocalDate, keep: Boolean): String = if (keep) today.toString() else "9999-12-31"
 
 /** Files no draft or logged food points to any more. New ones are left alone, because a draft being saved right now may not be listed yet. */
 fun orphanPhotos(files: Map<String, Long>, used: Collection<String>, now: Long): List<String> = files.filter { (name, at) -> name !in used && now - at > 10 * 60_000 }.keys.toList()
@@ -158,12 +161,12 @@ object DraftPhotos {
     }
     /** Deletes a picture once no other draft or logged food uses it. */
     suspend fun drop(c: Context, name: String?) = withContext(Dispatchers.IO) { if (name != null) database(c).food().let { if (name !in it.draftPhotos() && name !in it.loggedPhotos()) file(c, name).delete() } }
-    /** Clears up after anything that went wrong halfway, and forgets drafts that were logged over a week ago and photos past their time. */
-    suspend fun tidy(c: Context) = withContext(Dispatchers.IO) {
+    /** Clears up after anything that went wrong halfway, and forgets drafts that were logged over a week ago and the photos of earlier days. */
+    suspend fun tidy(c: Context, today: LocalDate = LocalDate.now()) = withContext(Dispatchers.IO) {
         val dao = database(c).food()
         val now = System.currentTimeMillis()
         dao.dropLogged(now - 7 * 86_400_000L)
-        dao.forgetPhotos(if (keepsPhotos(c)) now - PHOTO_DAYS * 86_400_000L else Long.MAX_VALUE)
+        dao.forgetPhotos(photosFrom(today, keepsPhotos(c)))
         orphanPhotos(folder(c).listFiles().orEmpty().associate { it.name to it.lastModified() }, dao.draftPhotos() + dao.loggedPhotos(), now).forEach { file(c, it).delete() }
     }
 }

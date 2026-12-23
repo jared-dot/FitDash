@@ -23,7 +23,10 @@ private const val LOADING = "Loading health data"
 
 class MainActivity : ComponentActivity() {
     private var resumes by mutableIntStateOf(0)
-    override fun onResume() { super.onResume(); RestTimer.tick(); CoachJob.onOpen(this); AppUpdater.onOpen(this); resumes++ }
+    override fun onResume() { super.onResume(); RestTimer.tick(); CoachJob.onOpen(this); AppUpdater.onOpen(this); tidyPhotos(); resumes++ }
+    /** The day the photos of earlier days were last cleared out. */
+    private var tidied: LocalDate? = null
+    private fun tidyPhotos() { LocalDate.now().let { if (it != tidied) { tidied = it; HealthSync.scope.launch { runCatching { DraftPhotos.tidy(applicationContext) } } } } }
     override fun onStop() { super.onStop(); CoachJob.onLeave(); AppUpdater.onLeave(); Widgets.refresh(this); HealthSync.later(this) }
     /** The card a widget asked for, until the dashboard has shown it. */
     private var wantedCard by mutableStateOf<Int?>(null)

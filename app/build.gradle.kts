@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.fitdash"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "0.9.0"
+        versionCode = 17
+        versionName = "0.9.1"
         // Phones have been ARM for years, and x86_64 is for the emulator. Leaving out 32-bit Intel keeps the scanner from adding more than it has to.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
@@ -35,6 +35,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    // For the tests that run the real database and screens
+    testOptions { unitTests.isIncludeAndroidResources = true }
 }
 
 dependencies {
@@ -57,6 +59,10 @@ dependencies {
     // The type CameraX answers with when the light is switched. The compiler has to know it.
     compileOnly("com.google.guava:guava:31.1-android")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core-ktx:1.6.1")
+    testImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
     // Android's own JSON classes are empty stubs in unit tests
     testImplementation("org.json:json:20240303")
     // Runs the database migration on a real SQLite in unit tests

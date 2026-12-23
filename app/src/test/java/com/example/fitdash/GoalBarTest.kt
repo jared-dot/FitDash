@@ -30,10 +30,6 @@ class GoalBarTest {
         assertEquals("more over is never drawn smaller", shares.sorted(), shares)
     }
 
-    @Test fun `calories turn from orange to red a tenth over`() {
-        assertEquals(Orange, overColor(GoalProgress(1870, 1700))); assertEquals(Red, overColor(GoalProgress(1871, 1700)))
-    }
-
     @Test fun `the protein window says how far over`() {
         assertEquals("+22 g over", proteinGauge(162, 140, 1500, 1700).value); assertEquals("Done", proteinGauge(140, 140, 1500, 1700).value); assertEquals("40 g to go", proteinGauge(100, 140, 1200, 1700).value)
     }
