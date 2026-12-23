@@ -169,7 +169,7 @@ class ReferenceTest {
         // "High" for something that was never on a scale is brought down
         assertEquals(listOf(Confidence.Medium, Confidence.Low), items.map { it.confidence }); assertTrue(items.all { it.basis == WeightBasis.REFERENCE_ESTIMATE && !it.guessed }); assertEquals("About 1.5 cards wide", items[0].assumptions); assertEquals(130.0, items[0].grams, 0.0)
         val e = draftEntries(d, items)
-        assertEquals(listOf(WeightBasis.REFERENCE_ESTIMATE to Confidence.Medium, WeightBasis.REFERENCE_ESTIMATE to Confidence.Low), e.map { it.basis to it.confidence }); assertEquals("Gemini Photo", e[0].source.label); assertEquals("About 1.5 cards wide", e[0].note)
+        assertEquals(listOf(WeightBasis.REFERENCE_ESTIMATE to Confidence.Medium, WeightBasis.REFERENCE_ESTIMATE to Confidence.Low), e.map { it.basis to it.confidence }); assertEquals("Gemini", e[0].source.label); assertEquals("About 1.5 cards wide", e[0].note)
         // Copying it to another day doesn't make it more certain, and correcting the grams scales the rest
         assertEquals(WeightBasis.REFERENCE_ESTIMATE, copyEntries(e, "2026-12-24", null, 9)[0].basis); assertEquals(610.0, items[0].withGrams(260.0).macros.kcal, 1e-9); assertEquals(WeightBasis.REFERENCE_ESTIMATE, items[0].withGrams(260.0).basis)
         // Mixed: the weighed part is weighed, the rest is an estimate
