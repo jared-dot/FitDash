@@ -96,6 +96,30 @@ class StoredFoodTest {
         compose.onNodeWithText("couldn't be saved", substring = true).assertExists(); assertFalse(closed)
     }
 
+    /** Room itself checks every column after an upgrade, and refuses to open the database if one is off. */
+    @Test fun `earlier versions open with everything in them`() {
+        val whole = listOf("originalGrams", "wasteGrams", "wasteNote", "localImageUri")
+        // Version 7 is what 0.8.0 has. Version 8 was only in test builds, at first without the photo column.
+        for ((version, columns) in listOf(7 to emptyList(), 8 to whole.take(3), 8 to whole)) {
+            app.deleteDatabase("old.db")
+            openDatabase(app, "old.db").run { runBlocking { food().log(listOf(entryOf(rice, 280.0, FoodUnit.GRAM, day, Meal.Lunch, 5))) }; close() }
+            android.database.sqlite.SQLiteDatabase.openDatabase(app.getDatabasePath("old.db").path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use { old ->
+                old.execSQL("ALTER TABLE FoodLogEntry RENAME TO Newer")
+                old.execSQL(foodTables[1])
+                versionEight.filter { step -> columns.any { "ADD COLUMN `$it`" in step } }.forEach { old.execSQL(it) }
+                val kept = "id, date, meal, name, brand, source, foodId, recipeId, amount, unit, amountText, grams, kcal, protein, carbs, fat, note, at, run, basis, confidence" + columns.joinToString("") { ", $it" }
+                old.execSQL("INSERT INTO FoodLogEntry ($kept) SELECT $kept FROM Newer"); old.execSQL("DROP TABLE Newer")
+                if (columns.isNotEmpty()) old.execSQL("UPDATE FoodLogEntry SET wasteGrams = 30")
+                old.version = version
+            }
+            val now = openDatabase(app, "old.db")
+            val e = runBlocking { now.food().entries(day).first() }.single()
+            assertEquals("from version $version with $columns", listOf("Cooked White Rice", 413.0, 280.0, if (columns.isEmpty()) 0.0 else 30.0), listOf(e.name, tenth(e.kcal), e.originalGrams, e.wasteGrams)); assertNull(e.localImageUri)
+            now.close()
+        }
+        app.deleteDatabase("old.db")
+    }
+
     @Test fun `photos last for the day`() {
         val dao = reload()
         val today = LocalDate.of(2026, 12, 23)

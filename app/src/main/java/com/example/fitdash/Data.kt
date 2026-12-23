@@ -245,9 +245,10 @@ private val addPhotoIfMissing = object : Migration(8, 9) {
 }
 
 private var instance: Db? = null
-fun database(context: Context): Db =
-    instance ?: Room.databaseBuilder(context, Db::class.java, "workouts.db")
-        .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste, addPhotoIfMissing).build().also { instance = it }
+fun database(context: Context): Db = instance ?: openDatabase(context, "workouts.db").also { instance = it }
+/** Any version from 1 on is brought up to date without losing anything. */
+fun openDatabase(context: Context, name: String): Db = Room.databaseBuilder(context, Db::class.java, name)
+    .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste, addPhotoIfMissing).build()
 
 fun parseCsv(text: String, by: Char = ','): List<List<String>> {
     val rows = mutableListOf<List<String>>()
