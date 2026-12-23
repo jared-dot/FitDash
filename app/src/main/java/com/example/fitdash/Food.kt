@@ -11,7 +11,11 @@ enum class Meal { Breakfast, Lunch, Dinner, Snacks }
 fun mealAt(hour: Int): Meal = if (hour < 11) Meal.Breakfast else if (hour < 16) Meal.Lunch else if (hour < 21) Meal.Dinner else Meal.Snacks
 
 /** Where a food's numbers came from. */
-enum class FoodSource(val label: String) { LOCAL("Local"), OFF("OFF"), USDA("USDA"), FATSECRET("FatSecret"), GEMINI("Gemini Est."), PHOTO("Gemini Photo"), PASTE("AI Paste"), RECIPE("Recipe"), HEALTH("Health Connect"), IMPORT("Imported") }
+enum class FoodSource(val label: String) { LOCAL("Local"), OFF("OFF"), USDA("USDA"), FATSECRET("FatSecret"), GEMINI("Gemini Est."), PHOTO("Gemini"), PASTE("AI Paste"), RECIPE("Recipe"), HEALTH("Health Connect"), IMPORT("Imported"),
+    OPENROUTER("OpenRouter"), GROQ("Groq"), OLLAMA("Ollama");
+    /** Estimated by an AI, so it gets the violet badge and its assumptions are shown. */
+    val byAi get() = this in setOf(GEMINI, PHOTO, PASTE, OPENROUTER, GROQ, OLLAMA)
+}
 
 enum class FoodUnit { GRAM, HUNDRED, SERVING }
 

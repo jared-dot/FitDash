@@ -11,7 +11,9 @@ import java.io.IOException
  */
 
 /** Why an answer couldn't be used, in words that can be shown and sent back to the AI. */
-class MealProblem(message: String) : IOException(message)
+open class MealProblem(message: String) : IOException(message)
+/** The answer is fine, but there was nothing to eat in the photo. */
+class NoFood(message: String) : MealProblem(message)
 
 private val invisible = Regex("[\uFEFF\u200B-\u200F\u202A-\u202E\u2060-\u2064\u00AD]")
 private val oddSpaces = Regex("[\u00A0\u2000-\u200A\u202F\u205F\u3000]")

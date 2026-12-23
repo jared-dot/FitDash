@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 
 /** Everything here saves as it is changed. `changed` tells the rest of the app to re-read the settings. */
 @Composable
-fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: Me, t: Targets, resumes: Int, changed: () -> Unit, openImport: () -> Unit, back: () -> Unit) {
+fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: Me, t: Targets, resumes: Int, changed: () -> Unit, openImport: () -> Unit, openSetup: () -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var secretEdits by remember { mutableIntStateOf(0) }
@@ -104,18 +104,27 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
 
             SectionBar("AI Coach")
             Group {
-                var key by remember { mutableStateOf(secrets(context).getString("gemini", null).orEmpty()) }
-                Entry(key, { key = it; secrets(context).edit().putString("gemini", it.trim()).apply(); secretEdits++; changed() }, "Gemini API key (optional)",
-                    keyboard = KeyboardType.Password, transformation = PasswordVisualTransformation())
+                KeyEntry("gemini", "Gemini API key (optional)", secretEdits) { secretEdits++; changed() }
                 Text("Get a free key at aistudio.google.com. It stays on this phone. Tapping Analyze sends a summary of your " +
                     "workouts, steps, sleep, nutrition, body profile and DEXA results to Google. When a new exercise isn't recognized, its name is sent once with your other exercise names, to match and clean it up. Google may use free-tier content to improve its products.", color = Muted, fontSize = 13.sp)
             }
+
+            SectionBar("Meal AI Provider")
+            Group { MealAiSettings(secretEdits) { secretEdits++; changed() } }
 
             SectionBar("Portion References")
             Group { PortionSettings(restored) }
 
             SectionBar("API Keys & Food Sources")
-            Group { FoodSourceSettings(remember(secretEdits) { !secrets(context).getString("gemini", null).isNullOrBlank() }) { secretEdits++; changed() } }
+            Group { FoodSourceSettings(remember(secretEdits) { MealAi.first(context) != null }) { secretEdits++; changed() } }
+
+            SectionBar("Updates & Setup")
+            Group {
+                UpdateSettings()
+                Rule()
+                QuietButton("Re-run Setup Guide", Modifier.fillMaxWidth(), onClick = openSetup)
+                Text("Goes through your profile, targets and connections again. What you've already set stays unless you change it.", color = Muted, fontSize = 13.sp)
+            }
 
             SectionBar("Backup / CSV")
             Group {

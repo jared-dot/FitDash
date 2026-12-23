@@ -96,6 +96,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             Spacer(Modifier.width(6.dp))
             OnLight { Avatar(name, 52.dp, Modifier.semantics { contentDescription = "Settings" }.clip(CircleShape).clickable(onClick = go.settings)) }
         }
+        UpdateBanner()
         CoachCard(insights, hasKey, { if (it == Mode.Today) todayFacts(d, t) else trainingFacts(sets, t.gym, today) }, today, analyze, go.settings) { question, withBody ->
             chatPrompt(question, d, t, sets, if (withBody) b else null, today, sync.live, minute, me.takeIf { withBody }, s)
         }

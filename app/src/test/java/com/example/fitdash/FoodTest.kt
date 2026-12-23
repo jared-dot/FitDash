@@ -303,7 +303,7 @@ class FoodTest {
     @Test fun `a reviewed meal becomes entries and a recipe`() {
         val items = readMeal(good).items
         val entries = mealEntries(items, FoodSource.PASTE, "2026-12-23", Meal.Lunch, 5)
-        assertEquals(listOf("AI Paste", "120 g", 282.0, Meal.Lunch), entries[0].let { listOf(it.source.label, it.amountText, it.kcal, it.meal) }); assertEquals("Gemini Photo", FoodSource.PHOTO.label)
+        assertEquals(listOf("AI Paste", "120 g", 282.0, Meal.Lunch), entries[0].let { listOf(it.source.label, it.amountText, it.kcal, it.meal) }); assertEquals("Gemini", FoodSource.PHOTO.label)
         val recipe = Recipe(SavedRecipe(1, mealName(items)), mealIngredients(items))
         assertEquals("Pork Adobo, Bok Choy and Carrots", recipe.saved.name); assertEquals(299.0, recipe.food.macros(1.0, FoodUnit.SERVING).kcal, 1e-9); assertEquals(200.0, recipe.servingGrams!!, 1e-9)
     }

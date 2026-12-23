@@ -1,7 +1,7 @@
 """Installs the built APK on an emulator, adds sample workouts and walks through the app."""
 import datetime, random, sys, time, traceback
 from phone import *
-import check_food
+import check_food, check_setup
 
 BENCH = 'Flat Barbell Bench Press'
 EXTRAS = ['EZ-Bar Preacher Curl', 'Lateral Raise', 'Cable Crossover', 'Hanging Leg Raise', 'Triceps Pushdown', 'Barbell Shrug', 'Calf Raise', 'Face Pull']
@@ -269,11 +269,14 @@ if __name__ == '__main__':
     boot()
     print(adb('install', sys.argv[1]))
     launch()
+    if sys.argv[2:] != ['setup']:
+        skip_setup()
     # Split up, so each part is done within a quarter of an hour
     parts = {'app': (seed, dashboard, strength, history, profile, settings, widgets, reminder),
              'food': (seed, check_food.diary, check_food.repair, check_food.drafts, check_food.references),
-             'data': (seed, check_food.diary, check_food.scanner, check_food.sharing, check_food.imports)}
-    for part in parts[sys.argv[2]] if len(sys.argv) > 2 else dict.fromkeys(sum(parts.values(), ())):
+             'data': (seed, check_food.diary, check_food.scanner, check_food.sharing, check_food.imports),
+             'setup': (check_setup.guide,)}
+    for part in parts[sys.argv[2]] if len(sys.argv) > 2 else dict.fromkeys(sum((parts[p] for p in ('app', 'food', 'data')), ())):
         try:
             part()
         except Exception:

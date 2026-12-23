@@ -173,7 +173,7 @@ fun shareDrafts(c: Context, drafts: List<MealDraft>, prompt: String) {
     c.startActivity(Intent.createChooser(intent, "Send to your AI app"))
 }
 
-// ---- Asking Gemini ----
+// ---- Asking the AI ----
 
 /** Works through drafts one at a time, apart from any screen. A failure is kept on its draft, which stays pending and can be tried again. */
 object DraftQueue {
@@ -191,17 +191,16 @@ object DraftQueue {
             for (id in fresh) try {
                 val d = dao.draft(id)
                 if (stopped || d == null || d.status != DraftStatus.PENDING) continue
-                val key = secrets(app).getString("gemini", null).orEmpty()
                 val image = d.photo?.let { DraftPhotos.file(app, it) }?.takeIf { it.exists() }?.let { f -> withContext(Dispatchers.IO) { Base64.encodeToString(f.readBytes(), Base64.NO_WRAP) } }
                 if (image == null && d.photo != null && d.note.isBlank()) throw MealProblem("The photo isn't on this phone any more. Add a note about the meal, then try again.")
-                val reading = askAboutMeal(key, image, d.weights)
-                dao.changeDraft(id) { if (it.status == DraftStatus.PENDING) it.parsed(reading, if (image == null) FoodSource.GEMINI else FoodSource.PHOTO) else it }
+                val (ai, reading) = MealAi.estimate(app, image, d.weights)
+                dao.changeDraft(id) { if (it.status == DraftStatus.PENDING) it.parsed(reading, ai.preset.source) else it }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {
                 dao.changeDraft(id) { it.failed(e.message ?: "Something went wrong. Try again.") }
-                // No connection, a refused key or a used-up limit would stop the next one as well
-                if (e !is MealProblem) stopped = true
+                // No connection, a refused key or a used-up limit would stop the next one as well. An answer that couldn't be read wouldn't.
+                if (e is AiProblem && e.kind !in setOf(AiTrouble.UNREADABLE, AiTrouble.REFUSED, AiTrouble.BLIND)) stopped = true
             } finally {
                 working = working - id
             }

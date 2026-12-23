@@ -51,7 +51,7 @@ object NameCheck {
 
     /** After a failure this waits half an hour, unless you tap the button. */
     fun start(c: Context, dao: SetDao, again: Boolean = false) {
-        val key = secrets(c).getString("gemini", null).orEmpty()
+        val key = apiKey(c, "gemini")
         if (running || key.isBlank() || (!again && System.currentTimeMillis() - failedAt < 30 * 60_000L)) return
         running = true
         scope.launch {

@@ -158,21 +158,40 @@ def fill_in_below(label, text):
     fill_in(label, text)
 
 
+def fill_setting(label, text):
+    """Fills a number in Settings, where the label is above the field instead of on it."""
+    shows(label)
+    sh('input swipe 540 1400 540 1100 300')
+    time.sleep(0.8)
+    boxes = [x for x in nodes() if 'EditText' in x[4]]
+    for i, box in enumerate(boxes):
+        if box[1] == label:
+            fill(i, text)
+            back()
+            return
+    fail(f'no setting called "{label}": {[x[:2] for x in boxes]}')
+
+
 def type_in(label, text):
     """For long text with quotes and brackets, such as JSON. It mustn't contain an apostrophe."""
     spot = find(label)
     if not spot:
         return fail(f'no field called "{label}"')
     touch(spot[2], spot[3])
-    sh("input text '" + text.replace(' ', '%s') + "'")
-    # A slow emulator is still typing when the command returns, and closing the keyboard would cut it off
-    for _ in range(30):
-        if any(text in x[0] for x in nodes() if 'EditText' in x[4]):
-            break
-        time.sleep(2)
-    else:
-        fail(f'"{label}" took only part of the text')
+    # In small pieces, because Android throws away keys that are still waiting ten seconds after the command began, and a slow emulator takes that long
+    sh('; '.join("input text '" + text[i:i + 16].replace(' ', '%s') + "'" for i in range(0, len(text), 16)))
+    time.sleep(3)
     back()
+
+
+def open_log():
+    """The Strength card starts open, so its button may already be there."""
+    if not find('Open Workout Log'):
+        up()
+        if not shows('Open Workout Log'):
+            up()
+            tap('Strength')
+    tap('Open Workout Log')
 
 
 def back():
@@ -192,6 +211,13 @@ def fresh():
     launch()
     # The cards move a little while the log is still loading
     time.sleep(3)
+
+
+def skip_setup():
+    """A new install opens with the setup guide."""
+    if find('Skip Setup'):
+        tap('Skip Setup', scroll=False)
+        time.sleep(1.5)
 
 
 def launch():

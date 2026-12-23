@@ -8,19 +8,23 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
 import java.time.LocalDate
 import java.time.LocalTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private const val LOADING = "Loading health data"
 
 class MainActivity : ComponentActivity() {
     private var resumes by mutableIntStateOf(0)
-    override fun onResume() { super.onResume(); RestTimer.tick(); CoachJob.onOpen(this); resumes++ }
-    override fun onStop() { super.onStop(); CoachJob.onLeave(); Widgets.refresh(this); HealthSync.later(this) }
+    override fun onResume() { super.onResume(); RestTimer.tick(); CoachJob.onOpen(this); AppUpdater.onOpen(this); resumes++ }
+    override fun onStop() { super.onStop(); CoachJob.onLeave(); AppUpdater.onLeave(); Widgets.refresh(this); HealthSync.later(this) }
     /** The card a widget asked for, until the dashboard has shown it. */
     private var wantedCard by mutableStateOf<Int?>(null)
     private fun readCard(intent: Intent?) { wantedCard = intent?.getIntExtra(Widgets.CARD, -1)?.takeIf { it >= 0 } }
@@ -41,9 +45,11 @@ class MainActivity : ComponentActivity() {
         val myFood = database(applicationContext).food().totals()
         val myDetails = database(applicationContext).sync().details()
         val p = prefs(this)
+        val setup = setupStore(this)
         setContent {
             AppTheme {
                 RestTicker()
+                val scope = rememberCoroutineScope()
                 var screen by rememberSaveable { mutableStateOf("home") }
                 // Settings live in SharedPreferences, so this counter is what makes the screens re-read them
                 var edits by remember { mutableIntStateOf(0) }
@@ -63,7 +69,8 @@ class MainActivity : ComponentActivity() {
                 val t = remember(edits, body) { targets(p, body.lastOrNull { it.weight != null }?.weight) }
                 val live = remember(edits) { p.getBoolean("live", false) }
                 val name = remember(edits) { displayName(this) }
-                val key = remember(edits) { secrets(this).getString("gemini", null).orEmpty() }
+                val key = remember(edits) { apiKey(this, "gemini") }
+                val aiReady = remember(edits) { MealAi.first(this) != null }
                 val cardio = remember(edits) { p.getBoolean("cardio", false) }
                 // A name nobody knows is asked about once, when it first shows up. Every later look uses the saved answer.
                 LaunchedEffect(sets, mappings, key, resumes) { if (mappings != null && key.isNotBlank() && namesToAsk(sets, me.mapping).isNotEmpty()) NameCheck.start(applicationContext, dao) }
@@ -132,15 +139,28 @@ class MainActivity : ComponentActivity() {
                 // Meals and workouts go to Health Connect shortly after they change. The repeat catches a workout ending.
                 val details by myDetails.collectAsState(emptyList())
                 LaunchedEffect(stored, food, details, edits, resumes) { delay(1500); while (true) { HealthSync.push(applicationContext); delay(300_000) } }
+                // The guide opens once, for new users. Until that's known, only the background shows.
+                val guide by setup.state.collectAsState(null)
+                LaunchedEffect(guide) {
+                    if (guide != null && guide?.completed == null) if (alreadyUsed(p, dao.snapshot().size, dao.bodySnapshot().size)) setup.finish() else setup.begin()
+                }
                 val card = wantedCard
                 LaunchedEffect(card) { if (card != null) screen = "home" }
                 val home = { screen = "home" }
+                val g = guide
+                if (g?.completed != true) {
+                    if (g?.completed == false) CompositionLocalProvider(LocalGlass provides true) {
+                        OnboardingScreen(dao, me.profile, raw.lastOrNull { it.weight != null }?.weight, t, g.step, resumes, changed, { scope.launch { setup.goTo(it) } }) { screen = "home"; scope.launch { setup.finish() } }
+                    } else Box(Modifier.fillMaxSize().glassBackdrop())
+                    return@AppTheme
+                }
+                UpdatePanel()
                 if (screen != "home") BackHandler { screen = "home" }
                 when (screen) {
                     "log" -> LogScreen(dao, sets, t, movements, home)
                     "body" -> BodyScreen(dao, raw, me, bodySync.takeIf { live }, t, changed, home)
-                    "food" -> CompositionLocalProvider(LocalGlass provides true) { NutritionScreen(reported, t, live, key.isNotBlank(), home) }
-                    "settings" -> SettingsScreen(dao, sets, raw, me, t, resumes, changed, { screen = "import" }, home)
+                    "food" -> CompositionLocalProvider(LocalGlass provides true) { NutritionScreen(reported, t, live, aiReady, home) }
+                    "settings" -> SettingsScreen(dao, sets, raw, me, t, resumes, changed, { screen = "import" }, { scope.launch { setup.begin() } }, home)
                     "import" -> CompositionLocalProvider(LocalGlass provides true) { ImportScreen { screen = "settings" } }
                     else -> DashboardScreen(dao, name, sets, body, me, bodySync.takeIf { live }, day, t, shown, insights, key.isNotBlank(), cardio, { mode ->
                         if (live && problem == LOADING) "Health data is still loading. Try again in a moment."

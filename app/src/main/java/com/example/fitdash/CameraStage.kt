@@ -110,7 +110,7 @@ fun rememberCameraAccess(): Pair<CameraAccess, () -> Unit> {
     return now to { ask.launch(Manifest.permission.CAMERA) }
 }
 
-private fun openAppSettings(c: Context) = c.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", c.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+fun openAppSettings(c: Context) = c.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", c.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
 // ---- The picture ----
 

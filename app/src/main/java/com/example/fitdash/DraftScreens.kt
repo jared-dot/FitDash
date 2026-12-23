@@ -77,7 +77,7 @@ fun QueueCard(drafts: List<MealDraft>, open: () -> Unit) {
 
 /** Every meal that's waiting, whatever its day, with ways to estimate them together. */
 @Composable
-fun QueueScreen(dao: FoodDao, drafts: List<MealDraft>, hasKey: Boolean, open: (MealDraft) -> Unit, back: () -> Unit) {
+fun QueueScreen(dao: FoodDao, drafts: List<MealDraft>, aiReady: Boolean, open: (MealDraft) -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     BackHandler(onBack = back)
@@ -113,11 +113,11 @@ fun QueueScreen(dao: FoodDao, drafts: List<MealDraft>, hasKey: Boolean, open: (M
                 if (some.any { it.photo != null }) QuietButton("Share Photos and Prompt", Modifier.fillMaxWidth(), icon = Ico.Launch) { batchPrompt(some).let { copyText(context, "FitDash meal prompt", it); shareDrafts(context, some, it) } }
                 AnswerBox(answer, { answer = it }, problem, { problem = it }, { batchRepair(it, some) }) { read(it) }
                 if (answer.isNotBlank()) MainButton("Read Answers", Modifier.fillMaxWidth()) { read(answer) }
-                if (hasKey) {
+                if (aiReady) {
                     Rule()
                     val busy = pending.any { it.id in DraftQueue.working }
-                    QuietButton(if (busy) "Estimating…" else "Estimate All with Gemini", Modifier.fillMaxWidth(), Violet, enabled = !busy) { DraftQueue.estimate(context, pending.map { it.id }) }
-                    Text("Sends each photo, weights and note to Google, one after the other.", color = Muted, fontSize = 13.sp)
+                    QuietButton(if (busy) "Estimating…" else "Estimate All with AI", Modifier.fillMaxWidth(), Violet, enabled = !busy) { DraftQueue.estimate(context, pending.map { it.id }) }
+                    Text("Sends each photo, weights and note to ${remember { MealAi.first(context)?.preset?.short }}, one after the other.", color = Muted, fontSize = 13.sp)
                 }
             }
             result?.let { Text(it, color = Green, fontSize = 14.sp) }
@@ -127,7 +127,7 @@ fun QueueScreen(dao: FoodDao, drafts: List<MealDraft>, hasKey: Boolean, open: (M
 
 /** One draft: what was captured, both ways to get an estimate, and then the same review as any other AI meal. */
 @Composable
-fun DraftScreen(dao: FoodDao, d: MealDraft, hasKey: Boolean, back: () -> Unit) {
+fun DraftScreen(dao: FoodDao, d: MealDraft, aiReady: Boolean, back: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var answer by rememberSaveable { mutableStateOf("") }
@@ -183,10 +183,10 @@ fun DraftScreen(dao: FoodDao, d: MealDraft, hasKey: Boolean, back: () -> Unit) {
                     if (answer.isNotBlank()) MainButton("Review", Modifier.fillMaxWidth()) { read(answer) }
                 }
                 Column(Modifier.fillMaxWidth().glassCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Or let Gemini do it here", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Or estimate it right here", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     d.error?.let { Text(it, color = Orange, fontSize = 14.sp) }
-                    QuietButton(if (working) "Estimating…" else if (d.error != null) "Try Again with Gemini" else "Estimate with Gemini API", Modifier.fillMaxWidth(), Violet, enabled = hasKey && !working) { DraftQueue.estimate(context, listOf(d.id)) }
-                    Text(if (hasKey) "Sends the photo, weights and note to Google. You can leave this screen meanwhile." else "Optional. It needs a Gemini API key in Settings under AI Coach.", color = Muted, fontSize = 13.sp)
+                    QuietButton(if (working) "Estimating…" else if (d.error != null) "Try Again" else "Estimate with AI", Modifier.fillMaxWidth(), Violet, enabled = aiReady && !working) { DraftQueue.estimate(context, listOf(d.id)) }
+                    Text(if (aiReady) "Sends the photo, weights and note to ${remember { MealAi.first(context)?.preset?.short }}. You can leave this screen meanwhile." else "Optional. Set up a free AI in Settings under Meal AI Provider.", color = Muted, fontSize = 13.sp)
                 }
             }
         }
