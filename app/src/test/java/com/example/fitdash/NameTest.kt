@@ -15,10 +15,11 @@ class NameTest {
         assertEquals("Sam", headline("Sam", 9))
     }
 
-    /** The app is shared as an APK, so nobody's name may be written into it. The repository's address is the one exception. */
+    /** The app is shared as an APK, so it may not greet everyone with one person's name. Only the repository's address and the credits in Settings have one. */
     @Test fun `no name is built in`() {
         val sources = File("src/main").walk().filter { it.extension in setOf("kt", "xml") }.toList()
         assertTrue("the sources were found", sources.size > 40)
-        for (f in sources) assertFalse(f.name, Regex("jared", RegexOption.IGNORE_CASE).containsMatchIn(f.readText().replace("jared-dot/", "")))
+        val credits = listOf("jared-dot/", "\"Built by Jared Alasa-as\"", "\"https://ko-fi.com/jarednazarethalasaas\"")
+        for (f in sources) assertFalse(f.name, Regex("jared", RegexOption.IGNORE_CASE).containsMatchIn(credits.fold(f.readText()) { text, line -> text.replace(line, "") }))
     }
 }
