@@ -21,14 +21,21 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private var resumes by mutableIntStateOf(0)
     override fun onPause() { super.onPause(); RestTimer.visible = false }
-    override fun onResume() { super.onResume(); RestTimer.visible = true; RestNotes.cancel(this, RestNotes.DONE); RestTimer.tick(); CoachJob.onOpen(this); AppUpdater.onOpen(this); tidyPhotos(); resumes++ }
+    override fun onResume() { super.onResume(); RestTimer.visible = true; Front.visible = true; RestNotes.cancel(this, RestNotes.DONE); RestTimer.tick(); CoachJob.onOpen(this); AppUpdater.onOpen(this); tidyPhotos(); resumes++ }
     /** The day the photos of earlier days were last cleared out. */
     private var tidied: LocalDate? = null
     private fun tidyPhotos() { LocalDate.now().let { if (it != tidied) { tidied = it; HealthSync.scope.launch { runCatching { DraftPhotos.tidy(applicationContext) } } } } }
-    override fun onStop() { super.onStop(); CoachJob.onLeave(); AppUpdater.onLeave(); Widgets.refresh(this); HealthSync.later(this) }
+    override fun onStop() { super.onStop(); Front.visible = false; CoachJob.onLeave(); AppUpdater.onLeave(); Widgets.refresh(this); HealthSync.later(this) }
     /** The card a widget asked for, until the dashboard has shown it. */
     private var wantedCard by mutableStateOf<Int?>(null)
-    private fun readCard(intent: Intent?) { wantedCard = intent?.getIntExtra(Widgets.CARD, -1)?.takeIf { it >= 0 } }
+    /** The draft a notification leads to, and whether it leads to the coach. */
+    private var wantedDraft by mutableStateOf<Long?>(null)
+    private var wantedCoach by mutableStateOf(false)
+    private fun readCard(intent: Intent?) {
+        wantedCard = intent?.getIntExtra(Widgets.CARD, -1)?.takeIf { it >= 0 }
+        intent?.getLongExtra(AiNotes.DRAFT, -1)?.takeIf { it >= 0 }?.let { wantedDraft = it }
+        if (intent?.getBooleanExtra(AiNotes.COACH_CARD, false) == true) wantedCoach = true
+    }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); readCard(intent) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,6 +59,8 @@ class MainActivity : ComponentActivity() {
         val p = prefs(this)
         val setup = setupStore(this)
         AiSetup.join(this)
+        // Estimates that were asked for before the app was closed
+        DraftQueue.run(this)
         setContent {
             AppTheme {
                 RestTicker()
@@ -116,7 +125,7 @@ class MainActivity : ComponentActivity() {
                 val iso = LocalDate.now().toString()
                 val eaten by remember(iso) { database(applicationContext).food().entriesBetween("${LocalDate.parse(iso).minusDays(7)}", iso) }.collectAsState(emptyList())
                 val exercises by remember { dao.exercises() }.collectAsState(emptyList())
-                val pending by remember { database(applicationContext).food().draftCount() }.collectAsState(0)
+                val pending by remember(iso) { database(applicationContext).food().draftCount(iso) }.collectAsState(0)
                 val log = remember(eaten, reported, pending, sets, details, exercises, cardio) {
                     val items = foodItems(eaten, reported.sharedFoods)
                     val byDate = details.associateBy { it.date }
@@ -146,6 +155,10 @@ class MainActivity : ComponentActivity() {
                 }
                 val card = wantedCard
                 LaunchedEffect(card) { if (card != null) screen = "home" }
+                val draft = wantedDraft
+                LaunchedEffect(draft) { if (draft != null) screen = "food" }
+                // The signature look has the coach on the dashboard
+                LaunchedEffect(wantedCoach) { if (wantedCoach) { screen = if (Look.now.signature) "home" else "coach"; wantedCoach = false } }
                 val home = { screen = "home" }
                 val g = guide
                 if (g?.completed != true) {
@@ -173,7 +186,7 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalGoTo provides { tab, again -> if (again) Again.taps++ else screen = tab.screen }) { when (screen) {
                     "log" -> LogScreen(dao, sets, t, movements, home)
                     "body" -> BodyScreen(dao, raw, me, health.body.takeIf { live }, t, changed) { screen = bodyFrom }
-                    "food" -> NutritionScreen(reported, t, live, aiReady, home)
+                    "food" -> NutritionScreen(reported, t, live, aiReady, draft, { wantedDraft = null }, home)
                     "progress" -> ProgressScreen(dao, sets, raw, body, food, me, t, day, live, health.syncedAt, openBody, home)
                     "coach" -> CoachScreen(desk, home)
                     "settings" -> SettingsScreen(dao, sets, raw, me, t, resumes, settingsPage, changed, { settingsPage = SettingsPage.MAIN; screen = "import" }, { scope.launch { setup.begin() } }, home)

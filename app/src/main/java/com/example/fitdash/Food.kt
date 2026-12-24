@@ -97,17 +97,23 @@ data class FoodLogEntry(
      * `originalGrams` is the same as `grams`, except for foods that come without a weight, where you typed it in.
      */
     val originalGrams: Double? = grams, @ColumnInfo(defaultValue = "0") val wasteGrams: Double = 0.0, val wasteNote: String? = null,
+    /** How much of `originalGrams` is bones or anything else inedible that the numbers above already leave out. Null when nobody said. */
+    val inedibleGrams: Double? = null,
+    /** What `wasteGrams` is: bones, food that wasn't eaten, or both. */
+    val wasteKind: WasteKind? = null,
+    /** What you typed along with the meal for the AI, so another estimate starts from the same words. */
+    val mealNote: String? = null,
     /** The meal's photo, by its file name in the app's own folder. Foods from one meal share it. Null when there was none, or it isn't kept any more. */
     val localImageUri: String? = null
 ) {
     /** Null for entries without a weight. */
     val served get() = originalGrams ?: grams
-    val netGrams get() = netGrams(served, wasteGrams)
-    /** As logged, before anything was taken off. */
+    val netGrams get() = netGrams(served, waste)
+    /** As logged, before anything was taken off. For a food with bones that's the part that can be eaten. */
     val logged get() = Macros(kcal, protein, carbs, fat)
     /** What was eaten. This is what counts for the day. */
-    val macros get() = logged * eatenShare(served, wasteGrams)
-    val waste get() = Waste(wasteGrams, wasteNote, served)
+    val macros get() = logged * eatenShare(served, waste)
+    val waste get() = Waste(wasteGrams, wasteNote, served, wasteKind, inedibleGrams)
 }
 
 /** A dish made of several foods. Its totals are worked out from the ingredients. */
@@ -203,9 +209,13 @@ interface FoodDao {
 
     // Meals waiting for an estimate. None of these queries feed a day's totals.
     @Query("SELECT * FROM MealDraft WHERE status != 'LOGGED' ORDER BY date DESC, createdAt DESC") fun drafts(): Flow<List<MealDraft>>
-    @Query("SELECT COUNT(*) FROM MealDraft WHERE status != 'LOGGED'") fun draftCount(): Flow<Int>
+    /** Meals of this day that aren't counted yet. Another estimate for a food in the diary doesn't belong to them, because the food counts already. */
+    @Query("SELECT COUNT(*) FROM MealDraft WHERE status != 'LOGGED' AND food IS NULL AND date = :date") fun draftCount(date: String): Flow<Int>
+    /** The ones an AI was asked about, first come first served. */
+    @Query("SELECT * FROM MealDraft WHERE status = 'PENDING' AND asked IS NOT NULL ORDER BY asked, id") suspend fun askedDrafts(): List<MealDraft>
+    @Query("DELETE FROM MealDraft WHERE entryId = :entry AND status != 'LOGGED'") suspend fun deleteDraftsOf(entry: Long)
     @Query("SELECT * FROM MealDraft WHERE id = :id") suspend fun draft(id: Long): MealDraft?
-    @Query("SELECT photo FROM MealDraft WHERE photo IS NOT NULL") suspend fun draftPhotos(): List<String>
+    @Query("SELECT photo FROM MealDraft WHERE photo IS NOT NULL UNION SELECT afterPhoto FROM MealDraft WHERE afterPhoto IS NOT NULL") suspend fun draftPhotos(): List<String>
     @Query("SELECT localImageUri FROM FoodLogEntry WHERE localImageUri IS NOT NULL") suspend fun loggedPhotos(): List<String>
     /** `today` as in the diary, such as 2026-12-23. Everything before it lets go of its photo, and keeps its numbers. */
     @Query("UPDATE FoodLogEntry SET localImageUri = NULL WHERE localImageUri IS NOT NULL AND date < :today") suspend fun forgetPhotos(today: String): Int
@@ -224,6 +234,20 @@ interface FoodDao {
         val d = draft(id)?.takeIf { it.status == DraftStatus.PARSED } ?: return false
         logMeal(draftEntries(d, items, meal, d.photo.takeIf { keepPhoto }), recipe, mealIngredients(items))
         updateDraft(d.copy(meal = meal).logged(now))
+        return true
+    }
+
+    /** Puts a food up for another estimate. A newer question takes the place of an older one about the same food. */
+    @Transaction
+    suspend fun askAgain(draft: MealDraft): Long { draft.entryId?.let { deleteDraftsOf(it) }; return addDraft(draft) }
+
+    /** Gives a food in the diary the numbers of its checked estimate. False if either is gone, or it was done already. */
+    @Transaction
+    suspend fun replaceWith(id: Long, item: MealItem, meal: Meal, now: Long, keepPhoto: Boolean): Boolean {
+        val d = draft(id)?.takeIf { it.status == DraftStatus.PARSED } ?: return false
+        val e = d.entryId?.let { entry(it) } ?: return false
+        updateEntry(e.reestimated(item, d.source ?: FoodSource.PASTE, meal, d.photo.takeIf { keepPhoto }, d.note))
+        updateDraft(d.logged(now))
         return true
     }
 
@@ -255,7 +279,7 @@ fun foodOf(e: FoodLogEntry): FoodItem {
 
 /** A logged entry as part of a recipe, without the bones or what was left over. */
 fun ingredientOf(e: FoodLogEntry): RecipeIngredient = e.macros.let { m ->
-    RecipeIngredient(recipeId = 0, position = 0, foodId = e.foodId, name = e.name, amountText = e.netGrams?.takeIf { e.wasteGrams > 0 }?.let { "${fmt(tenth(it))} g" } ?: e.amountText, grams = e.netGrams, kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat) }
+    RecipeIngredient(recipeId = 0, position = 0, foodId = e.foodId, name = e.name, amountText = e.netGrams?.takeIf { e.waste.uneaten > 0 }?.let { "${fmt(tenth(it))} g" } ?: e.amountText, grams = e.netGrams, kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat) }
 
 /** The same entries for another day or meal. */
 fun copyEntries(entries: List<FoodLogEntry>, date: String, meal: Meal?, now: Long): List<FoodLogEntry> =

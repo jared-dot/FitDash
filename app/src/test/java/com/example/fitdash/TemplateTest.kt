@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -107,13 +109,14 @@ class TemplateTest {
         runBlocking { lookStore(app).setTemplate(AppTemplate.GTA6) }
         compose.setContent { AppTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
             val folds = Look.now.signature
-            StatCard("Strength", "2/4 workouts this week", "Novice • Level 2/5", Pink, 2f, Glyph.Heart, null, {}, if (folds) Fold(open) { flips++; open = !open } else null, { doubles++ }, info = { standards++ }, chip = true, segments = topTier) {
+            StatCard("Strength", "2/4 workouts this week", "Novice • Level 2/5", Pink, 2f, Glyph.Heart, null, {}, if (folds) Fold(open) { flips++; open = !open } else null, { doubles++ }, info = { standards++ }, chip = true, way = "45% to Intermediate") {
                 MainButton("Open Workout Log") { log++ }
             }
             ProgressCard { progress++ }
         } } }
         compose.waitUntil(5_000) { Look.now.signature }
         compose.onNodeWithText("Open Workout Log").performClick(); compose.onNodeWithText("Novice • Level 2/5").performClick()
+        compose.onNodeWithText("45% to Intermediate", useUnmergedTree = true).assertExists(); compose.onNodeWithContentDescription("Strength, 45% to Intermediate", useUnmergedTree = true).assertExists()
         assertEquals("the buttons do their own thing", listOf(1, 1, 0), listOf(log, standards, flips))
         compose.onNodeWithContentDescription("Collapse Strength", useUnmergedTree = true).performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Open Workout Log").fetchSemanticsNodes().isEmpty() }
@@ -129,6 +132,39 @@ class TemplateTest {
         compose.waitUntil(5_000) { !Look.now.signature }
         compose.onNodeWithContentDescription("Collapse Strength", useUnmergedTree = true).assertDoesNotExist(); compose.onNodeWithText("Open Workout Log").assertExists()
         assertEquals(setOf(1, 3), foldedCards("1,3")); assertEquals(setOf(0), foldedCards(" 0,9,x")); assertTrue(foldedCards(null).isEmpty() && foldedCards("").isEmpty())
+    }
+
+    @Test fun `weighed bones don't come off twice, and leftovers do come off`() {
+        var item by mutableStateOf(MealItem(0, "Chicken Wings", MealPart.MEAT, 280.0, Macros(450.0, 50.0, 5.0, 25.0), Confidence.High, inedible = 80.0))
+        var again: Waste? = null
+        compose.setContent { AppTheme { Column(Modifier.verticalScroll(rememberScrollState())) { WasteSection(item.grams, item.macros, item.left, { item = item.leaving(it) }, ai = true, said = item.name, again = { again = it }) { } } } }
+        compose.onNodeWithText("Adjust Leftovers / Bones").performClick()
+        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("80")
+        compose.onNodeWithText("280 g − 80 g bones = 200 g eaten").performScrollTo().assertExists(); compose.onNodeWithText("450 kcal, P 50 g, C 5 g, F 25 g").assertExists()
+        compose.onNodeWithText("so those don't come off twice", substring = true).assertExists()
+        compose.onNodeWithText("Uneaten Food").performScrollTo().performClick()
+        compose.onNodeWithText("280 g − 80 g bones − 80 g leftovers = 120 g eaten").performScrollTo().assertExists(); assertEquals(270.0, item.eaten.kcal, 1e-9)
+        compose.onNodeWithText("Both").performScrollTo().performClick(); assertEquals(450.0, item.eaten.kcal, 1e-9)
+        compose.onNodeWithText("Re-estimate with AI").performScrollTo().performClick(); assertEquals(Waste(80.0, null, 280.0, WasteKind.BOTH, 80.0), again)
+    }
+
+    @Test fun `an older estimate asks whether the bones are in its numbers`() {
+        var item by mutableStateOf(MealItem(0, "Chicken Wings", MealPart.MEAT, 280.0, Macros(450.0, 50.0, 5.0, 25.0), Confidence.High))
+        compose.setContent { AppTheme { Column(Modifier.verticalScroll(rememberScrollState())) { WasteSection(item.grams, item.macros, item.left, { item = item.leaving(it) }, ai = true, said = "Chicken Wings. has bones and skin") { } } } }
+        compose.onNodeWithText("Adjust Leftovers / Bones").performClick()
+        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("80")
+        compose.waitForIdle(); assertEquals("the note said so", 450.0, item.eaten.kcal, 1e-9)
+        compose.onNodeWithText("The calories already leave the bones out").performScrollTo().performClick(); compose.waitForIdle(); assertEquals("they don't after all", 450.0 * 200 / 280, item.eaten.kcal, 1e-9)
+    }
+
+    @Test fun `every step of the effort scale is explained where it's picked`() {
+        var rpe by mutableStateOf<Double?>(null)
+        compose.setContent { AppTheme { Column(Modifier.verticalScroll(rememberScrollState())) { EffortPicker(rpe) { rpe = it } } } }
+        compose.onNodeWithText("Tap to rate how hard it was").performClick()
+        for (e in efforts) compose.onNodeWithText(effortWords(e), useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("2 more reps were possible", useUnmergedTree = true).performScrollTo().performClick()
+        compose.waitForIdle(); assertEquals(8.0, rpe!!, 0.0); compose.onNodeWithText("1 more rep was possible", useUnmergedTree = true).assertDoesNotExist()
+        assertEquals("no two steps say the same", efforts.size, efforts.map { effortWords(it) }.distinct().size); assertEquals(effortWords(6.0), effortWords(6.5)); assertEquals(effortWords(4.0), effortWords(1.0))
     }
 
     @Test fun `the setup guide offers every look, and one tap changes the whole app`() {

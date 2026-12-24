@@ -236,7 +236,7 @@ suspend fun latestWeight(dao: SetDao): Double? = timeline(dao.bodySnapshot(), da
         BodyScan::class, BodyProfile::class, ExerciseMapping::class, ExerciseAlias::class, MergeChoice::class,
         FoodItem::class, FoodLogEntry::class, SavedRecipe::class, RecipeIngredient::class, MealDraft::class,
         WorkoutDetail::class, PastActivity::class, HealthWrite::class, ImportedRecord::class, ImportRun::class],
-    version = 9, exportSchema = false
+    version = 11, exportSchema = false
 )
 abstract class Db : RoomDatabase() {
     abstract fun sets(): SetDao
@@ -255,23 +255,28 @@ private val addFoodAfterDexa = object : Migration(6, 7) {
 private val addWaste = object : Migration(7, 8) {
     override fun migrate(db: SupportSQLiteDatabase) = versionEight.forEach { db.execSQL(it) }
 }
+private fun SupportSQLiteDatabase.hasColumn(table: String, column: String) = query("PRAGMA table_info(`$table`)").use { q -> val name = q.getColumnIndexOrThrow("name"); generateSequence { if (q.moveToNext()) q.getString(name) else null }.any { it == column } }
 /** Version 9 is for test builds that had a version 8 without the photo column. Everyone else has it already. */
 private val addPhotoIfMissing = object : Migration(8, 9) {
     override fun migrate(db: SupportSQLiteDatabase) {
-        val there = db.query("PRAGMA table_info(`FoodLogEntry`)").use { q -> val name = q.getColumnIndexOrThrow("name"); generateSequence { if (q.moveToNext()) q.getString(name) else null }.any { it == "localImageUri" } }
-        if (!there) db.execSQL("ALTER TABLE `FoodLogEntry` ADD COLUMN `localImageUri` TEXT")
+        if (!db.hasColumn("FoodLogEntry", "localImageUri")) db.execSQL("ALTER TABLE `FoodLogEntry` ADD COLUMN `localImageUri` TEXT")
     }
 }
 
+private fun addBreakdown(db: SupportSQLiteDatabase) = versionEleven.forEach { if (!db.hasColumn(it.first, it.second)) db.execSQL(addColumn(it)) }
+/** Version 11 adds what a food's numbers leave out. Version 10 is only in the DEXA builds, so there is a way up from both. */
+private val addBonesLeftOut = object : Migration(9, 11) {
+    override fun migrate(db: SupportSQLiteDatabase) = addBreakdown(db)
+}
 /**
  * The DEXA builds (0.9.2 and 1.0.1) keep scans in pounds, which they call version 10. Nothing else is different, so their scans are set aside again the way
- * version 7 does it, and everything else stays as it is. Without a way back, this version couldn't open that data at all.
+ * version 7 does it, and everything else stays as it is.
  */
-private val backFromDexa = object : Migration(10, 9) {
-    override fun migrate(db: SupportSQLiteDatabase) { (listOf("DROP TABLE IF EXISTS `BodyScanInPounds`") + dexaScansAside).forEach { db.execSQL(it) } }
+private val addBonesAfterDexa = object : Migration(10, 11) {
+    override fun migrate(db: SupportSQLiteDatabase) { (listOf("DROP TABLE IF EXISTS `BodyScanInPounds`") + dexaScansAside).forEach { db.execSQL(it) }; addBreakdown(db) }
 }
-/** The newest format there's a way back from. */
-private const val READS_UP_TO = 10
+/** This version's own format. Anything above it is from a later one. */
+private const val READS_UP_TO = 11
 
 private const val FILE = "workouts.db"
 /** Whether the data was saved by a later FitDash in a format this one doesn't know. It's left alone then. */
@@ -284,7 +289,7 @@ private val opening = Any()
 fun database(context: Context): Db = instance ?: synchronized(opening) { instance ?: openDatabase(context, FILE).also { instance = it } }
 /** Any version from 1 on is brought up to date without losing anything. */
 fun openDatabase(context: Context, name: String): Db = Room.databaseBuilder(context, Db::class.java, name)
-    .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste, addPhotoIfMissing, backFromDexa).build()
+    .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste, addPhotoIfMissing, addBonesLeftOut, addBonesAfterDexa).build()
 
 fun parseCsv(text: String, by: Char = ','): List<List<String>> {
     val rows = mutableListOf<List<String>>()

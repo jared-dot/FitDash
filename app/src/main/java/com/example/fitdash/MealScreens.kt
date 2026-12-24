@@ -83,7 +83,7 @@ fun Weights(w: WeightFields, one: Boolean = false) {
     val mode = w.mode.value
     Segments((if (one) listOf(SizeMode.SCALE, SizeMode.REFERENCE) else SizeMode.entries).map { it.label }, mode.ordinal, compact = true) { w.mode.value = SizeMode.entries[it] }
     // One food has one weight, and its field is the first of the three
-    if (one && mode == SizeMode.SCALE) Entry(w.meat.value, { w.meat.value = it }, "Weight (g), if you know it", keyboard = KeyboardType.Decimal)
+    if (one && mode == SizeMode.SCALE) Entry(w.meat.value, { w.meat.value = it }, "Weight as served (g), if you know it", keyboard = KeyboardType.Decimal)
     else if (mode != SizeMode.REFERENCE) {
         Text("Weigh each part on its own if you can. Leave blank what you didn't weigh.", color = Muted, fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -113,9 +113,12 @@ fun Weights(w: WeightFields, one: Boolean = false) {
     if (w.wrong) Text("Weights should be plain numbers in grams.", color = Red, fontSize = 13.sp)
 }
 
-/** Photo and weights in, foods out. The app itself asks the AI you've set up. */
+/**
+ * Photo and weights in, foods out. The app itself asks the AI you've set up. The meal is put on its day first, so the AI can take its time: `asked` gets the
+ * draft that's being estimated, which can be watched or left alone.
+ */
 @Composable
-fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, aiReady: Boolean, paste: () -> Unit, drafted: () -> Unit, back: () -> Unit) {
+fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, aiReady: Boolean, paste: () -> Unit, drafted: () -> Unit, asked: (Long) -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val fields = rememberWeights()
@@ -123,21 +126,15 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, aiReady: Boolean, pas
     var version by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
     val image = remember(version) { MealPhoto.file(context).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap() }
-    val leave = { MealScan.clear(); MealPhoto.clear(context); back() }
+    val leave = { MealPhoto.clear(context); back() }
     fun use(uri: Uri) = scope.launch {
-        try { MealPhoto.save(context, uri); MealScan.clear(); version++ } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(context, "That photo couldn't be used") }
+        try { MealPhoto.save(context, uri); version++ } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(context, "That photo couldn't be used") }
     }
     var shooting by rememberSaveable { mutableStateOf(false) }
     val gallery = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> if (uri != null) use(uri) }
     val choose = { gallery.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
     if (shooting) { MealCameraScreen({ shooting = false }, { shooting = false; choose() }) { file -> shooting = false; use(Uri.fromFile(file)) }; return }
 
-    MealScan.reading?.let { r ->
-        ReviewMeal(r, MealScan.source, slot, "Log to", fields.weights.reference, { MealScan.clear() }) { items, to, recipe -> 
-            saved("the scanned meal") { dao.logMeal(mealEntries(items, MealScan.source, date, to, System.currentTimeMillis(), if (keepsPhotos(context)) DraftPhotos.keep(context) else null), recipe, mealIngredients(items)); true }.also { if (it) leave() }
-        }
-        return
-    }
     BackHandler(onBack = leave)
     Page({ TopBar("Scan Meal (AI)", leave, subtitle = dayTitle(LocalDate.parse(date))) }) {
         Column(Modifier.weight(1f).pageScroll().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -148,33 +145,31 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, aiReady: Boolean, pas
             Column(Modifier.fillMaxWidth().card().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (image != null) Image(image, "Your meal", Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QuietButton(if (image == null) "Take Photo" else "Retake", Modifier.weight(1f), icon = Ico.Camera, enabled = !MealScan.running) { shooting = true }
-                    QuietButton(if (image == null) "From Gallery" else "Change", Modifier.weight(1f), enabled = !MealScan.running, onClick = choose)
+                    QuietButton(if (image == null) "Take Photo" else "Retake", Modifier.weight(1f), icon = Ico.Camera, enabled = !saving) { shooting = true }
+                    QuietButton(if (image == null) "From Gallery" else "Change", Modifier.weight(1f), enabled = !saving, onClick = choose)
                 }
             }
             Picker(Meal.entries.map { it.name }, slot.ordinal) { slot = Meal.entries[it] }
             Weights(fields)
-            if (aiReady) Text("The photo, sizes and note go to ${remember { AiSetup.first(context)?.preset?.short }} when you tap Estimate. The photo's location and other details are removed first, and FitDash ${if (keepsPhotos(context)) "keeps a small copy on this phone until the day is over" else "deletes its copy once you're done"}.", color = Muted, fontSize = 13.sp)
+            if (aiReady) Text("The photo, sizes and note go to ${remember { AiSetup.first(context)?.preset?.short }} when you tap Estimate. The photo's location and other details are removed first, and FitDash ${if (keepsPhotos(context)) "keeps a small copy on this phone for $PHOTO_DAYS days" else "deletes its copy once you're done"}.", color = Muted, fontSize = 13.sp)
         }
         // Stays above the keyboard, outside the part that scrolls
         Column(Modifier.padding(top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MealScan.error?.let { Text(it, color = Orange, fontSize = 14.sp) }
             val something = image != null || fields.said
-            val draft = {
+            fun put(ask: Boolean) {
                 saving = true
                 scope.launch {
-                    dao.addDraft(draftOf(date, slot, DraftPhotos.keep(context), fields.weights, System.currentTimeMillis()))
-                    MealScan.clear(); MealPhoto.clear(context)
-                    toast(context, "Saved to the Pending Queue")
-                    drafted()
+                    val now = System.currentTimeMillis()
+                    val id = dao.addDraft(draftOf(date, slot, DraftPhotos.keep(context), fields.weights, now).copy(asked = now.takeIf { ask }))
+                    MealPhoto.clear(context)
+                    if (ask) { DraftQueue.go(context); asked(id) } else { toast(context, "Saved to the Pending Queue"); drafted() }
                 }
-                Unit
             }
-            val canDraft = something && !fields.wrong && !saving && !MealScan.running
+            val canDraft = something && !fields.wrong && !saving
             if (aiReady) {
-                MainButton(if (MealScan.running) "Estimating…" else if (MealScan.error != null) "Try Again" else "Estimate with AI", Modifier.fillMaxWidth(), enabled = image != null && !MealScan.running && !fields.wrong) { MealScan.start(context, fields.weights) }
-                QuietButton("Save as Draft (Estimate Later)", Modifier.fillMaxWidth(), enabled = canDraft, onClick = draft)
-            } else MainButton("Save as Draft (Estimate Later)", Modifier.fillMaxWidth(), enabled = canDraft, onClick = draft)
+                MainButton("Estimate with AI", Modifier.fillMaxWidth(), enabled = image != null && !fields.wrong && !saving) { put(true) }
+                QuietButton("Save as Draft (Estimate Later)", Modifier.fillMaxWidth(), enabled = canDraft) { put(false) }
+            } else MainButton("Save as Draft (Estimate Later)", Modifier.fillMaxWidth(), enabled = canDraft) { put(false) }
         }
     }
 }
@@ -195,8 +190,8 @@ fun PasteMealScreen(dao: FoodDao, date: String, meal: Meal, back: () -> Unit) {
         try { reading = holdToScale(readMeal(text), fields.weights) } catch (e: MealProblem) { problem = e.message }
     }
     reading?.let { r ->
-        ReviewMeal(r, FoodSource.PASTE, r.meal ?: slot, "Log to", fields.weights.reference, { reading = null }) { items, to, recipe -> 
-            saved("the pasted meal") { dao.logMeal(mealEntries(items, FoodSource.PASTE, date, to, System.currentTimeMillis()), recipe, mealIngredients(items)); true }.also { if (it) back() }
+        ReviewMeal(r, FoodSource.PASTE, r.meal ?: slot, "Log to", fields.weights.reference, { reading = null }, said = fields.note.value) { items, to, recipe -> 
+            saved("the pasted meal") { dao.logMeal(mealEntries(items, FoodSource.PASTE, date, to, System.currentTimeMillis(), said = fields.note.value), recipe, mealIngredients(items)); true }.also { if (it) back() }
         }
         return
     }
@@ -262,9 +257,9 @@ fun AnswerBox(answer: String, change: (String) -> Unit, problem: String?, setPro
     }
 }
 
-/** What the AI found, to check and correct. Nothing is logged until the button at the bottom, which starts with `action`. `replacing` is the entry that gets the new numbers. */
+/** What the AI found, to check and correct. Nothing is logged until the button at the bottom, which starts with `action`. `replacing` is the entry that gets the new numbers, and `said` the note that went along. */
 @Composable
-fun ReviewMeal(reading: MealReading, source: FoodSource, meal: Meal, action: String, reference: MealReference?, back: (List<MealItem>) -> Unit, replacing: FoodLogEntry? = null, save: suspend (List<MealItem>, Meal, SavedRecipe?) -> Boolean) {
+fun ReviewMeal(reading: MealReading, source: FoodSource, meal: Meal, action: String, reference: MealReference?, back: (List<MealItem>) -> Unit, replacing: FoodLogEntry? = null, said: String = "", save: suspend (List<MealItem>, Meal, SavedRecipe?) -> Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val items = remember(reading) { reading.items.toMutableStateList() }
@@ -290,7 +285,7 @@ fun ReviewMeal(reading: MealReading, source: FoodSource, meal: Meal, action: Str
             reading.warnings.forEach { Text(it, color = Orange, fontSize = 14.sp) }
             if (replacing != null) Text("In your diary now: ${replacing.macros.short()}", color = Ink, fontSize = 14.sp)
             Text("These are AI estimates. Changing the grams scales the rest of that food with it.", color = Muted, fontSize = 13.sp)
-            items.forEachIndexed { i, item -> key(item.key) { ItemCard(item, { items[i] = it }) { items.removeAt(i) } } }
+            items.forEachIndexed { i, item -> key(item.key) { ItemCard(item, said, { items[i] = it }) { items.removeAt(i) } } }
             if (replacing == null) QuietButton("Add a Row", Modifier.fillMaxWidth(), icon = Ico.Plus) { items.add(MealItem((items.maxOfOrNull { it.key } ?: 0) + 1, "", MealPart.OTHER, 100.0, Macros(), Confidence.High, typed = true)) }
             if (replacing == null) CheckRow("Save as Recipe", keep, "Log this dish again later with one tap") { keep = it }
             if (keep) Entry(name, { name = it }, "Recipe name")
@@ -332,7 +327,7 @@ fun ConfidenceBadge(c: Confidence) = Badge("$c confidence", when (c) { Confidenc
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ItemCard(item: MealItem, change: (MealItem) -> Unit, remove: () -> Unit) {
+private fun ItemCard(item: MealItem, said: String, change: (MealItem) -> Unit, remove: () -> Unit) {
     Column(Modifier.fillMaxWidth().card().padding(start = 12.dp, top = 6.dp, bottom = 12.dp, end = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -340,7 +335,7 @@ private fun ItemCard(item: MealItem, change: (MealItem) -> Unit, remove: () -> U
                 BasisBadge(item.basis)
                 if (item.guessed) Badge("Weight by eye", Gold)
                 if (!item.typed) ConfidenceBadge(item.confidence)
-                wasteTag(item.waste)?.let { Badge(it, Muted) }
+                wasteTag(item.left)?.let { Badge(it, Muted) }
             }
             IconBtn(Ico.Trash, "Delete ${item.name}", Muted, onClick = remove)
         }
@@ -355,7 +350,7 @@ private fun ItemCard(item: MealItem, change: (MealItem) -> Unit, remove: () -> U
             NumberField("Fat", item.macros.fat, Modifier.weight(1f)) { change(item.copy(macros = item.macros.copy(fat = it))) }
         }
         if (item.assumptions.isNotBlank()) Text(item.assumptions, color = Violet, fontSize = 13.sp)
-        WasteSection(item.grams, item.macros, Waste(item.waste, item.wasteNote), { change(item.copy(waste = it.grams, wasteNote = it.note)) }) { }
+        WasteSection(item.grams, item.macros, item.left, { change(item.leaving(it)) }, ai = !item.typed, said = "${item.name}. ${item.assumptions}. $said") { }
         if (item.odd) Text("The calories and macros don't add up. Check this one.", color = Orange, fontSize = 13.sp)
     }
 }

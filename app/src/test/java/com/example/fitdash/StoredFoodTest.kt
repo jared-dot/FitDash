@@ -101,7 +101,7 @@ class StoredFoodTest {
     @Test fun `earlier versions open with everything in them`() {
         val whole = listOf("originalGrams", "wasteGrams", "wasteNote", "localImageUri")
         // Version 7 is what 0.8.0 has. Version 8 was only in test builds, at first without the photo column.
-        for ((version, columns) in listOf(7 to emptyList(), 8 to whole.take(3), 8 to whole)) {
+        for ((version, columns) in listOf(7 to emptyList(), 8 to whole.take(3), 8 to whole, 9 to whole)) {
             app.deleteDatabase("old.db")
             openDatabase(app, "old.db").run { runBlocking { food().log(listOf(entryOf(rice, 280.0, FoodUnit.GRAM, day, Meal.Lunch, 5))) }; close() }
             android.database.sqlite.SQLiteDatabase.openDatabase(app.getDatabasePath("old.db").path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use { old ->
@@ -115,7 +115,7 @@ class StoredFoodTest {
             }
             val now = openDatabase(app, "old.db")
             val e = runBlocking { now.food().entries(day).first() }.single()
-            assertEquals("from version $version with $columns", listOf("Cooked White Rice", 413.0, 280.0, if (columns.isEmpty()) 0.0 else 30.0), listOf(e.name, tenth(e.kcal), e.originalGrams, e.wasteGrams)); assertNull(e.localImageUri)
+            assertEquals("from version $version with $columns", listOf("Cooked White Rice", 413.0, 280.0, if (columns.isEmpty()) 0.0 else 30.0), listOf(e.name, tenth(e.kcal), e.originalGrams, e.wasteGrams)); assertNull(e.localImageUri); assertEquals("nobody said anything about bones", listOf(null, null, null), listOf(e.inedibleGrams, e.wasteKind, e.mealNote))
             now.close()
         }
         app.deleteDatabase("old.db")
@@ -138,7 +138,7 @@ class StoredFoodTest {
         assertEquals("Cooked White Rice", runBlocking { now.food().entries(day).first() }.single().name)
         now.close()
         android.database.sqlite.SQLiteDatabase.openDatabase(path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { raw ->
-            assertEquals(9, raw.version)
+            assertEquals(11, raw.version)
             // Bone and the exact pounds wait here for the next DEXA build
             raw.rawQuery("SELECT boneLbs FROM BodyScanInPounds WHERE id = 3", null).use { q -> assertTrue(q.moveToFirst()); assertEquals(4.9, q.getDouble(0), 0.0) }
         }
@@ -147,7 +147,7 @@ class StoredFoodTest {
 
     @Test fun `data from a version that doesn't exist yet is left alone`() {
         app.deleteDatabase("workouts.db"); assertFalse("a new phone", madeByNewer(app))
-        for ((version, newer) in listOf(9 to false, 10 to false, 11 to true)) {
+        for ((version, newer) in listOf(9 to false, 10 to false, 11 to false, 12 to true)) {
             app.openOrCreateDatabase("workouts.db", Context.MODE_PRIVATE, null).use { it.version = version }
             assertEquals("version $version", newer, madeByNewer(app))
         }
@@ -166,17 +166,45 @@ class StoredFoodTest {
         } finally { Thread.setDefaultUncaughtExceptionHandler(before) }
     }
 
-    @Test fun `photos last for the day`() {
+    @Test fun `photos last for a week`() {
         val dao = reload()
-        val today = LocalDate.of(2026, 12, 23)
         fun e(date: String, photo: String?, at: Long) = entryOf(rice, 100.0, FoodUnit.GRAM, date, Meal.Lunch, at).copy(localImageUri = photo)
         runBlocking { dao.log(listOf(e("2026-12-21", "a.jpg", 1), e("2026-12-22", "b.jpg", 2), e("2026-12-23", "c.jpg", 3), e("2026-12-23", null, 4))) }
-        assertEquals(2, runBlocking { dao.forgetPhotos(photosFrom(today, keep = true)) })
-        assertEquals("only today's is left", listOf("c.jpg"), runBlocking { reload().loggedPhotos() })
+        assertEquals("a week later they're still there", 0, runBlocking { dao.forgetPhotos(photosFrom(LocalDate.of(2026, 12, 28), keep = true)) }); assertEquals(3, runBlocking { reload().loggedPhotos() }.size)
+        val today = LocalDate.of(2026, 12, 30)
+        assertEquals(2, runBlocking { db!!.food().forgetPhotos(photosFrom(today, keep = true)) })
+        assertEquals("seven days back is as far as it goes", listOf("c.jpg"), runBlocking { reload().loggedPhotos() })
         val old = runBlocking { db!!.food().entries("2026-12-22").first() }.single()
         assertNull(old.localImageUri); assertEquals("its numbers stay", 147.5, old.kcal, 1e-9)
         assertEquals("the files of earlier days go with them", listOf("a.jpg", "b.jpg"), orphanPhotos(mapOf("a.jpg" to 0L, "b.jpg" to 0L, "c.jpg" to 0L), listOf("c.jpg"), 90_000_000))
         assertEquals(1, runBlocking { db!!.food().forgetPhotos(photosFrom(today.plusDays(1), keep = true)) }); assertTrue(runBlocking { reload().loggedPhotos() }.isEmpty())
         runBlocking { db!!.food().log(listOf(e("2026-12-24", "d.jpg", 5))) }; assertEquals("turned off, none stay", 1, runBlocking { db!!.food().forgetPhotos(photosFrom(today, keep = false)) })
+    }
+
+    @Test fun `waiting meals belong to their own day, and what was asked is picked up again`() {
+        val dao = reload()
+        fun d(date: String, asked: Long? = null) = draftOf(date, Meal.Lunch, null, MealWeights(note = "soup"), 1).copy(asked = asked)
+        val ids = runBlocking { dao.run { listOf(addDraft(d("2026-12-23", 20)), addDraft(d("2026-12-23")), addDraft(d("2026-12-24", 10)), addDraft(d("2026-12-24").copy(food = "Rice", entryId = 5, photo = "a.jpg", afterPhoto = "b.jpg"))) } }
+        val again = reload()
+        assertEquals("first come, first served, after a restart too", listOf(ids[2], ids[0]), runBlocking { again.askedDrafts() }.map { it.id })
+        assertEquals("yesterday's don't count today, and a food that counts already isn't missing", listOf(2, 1, 0), listOf("2026-12-23", "2026-12-24", "2026-12-25").map { runBlocking { again.draftCount(it).first() } })
+        assertEquals(setOf("a.jpg", "b.jpg"), runBlocking { again.draftPhotos() }.toSet())
+        runBlocking { again.changeDraft(ids[0]) { it.failed("Busy") } }; assertEquals(listOf(ids[2]), runBlocking { again.askedDrafts() }.map { it.id }); assertEquals("2026-12-23", runBlocking { again.draft(ids[0]) }!!.date)
+    }
+
+    @Test fun `another estimate changes the food it's about, once`() {
+        val dao = reload()
+        runBlocking { dao.log(listOf(entryOf(rice, 280.0, FoodUnit.GRAM, day, Meal.Lunch, 5).copy(source = FoodSource.PHOTO, localImageUri = "a.jpg"), entryOf(rice, 100.0, FoodUnit.GRAM, day, Meal.Dinner, 6))) }
+        val e = runBlocking { dao.entries(day).first() }.first()
+        val left = Waste(80.0, kind = WasteKind.BONES)
+        fun ask() = runBlocking { dao.askAgain(draftOf(e.date, e.meal, e.localImageUri, MealWeights(meat = 280.0, note = "has bones"), 9).copy(asked = 9, entryId = e.id, food = e.name, leftover = left.json())) }
+        val old = ask(); val id = ask()
+        assertNull("a new question replaces the old one", runBlocking { dao.draft(old) }); assertFalse("not before there's an answer", runBlocking { dao.replaceWith(id, MealItem(0, "x", MealPart.MEAT, 1.0, Macros(1.0), Confidence.High), Meal.Lunch, 1, true) })
+        val answer = readMeal("""{"items":[{"name":"Wings","category":"meat","grams":200,"inedible":75,"calories":450,"protein":50,"carbs":5,"fat":25,"confidence":"high"}]}""")
+        val item = runBlocking { dao.changeDraft(id) { it.parsed(answer, FoodSource.GROQ) } }!!.reading()!!.items.single()
+        assertTrue(runBlocking { dao.replaceWith(id, item, Meal.Lunch, 10, keepPhoto = true) }); assertFalse("a double tap", runBlocking { dao.replaceWith(id, item, Meal.Lunch, 11, keepPhoto = true) })
+        val now = runBlocking { reload().entries(day).first() }
+        assertEquals(listOf(2, e.id, e.name, FoodSource.GROQ, "a.jpg", "has bones", 80.0, 80.0, WasteKind.BONES), now.first().let { listOf(now.size, it.id, it.name, it.source, it.localImageUri, it.mealNote, it.wasteGrams, it.inedibleGrams, it.wasteKind) })
+        assertEquals(450.0, now.first().macros.kcal, 1e-6); assertEquals("the database adds up the same", 450.0 + now[1].macros.kcal, runBlocking { db!!.food().totalsNow() }.single { it.date == day }.kcal, 1e-6)
     }
 }

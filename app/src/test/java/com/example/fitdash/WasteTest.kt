@@ -17,7 +17,7 @@ class WasteTest {
         assertEquals(210.0, e.netGrams!!, 1e-9); assertEquals("Bones", e.wasteNote); assertMacros(Macros(525.0, 42.0, 10.5, 36.75), e.macros)
         assertEquals("per gram, nothing changes", wings.kcal / 280, e.macros.kcal / 210, 1e-9)
         assertEquals("280 g − 65 g bones = 215 g eaten", wasteSum(280.0, Waste(65.0, "Bones"))); assertEquals("280.5 g − 65 g waste = 215.5 g eaten", wasteSum(280.5, Waste(65.0, " ")))
-        assertEquals("−65 g waste", wasteTag(65.0)); assertNull(wasteTag(0.0))
+        assertEquals("−65 g waste", wasteTag(Waste(65.0))); assertEquals("−65 g bones", wasteTag(Waste(65.0, kind = WasteKind.BONES))); assertNull(wasteTag(Waste()))
     }
 
     @Test fun `more waste than food counts as nothing, never less`() {
@@ -25,7 +25,43 @@ class WasteTest {
         assertEquals(0.0, wings.withWaste(-20.0).wasteGrams, 0.0); assertMacros(wings.logged, wings.withWaste(-20.0).macros, 0.0)
         // Without a weight there's nothing to take a share of
         val soup = wings.copy(grams = null, originalGrams = null, wasteGrams = 50.0)
-        assertNull(soup.netGrams); assertMacros(soup.logged, soup.macros, 0.0); assertEquals(1.0, eatenShare(0.0, 10.0), 0.0)
+        assertNull(soup.netGrams); assertMacros(soup.logged, soup.macros, 0.0); assertEquals(1.0, eatenShare(0.0, Waste(10.0)), 0.0)
+    }
+
+    /** 280 g on the scale with bones and skin. The AI was told, took 80 g off for them, and its numbers are for the other 200 g. */
+    private val chicken = wings.copy(kcal = 450.0, protein = 50.0, carbs = 5.0, fat = 25.0, mealNote = "has bones and skin", inedibleGrams = 80.0)
+
+    @Test fun `bones the estimate already leaves out don't come off a second time`() {
+        assertEquals(200.0, chicken.netGrams!!, 1e-9); assertEquals(450.0, chicken.macros.kcal, 0.0)
+        val weighed = chicken.withWaste(80.0, kind = WasteKind.BONES)
+        assertMacros(chicken.logged, weighed.macros); assertEquals("280 g − 80 g bones = 200 g eaten", wasteSum(280.0, weighed.waste))
+        assertNotEquals("this is what it used to say", 450.0 * 200 / 280, weighed.macros.kcal, 1.0)
+        // The scale corrects the guess in both directions, and only by the difference
+        assertEquals(450.0 * 185 / 200, chicken.withWaste(95.0, kind = WasteKind.BONES).macros.kcal, 1e-9); assertEquals(450.0 * 220 / 200, chicken.withWaste(60.0, kind = WasteKind.BONES).macros.kcal, 1e-9)
+        assertEquals("numbers that count the bones as food still lose them", 700.0 * 200 / 280, wings.copy(inedibleGrams = 0.0).withWaste(80.0, kind = WasteKind.BONES).macros.kcal, 1e-9)
+        assertEquals(chicken, weighed.withWaste(0.0)); assertEquals("only bones on the plate", 0.0, chicken.withWaste(280.0, kind = WasteKind.BONES).macros.kcal, 0.0)
+        assertEquals(0.0, chicken.copy(inedibleGrams = 280.0).withWaste(280.0, kind = WasteKind.BONES).macros.kcal, 0.0)
+    }
+
+    @Test fun `food that wasn't eaten is told apart from bones`() {
+        // Weighed without the bones, so both come off the portion, and the numbers lose only the food
+        val food = chicken.withWaste(50.0, kind = WasteKind.FOOD)
+        assertEquals(150.0, food.netGrams!!, 1e-9); assertEquals(450.0 * 150 / 200, food.macros.kcal, 1e-9); assertEquals("280 g − 80 g bones − 50 g leftovers = 150 g eaten", wasteSum(280.0, food.waste))
+        // The whole plate at once: 80 g of the 120 g are the bones
+        val both = chicken.withWaste(120.0, kind = WasteKind.BOTH)
+        assertEquals(160.0, both.netGrams!!, 1e-9); assertEquals(450.0 * 160 / 200, both.macros.kcal, 1e-9); assertEquals("280 g − 120 g bones and leftovers = 160 g eaten", wasteSum(280.0, both.waste))
+        assertEquals("the same plate, said in two ways", both.macros.kcal, chicken.withWaste(40.0, kind = WasteKind.FOOD).macros.kcal, 1e-9)
+        assertEquals("more than there was", 0.0, chicken.withWaste(230.0, kind = WasteKind.FOOD).macros.kcal, 0.0)
+        assertEquals(listOf("−80 g bones", "−50 g left", "−120 g left", "80 g bones left out", null), listOf(chicken.withWaste(80.0, kind = WasteKind.BONES), food, both, chicken, wings).map { wasteTag(it.waste) })
+    }
+
+    @Test fun `bones follow the portion, and recipes and the coach get what was eaten`() {
+        val half = chicken.edited(140.0, FoodUnit.GRAM, Meal.Dinner, chicken.waste.sized(280.0, 140.0))
+        assertEquals(listOf(40.0, "has bones and skin"), listOf(half.inedibleGrams, half.mealNote)); assertEquals(225.0, half.macros.kcal, 1e-9); assertEquals(225.0, half.withWaste(40.0, kind = WasteKind.BONES).macros.kcal, 1e-9)
+        assertEquals(Waste(30.0), Waste(30.0).sized(280.0, 140.0)); assertEquals("200 g", ingredientOf(chicken).amountText); assertEquals(200.0, ingredientOf(chicken).grams!!, 1e-9)
+        assertTrue(foodLine(chicken), "280 g with 80 g of bones, which the numbers leave out: 450 kcal" in foodLine(chicken))
+        for (said in listOf("has bones and skin", "Bone-in thigh", "Weight with shell", "edible part only")) assertTrue(said, mentionsBones(said))
+        for (said in listOf("Boneless, skinless", "Fried", "")) assertFalse(said, mentionsBones(said))
     }
 
     @Test fun `putting it back restores exactly what was logged`() {
@@ -80,6 +116,7 @@ class WasteTest {
             fun add(id: Int, date: String, grams: String, kcal: Double) = run.execute("INSERT INTO FoodLogEntry (id, date, meal, name, brand, source, amount, unit, amountText, grams, kcal, protein, carbs, fat, note, at, run) VALUES ($id, '$date', 'Dinner', 'Food $id', '', 'LOCAL', 1, 'GRAM', '1 g', $grams, $kcal, 10, 20, 30, '', 5, 0)")
             add(1, "2026-12-22", "280.0", 700.0); add(2, "2026-12-22", "NULL", 100.0); add(3, "2026-12-23", "100.0", 200.0)
             versionEight.forEach { run.execute(it) }
+            versionEleven.filter { it.first == "FoodLogEntry" }.forEach { run.execute(addColumn(it)) }
             val r = run.executeQuery("SELECT originalGrams, wasteGrams, wasteNote, kcal FROM FoodLogEntry ORDER BY id")
             r.next(); assertEquals(280.0, r.getDouble(1), 0.0); assertEquals(0.0, r.getDouble(2), 0.0); assertNull(r.getString(3)); assertEquals(700.0, r.getDouble(4), 0.0)
             r.next(); r.getDouble(1); assertTrue("no weight stays no weight", r.wasNull())
@@ -88,9 +125,15 @@ class WasteTest {
             // The database's sum and the app's have to agree
             for (waste in listOf(70.0, 280.0, 999.0)) {
                 run.execute("UPDATE FoodLogEntry SET wasteGrams = $waste WHERE id < 3")
-                assertEquals("$waste", 700 * eatenShare(280.0, waste) + 100, totals().getValue("2026-12-22")[0], 1e-9); assertEquals(200.0, totals().getValue("2026-12-23")[0], 0.0)
+                assertEquals("$waste", 700 * eatenShare(280.0, Waste(waste)) + 100, totals().getValue("2026-12-22")[0], 1e-9); assertEquals(200.0, totals().getValue("2026-12-23")[0], 0.0)
             }
             run.execute("UPDATE FoodLogEntry SET wasteGrams = 0"); assertEquals(800.0, totals().getValue("2026-12-22")[0], 0.0)
+            // And they have to agree about bones the numbers leave out as well, whatever was on the scale
+            for (kind in listOf(null) + WasteKind.entries) for (bones in listOf(null, 0.0, 80.0, 280.0)) for (left in listOf(0.0, 30.0, 80.0, 120.0, 280.0, 999.0)) {
+                run.execute("UPDATE FoodLogEntry SET wasteGrams = $left, wasteKind = ${kind?.let { "'$it'" }}, inedibleGrams = $bones WHERE id = 1"); run.execute("UPDATE FoodLogEntry SET wasteGrams = 0 WHERE id = 2")
+                assertEquals("$left g of $kind with $bones", 700 * eatenShare(280.0, Waste(left, kind = kind, inedible = bones)) + 100, totals().getValue("2026-12-22")[0], 1e-9)
+            }
+            run.execute("UPDATE FoodLogEntry SET wasteGrams = 0, wasteKind = NULL, inedibleGrams = NULL")
             // A row from an older backup has no original weight, and falls back to the logged one
             run.execute("UPDATE FoodLogEntry SET originalGrams = NULL, wasteGrams = 140 WHERE id = 1"); assertEquals(450.0, totals().getValue("2026-12-22")[0], 1e-9)
         }

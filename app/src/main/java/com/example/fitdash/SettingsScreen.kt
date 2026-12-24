@@ -156,11 +156,11 @@ private fun MainSettings(sets: List<SetEntry>, me: Me, t: Targets, resumes: Int,
         {
             var allowed by remember(resumes) { mutableStateOf(RestNotes.allowed(context)) }
             val ask = rememberNotificationRequest { allowed = it }
-            SettingRow("Notifications", if (allowed) "On" else "Off", detail = "Rest timer and bedtime reminder", color = if (allowed) Muted else Orange) { if (allowed) openNotificationSettings(context) else ask() }
+            SettingRow("Notifications", if (allowed) "On" else "Off", detail = "Rest timer, bedtime reminder and AI results", color = if (allowed) Muted else Orange) { if (allowed) openNotificationSettings(context) else ask() }
         },
         {
             var keep by remember(edits) { mutableStateOf(keepsPhotos(context)) }
-            SettingSwitch("Keep Meal Photos", "On this phone only, deleted the next day", keep) { keep = it; savePhotoChoice(context, it) }
+            SettingSwitch("Keep Meal Photos", "On this phone only, deleted after $PHOTO_DAYS days", keep) { keep = it; savePhotoChoice(context, it) }
         },
         { SettingRow("Portion References", "Hand and objects") { open(SettingsPage.PORTIONS) } }
     )

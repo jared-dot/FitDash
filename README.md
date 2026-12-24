@@ -84,6 +84,8 @@ The countdown stays in your notification shade with its own buttons. Glass widge
 - Barcode scanner that works without any setup, asks one database after the other, and remembers what it found for when you're offline
 - Nutrition Facts scanner for American and Canadian labels. It reads them on your phone, without a connection and without AI
 - Meal photos estimated against a scale, your hand or an object, and always yours to check before they count
+- Bones and leftovers weighed after the meal, without taking off what the estimate had left out already
+- AI work that goes on in the background, with a queue for each day
 - Quick Add, recipes, copied meals, pending meals, leftovers and bones
 - Imports MyFitnessPal exports
 

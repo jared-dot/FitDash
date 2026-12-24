@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.IOException
@@ -332,6 +333,7 @@ object CoachJob {
         private set
     var insights by mutableStateOf<Map<Mode, Insight>>(emptyMap())
         private set
+    private var job: Job? = null
     private var visible = false
     private var interrupted = false
 
@@ -340,27 +342,39 @@ object CoachJob {
         prefs(c).edit().putString("coach_waiting", summary).putString("coach_waiting_mode", mode.name).putBoolean("coach_waiting_live", live)
             .putLong("coach_waiting_at", System.currentTimeMillis()).apply()
         run(c.applicationContext, mode, summary, live)
+        AiWorker.start(c)
+    }
+
+    /** Whether a question is still open, because the app was closed or the connection broke before the answer came. */
+    fun waiting(c: Context) = prefs(c).contains("coach_waiting")
+
+    /** The question that's being asked, or the one that was left open, as a job to wait for. */
+    fun resume(c: Context): Job? {
+        if (running != null) return job
+        val p = prefs(c)
+        val waiting = p.getString("coach_waiting", null) ?: return null
+        val mode = if (p.getString("coach_waiting_mode", null) == Mode.Today.name) Mode.Today else Mode.Week
+        if (System.currentTimeMillis() - p.getLong("coach_waiting_at", 0L) > 30 * 60_000L) { forget(p); return null }
+        return run(c.applicationContext, mode, waiting, p.getBoolean("coach_waiting_live", false))
     }
 
     fun onOpen(c: Context) {
         visible = true
         val p = prefs(c)
         insights = Mode.entries.mapNotNull { m -> loadInsight(p, m)?.let { m to it } }.toMap()
-        val waiting = p.getString("coach_waiting", null) ?: return
-        val mode = if (p.getString("coach_waiting_mode", null) == Mode.Today.name) Mode.Today else Mode.Week
-        if (System.currentTimeMillis() - p.getLong("coach_waiting_at", 0L) > 30 * 60_000L) forget(p)
-        else if (running == null) run(c.applicationContext, mode, waiting, p.getBoolean("coach_waiting_live", false))
+        AiNotes.coachSeen(c)
+        resume(c)
     }
 
     fun onLeave() { visible = false; interrupted = true }
 
     private fun forget(p: SharedPreferences) = p.edit().remove("coach_waiting").remove("coach_waiting_mode").remove("coach_waiting_live").remove("coach_waiting_at").apply()
 
-    private fun run(c: Context, mode: Mode, summary: String, live: Boolean) {
+    private fun run(c: Context, mode: Mode, summary: String, live: Boolean): Job {
         val p = prefs(c)
         running = mode
         error = null
-        scope.launch {
+        return scope.launch {
             while (true) {
                 interrupted = !visible
                 try {
@@ -369,6 +383,7 @@ object CoachJob {
                     saveInsight(p, mode, fresh)
                     insights = insights + (mode to fresh)
                     forget(p)
+                    AiNotes.coach(c, mode)
                     break
                 } catch (e: IOException) {
                     if (!interrupted) { error = mode to e.message.orEmpty(); forget(p); break }
@@ -381,6 +396,6 @@ object CoachJob {
                 }
             }
             running = null
-        }
+        }.also { job = it }
     }
 }

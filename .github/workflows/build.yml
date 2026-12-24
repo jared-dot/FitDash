@@ -89,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [app, looks, glass, food, meals, data, scan, setup]
+        part: [app, looks, glass, food, meals, data, scan, ai, setup]
         api: [34]
         # The timer lives by Android's rules for background work, and those change with every version
         include:

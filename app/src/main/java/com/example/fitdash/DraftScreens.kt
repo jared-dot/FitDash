@@ -29,8 +29,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** A kept photo by its name. Null while it loads, and when it's gone. */
 @Composable
-private fun draftImage(photo: String?, sample: Int): ImageBitmap? {
+fun draftImage(photo: String?, sample: Int): ImageBitmap? {
     val context = LocalContext.current
     return produceState<ImageBitmap?>(null, photo, sample) {
         value = photo?.let { name -> withContext(Dispatchers.IO) { BitmapFactory.decodeFile(DraftPhotos.file(context, name).path, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap() } }
@@ -38,13 +39,13 @@ private fun draftImage(photo: String?, sample: Int): ImageBitmap? {
 }
 
 @Composable
-private fun DraftPill(d: MealDraft) = if (d.id in DraftQueue.working) Badge("Estimating…", Violet) else if (d.status == DraftStatus.PARSED) Badge("Ready to check", Green) else if (d.error != null) Badge("Try again", Orange) else Badge("Pending AI", Gold)
+private fun DraftPill(d: MealDraft) = if (d.asked != null) Badge(if (DraftQueue.working.let { it == null || it == d.id }) "Estimating…" else "In line", Violet) else if (d.status == DraftStatus.PARSED) Badge("Ready to check", Green) else if (d.error != null) Badge("Try again", Orange) else Badge("Pending AI", Gold)
 
-private fun describe(d: MealDraft) = listOf(d.measured(), d.note).filter { it.isNotBlank() }.joinToString(". ").ifEmpty { if (d.photo != null) "Photo only, nothing weighed" else "" }
+private fun describe(d: MealDraft) = listOf(if (d.food != null) listOfNotNull(d.meatGrams?.let { "${fmt(it)} g served" }, d.left.takeIf { it.grams > 0 }?.let { "${fmt(tenth(it.grams))} g ${it.kind?.said ?: "left"}" }).joinToString(", ") else d.measured(), d.note).filter { it.isNotBlank() }.joinToString(". ").ifEmpty { if (d.photo != null) "Photo only, nothing weighed" else "" }
 
 /** A draft in its meal in the diary. The outline and pill set it apart from what's been logged, and it has no calories. */
 @Composable
-fun DraftRow(d: MealDraft, title: String = "Meal to estimate", tap: () -> Unit) {
+fun DraftRow(d: MealDraft, title: String = d.food?.let { "$it, new estimate" } ?: "Meal to estimate", tap: () -> Unit) {
     val image = draftImage(d.photo, 8)
     Row(Modifier.fillMaxWidth().padding(8.dp).clip(SmallShape).background(Gold.copy(alpha = 0.06f)).border(1.dp, Gold.copy(alpha = 0.45f), SmallShape).clickable(onClickLabel = "Open", onClick = tap).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -60,7 +61,7 @@ fun DraftRow(d: MealDraft, title: String = "Meal to estimate", tap: () -> Unit) 
     }
 }
 
-/** The counter above the meals, for drafts from every day. */
+/** The counter above the meals, for the drafts of the day that's open. */
 @Composable
 fun QueueCard(drafts: List<MealDraft>, open: () -> Unit) {
     val ready = drafts.count { it.status == DraftStatus.PARSED }
@@ -68,26 +69,28 @@ fun QueueCard(drafts: List<MealDraft>, open: () -> Unit) {
         Text("${drafts.size}", Modifier.clip(RoundedCornerShape(10.dp)).background(Gold).padding(horizontal = 9.dp, vertical = 3.dp), color = textOn(Gold), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Column(Modifier.weight(1f)) {
             Text("Pending Queue", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text(if (ready == 0) "Not in your totals until you confirm them" else if (ready == drafts.size) "Estimated and ready to check" else "$ready ready to check, ${drafts.size - ready} to estimate", color = Muted, fontSize = 13.sp)
+            Text(if (ready == 0) if (drafts.any { it.asked != null }) "Estimating in the background" else "Not in your totals until you confirm them" else if (ready == drafts.size) "Estimated and ready to check" else "$ready ready to check, ${drafts.size - ready} to estimate", color = Muted, fontSize = 13.sp)
         }
         Icon24(Ico.Right, null, Muted, 18.dp)
     }
 }
 
-/** Every meal that's waiting, whatever its day, with ways to estimate them together. */
+/** The meals that are waiting on one day, with ways to estimate them together. Other days have a queue of their own. */
 @Composable
-fun QueueScreen(dao: FoodDao, drafts: List<MealDraft>, aiReady: Boolean, open: (MealDraft) -> Unit, back: () -> Unit) {
+fun QueueScreen(dao: FoodDao, date: LocalDate, drafts: List<MealDraft>, aiReady: Boolean, open: (MealDraft) -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     BackHandler(onBack = back)
     val pending = drafts.filter { it.status == DraftStatus.PENDING }
-    val some = pending.take(MOST_AT_ONCE)
+    // One prompt for several is about whole meals. Another estimate for a single food asks something else.
+    val meals = pending.filter { it.food == null && it.asked == null }
+    val some = meals.take(MOST_AT_ONCE)
     var answer by rememberSaveable { mutableStateOf("") }
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
     var result by rememberSaveable { mutableStateOf<String?>(null) }
     fun read(text: String) {
         problem = null; result = null
-        val a = try { readBatch(text, pending) } catch (e: MealProblem) { problem = e.message; return }
+        val a = try { readBatch(text, meals) } catch (e: MealProblem) { problem = e.message; return }
         scope.launch {
             a.readings.forEach { (id, r) -> dao.changeDraft(id) { if (it.status == DraftStatus.PENDING) it.parsed(r, FoodSource.PASTE) else it } }
             a.problems.forEach { (id, why) -> dao.changeDraft(id) { it.failed(why) } }
@@ -95,28 +98,27 @@ fun QueueScreen(dao: FoodDao, drafts: List<MealDraft>, aiReady: Boolean, open: (
             result = "${a.readings.size} ${if (a.readings.size == 1) "meal is" else "meals are"} ready to check" + (if (a.problems.isEmpty()) "." else ", ${a.problems.size} couldn't be read.")
         }
     }
-    Page({ TopBar("Pending Queue", back, "Back to diary", if (drafts.size == 1) "1 meal, not counted yet" else "${drafts.size} meals, not counted yet") }) {
+    Page({ TopBar("Pending Queue", back, "Back to diary", "${dayTitle(date)}, ${drafts.size} waiting") }) {
         Column(Modifier.weight(1f).pageScroll().padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (drafts.isEmpty()) Text("Nothing is waiting. Save a meal as a draft from Scan Meal, and it shows up here.", Modifier.padding(vertical = 24.dp), color = Muted, fontSize = 15.sp)
             else Column(Modifier.fillMaxWidth().card()) {
                 drafts.forEachIndexed { i, d ->
                     if (i > 0) Rule()
-                    DraftRow(d, "${dayTitle(LocalDate.parse(d.date))}, ${d.meal}") { open(d) }
+                    DraftRow(d, "${dayTitle(LocalDate.parse(d.date))}, ${d.food ?: d.meal}") { open(d) }
                     d.error?.takeIf { d.status == DraftStatus.PENDING }?.let { Text(it, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp), color = Orange, fontSize = 13.sp) }
                 }
             }
-            if (pending.size > 1) Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                Text("Estimate ${if (some.size < pending.size) "$MOST_AT_ONCE of ${pending.size}" else "all ${pending.size}"} together", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            if (meals.size > 1) Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                Text("Estimate ${if (some.size < meals.size) "$MOST_AT_ONCE of ${meals.size}" else "all ${meals.size}"} together", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 MainButton("Copy Prompt for ${some.size} Meals", Modifier.fillMaxWidth()) { copyText(context, "FitDash meal prompt", batchPrompt(some)); toast(context, "Copied. Send it to your AI app with the photos, in the same order.") }
                 if (some.any { it.photo != null }) QuietButton("Share Photos and Prompt", Modifier.fillMaxWidth(), icon = Ico.Launch) { batchPrompt(some).let { copyText(context, "FitDash meal prompt", it); shareDrafts(context, some, it) } }
                 AnswerBox(answer, { answer = it }, problem, { problem = it }, { batchRepair(it, some) }) { read(it) }
                 if (answer.isNotBlank()) MainButton("Read Answers", Modifier.fillMaxWidth()) { read(answer) }
-                if (aiReady) {
-                    Rule()
-                    val busy = pending.any { it.id in DraftQueue.working }
-                    QuietButton(if (busy) "Estimating…" else "Estimate All with AI", Modifier.fillMaxWidth(), Violet, enabled = !busy) { DraftQueue.estimate(context, pending.map { it.id }) }
-                    Text("Sends each photo, weights and note to ${remember { AiSetup.first(context)?.preset?.short }}, one after the other.", color = Muted, fontSize = 13.sp)
-                }
+            }
+            val ask = pending.filter { it.asked == null }
+            if (aiReady && ask.size > 1) Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                QuietButton("Estimate All with AI", Modifier.fillMaxWidth(), Violet) { DraftQueue.ask(context, ask.map { it.id }) }
+                Text("Sends each photo, weights and note to ${remember { AiSetup.first(context)?.preset?.short }}, one after the other. It goes on in the background.", color = Muted, fontSize = 13.sp)
             }
             result?.let { Text(it, color = Green, fontSize = 14.sp) }
         }
@@ -133,17 +135,24 @@ fun DraftScreen(dao: FoodDao, d: MealDraft, aiReady: Boolean, back: () -> Unit) 
     var reviewing by rememberSaveable { mutableStateOf(d.status == DraftStatus.PARSED) }
     var editing by remember { mutableStateOf(false) }
     var discarding by remember { mutableStateOf(false) }
-    val working = d.id in DraftQueue.working
+    val asking = d.asked != null
+    // The food in the diary that gets the new numbers, if this is about one
+    val entry by produceState<FoodLogEntry?>(null, d.entryId) { value = d.entryId?.let { dao.entry(it) } }
+    // Its answer shows up right here, so there's no need to announce it
+    DisposableEffect(d.id) { DraftQueue.open = d.id; AiNotes.seen(context, d.id); onDispose { if (DraftQueue.open == d.id) DraftQueue.open = null } }
     // An estimate that arrives while this is open goes straight to the review
     var before by remember { mutableStateOf(d.status) }
     LaunchedEffect(d.status) { if (before == DraftStatus.PENDING && d.status == DraftStatus.PARSED) reviewing = true; before = d.status }
     val reading = remember(d.answer, d.status, reviewing) { d.reading() }
-    if (reviewing && reading != null) {
+    if (reviewing && reading != null && (d.food == null || entry != null)) {
         // Fixed while it's open, so saving changes on the way out doesn't start it over
         val shown = remember { reading }
-        ReviewMeal(shown, d.source ?: FoodSource.PASTE, d.meal, "Confirm & Log to", MealReference.read(d.reference), { items -> scope.launch { dao.changeDraft(d.id) { it.edited(items) }; reviewing = false } }) { items, to, recipe ->
+        ReviewMeal(shown, d.source ?: FoodSource.PASTE, d.meal, if (d.food != null) "Update" else "Confirm & Log to", MealReference.read(d.reference), { items -> scope.launch { dao.changeDraft(d.id) { it.edited(items) }; reviewing = false } }, entry, d.note) { items, to, recipe ->
+            val e = entry
+            if (e != null) saved("the new estimate for ${e.name}") { dao.replaceWith(d.id, items.first(), to, System.currentTimeMillis(), keepsPhotos(context)) }
+                .also { ok -> if (ok) { listOf(e.localImageUri, d.photo, d.afterPhoto).distinct().forEach { DraftPhotos.drop(context, it) }; back() } }
             // Logging it twice is refused, which isn't a failure
-            saved("the draft") { if (dao.logDraft(d.id, items, to, recipe, System.currentTimeMillis(), keepsPhotos(context))) DraftPhotos.drop(context, d.photo); true }.also { if (it) back() }
+            else saved("the draft") { if (dao.logDraft(d.id, items, to, recipe, System.currentTimeMillis(), keepsPhotos(context))) DraftPhotos.drop(context, d.photo); true }.also { if (it) back() }
         }
         return
     }
@@ -153,20 +162,26 @@ fun DraftScreen(dao: FoodDao, d: MealDraft, aiReady: Boolean, back: () -> Unit) 
         scope.launch { dao.changeDraft(d.id) { it.parsed(r, FoodSource.PASTE) }; answer = ""; reviewing = true }
     }
     BackHandler(onBack = back)
-    val prompt = { MealPromptBuilder.build(d.weights, d.meal, photo = d.photo != null) }
+    val prompt = { d.prompt() }
     val image = draftImage(d.photo, 2)
     Page({
-        TopBar("Pending Meal", back, subtitle = "${dayTitle(LocalDate.parse(d.date))}, ${d.meal}") {
+        TopBar(if (d.food != null) "New Estimate" else "Pending Meal", back, subtitle = "${dayTitle(LocalDate.parse(d.date))}, ${d.food ?: d.meal}") {
             IconBtn(Ico.Trash, "Discard Draft", Muted) { discarding = true }
         }
     }) {
         Column(Modifier.weight(1f).pageScroll().padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (image != null) Image(image, "Your meal", Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
-                Row(verticalAlignment = Alignment.CenterVertically) { Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) { DraftPill(d); BasisBadge(d.basis) }; QuietButton("Edit Details") { editing = true } }
+                Row(verticalAlignment = Alignment.CenterVertically) { Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) { DraftPill(d); BasisBadge(d.basis) }; if (d.food == null && !asking) QuietButton("Edit Details") { editing = true } }
                 describe(d).let { if (it.isNotEmpty()) Text(it, color = Ink, fontSize = 15.sp) }
             }
-            if (d.status == DraftStatus.PARSED) Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (asking) Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Estimating…", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("This can take a minute or two, and you don't have to wait for it. It goes on after you leave the app, and the answer will be here, on ${dayTitle(LocalDate.parse(d.date)).let { if (it == "Today" || it == "Yesterday") it.lowercase() + "'s page" else it }}." +
+                    if (RestNotes.allowed(context)) " You'll get a notification when it's ready." else "", color = Muted, fontSize = 14.sp)
+                MainButton("Continue in Background", Modifier.fillMaxWidth(), onClick = back)
+                QuietButton("Stop", Modifier.fillMaxWidth()) { scope.launch { dao.changeDraft(d.id) { it.stopped() } } }
+            } else if (d.status == DraftStatus.PARSED) Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 d.reading()?.let { r -> Text(r.items.joinToString(", ") { it.name }, color = Ink, fontSize = 15.sp); Text(mealTotal(r.items).short(), color = Gold, fontSize = 14.sp) }
                 MainButton("Review and Confirm", Modifier.fillMaxWidth()) { reviewing = true }
                 QuietButton("Get a New Estimate", Modifier.fillMaxWidth()) { scope.launch { dao.changeDraft(d.id) { it.again() } } }
@@ -184,17 +199,17 @@ fun DraftScreen(dao: FoodDao, d: MealDraft, aiReady: Boolean, back: () -> Unit) 
                 Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Or estimate it right here", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     d.error?.let { Text(it, color = Orange, fontSize = 14.sp) }
-                    QuietButton(if (working) "Estimating…" else if (d.error != null) "Try Again" else "Estimate with AI", Modifier.fillMaxWidth(), Violet, enabled = aiReady && !working) { DraftQueue.estimate(context, listOf(d.id)) }
-                    Text(if (aiReady) "Sends the photo, weights and note to ${remember { AiSetup.first(context)?.preset?.short }}. You can leave this screen meanwhile." else "Optional. Set up a free AI in Settings under AI Provider.", color = Muted, fontSize = 13.sp)
+                    QuietButton(if (d.error != null) "Try Again" else "Estimate with AI", Modifier.fillMaxWidth(), Violet, enabled = aiReady) { DraftQueue.ask(context, listOf(d.id)) }
+                    Text(if (aiReady) "Sends the photo, weights and note to ${remember { AiSetup.first(context)?.preset?.short }}. It goes on in the background." else "Optional. Set up a free AI in Settings under AI Provider.", color = Muted, fontSize = 13.sp)
                 }
             }
         }
     }
     if (editing) DetailsPanel(d, { editing = false }) { date, meal, w -> editing = false; scope.launch { dao.changeDraft(d.id) { it.described(date, meal, w) } } }
-    if (discarding) ConfirmPanel("Discard this draft?", "The photo and details are deleted. Nothing is logged.", "Discard Draft", { discarding = false }) {
+    if (discarding) ConfirmPanel("Discard this draft?", if (d.food != null) "${d.food} stays in your diary the way it is." else "The photo and details are deleted. Nothing is logged.", "Discard Draft", { discarding = false }) {
         // Not tied to this screen, which closes at once
         val app = context.applicationContext
-        HealthSync.scope.launch { dao.deleteDraft(d.id); DraftPhotos.drop(app, d.photo) }
+        HealthSync.scope.launch { dao.deleteDraft(d.id); DraftPhotos.drop(app, d.photo); DraftPhotos.drop(app, d.afterPhoto) }
     }
 }
 

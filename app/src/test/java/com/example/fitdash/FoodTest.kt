@@ -252,7 +252,7 @@ class FoodTest {
         assertEquals(1, readMeal(form).items.size)
         assertTrue("missing" in MealPromptBuilder.repair("the end is missing") && "ONLY valid JSON" in MealPromptBuilder.repair("x"))
         val schema = mealSchema().getJSONObject("properties").getJSONObject("items").getJSONObject("items")
-        assertEquals(setOf("name", "category", "grams", "calories", "protein", "carbs", "fat", "confidence", "assumptions"), schema.getJSONArray("required").let { a -> (0 until a.length()).map { a.getString(it) }.toSet() })
+        assertEquals(setOf("name", "category", "grams", "inedible", "calories", "protein", "carbs", "fat", "confidence", "assumptions"), schema.getJSONArray("required").let { a -> (0 until a.length()).map { a.getString(it) }.toSet() })
     }
 
     @Test fun `answers are read with or without fences and small talk`() {

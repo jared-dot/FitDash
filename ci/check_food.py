@@ -1,5 +1,5 @@
 """The food diary, meals waiting for an estimate, writing to Health Connect, and importing files."""
-import csv, io, json, time, zipfile
+import csv, datetime, http.server, io, json, threading, time, zipfile
 import label
 from phone import *
 
@@ -8,8 +8,8 @@ ANSWER = {'meal': 'Dinner', 'assumptions': 'Braised pork, fat trimmed.', 'items'
     {'name': 'Bok Choy', 'category': 'veg', 'grams': 80, 'calories': 14, 'protein': 1.2, 'carbs': 2, 'fat': 0.2, 'confidence': 'medium'}]}
 
 
-def today():
-    return sh('date +%F').strip()
+def today(days=0):
+    return str(datetime.date.fromisoformat(sh('date +%F').strip()) + datetime.timedelta(days=days))
 
 
 def open_diary():
@@ -208,7 +208,11 @@ def labels():
         shot(f'62_{name}_scanner')
         if not pick_newest():
             continue
-        time.sleep(5)
+        # Reading it takes this emulator a few seconds
+        for _ in range(12):
+            time.sleep(2)
+            if find('Review & Save Food'):
+                break
         shot(f'63_{name}_review', log=True)
         expect(find('Review & Save Food'), 'the photo leads to the review')
         fields = [x[0] for x in nodes() if 'EditText' in x[4]]
@@ -235,7 +239,7 @@ def usda():
     shot('64_search')
     seen = ' | '.join(texts())
     print('SEARCH', seen[:900])
-    expect('USDA: Done' in seen or 'demo key' in seen or 'USDA couldn' in seen or 'USDA took' in seen or shows('USDA: ', False), 'USDA answers, or the app says why not')
+    expect('USDA: Done' in seen or 'demo key' in seen or 'USDA couldn' in seen or 'USDA took' in seen or shows('USDA', False), 'USDA answers, or the app says why not')
     alive('searching')
 
 
@@ -261,6 +265,23 @@ def drafts():
     tap('Pending Queue')
     time.sleep(1)
     shot('28_queue')
+    # As if it was yesterday's meal
+    back()
+    sql(f"UPDATE MealDraft SET date='{today(-1)}'")
+    fresh()
+    open_diary()
+    expect(not shows('Pending Queue', False) and not find('Pending AI'), "today says nothing about yesterday's meal")
+    up()
+    expect(find('Meals are waiting there'), 'only the arrow has a dot')
+    shot('28b_other_day', log=True)
+    tap('Previous day', scroll=False)
+    time.sleep(1)
+    expect(shows('Pending Queue', False), "it's in yesterday's queue")
+    sql(f"UPDATE MealDraft SET date='{today()}'")
+    fresh()
+    open_diary()
+    tap('Pending Queue')
+    time.sleep(1)
     tap(f'Today, {meal}')
     time.sleep(1)
     shot('29_draft')
@@ -351,7 +372,7 @@ def again():
     time.sleep(1)
     expect(shows('In your diary now', False) and shows('Copy Prompt'), 'the entry opens for another estimate')
     up()
-    fill_in_below('Weight (g), if you know it', '200')
+    fill_in_below('Weight as served (g), if you know it', '200')
     shot('39e_reestimate')
     shows('Paste AI Response')
     type_in('Paste AI Response', json.dumps({'assumptions': '', 'items': [{'name': 'Adobo', 'category': 'meat', 'grams': 100, 'calories': 210, 'protein': 24, 'carbs': 2, 'fat': 12, 'confidence': 'high', 'assumptions': 'Lean'}]}, separators=(',', ':')))
@@ -380,16 +401,21 @@ def waste():
     expect(before == ['352.5', '150.0'], f'the adobo is there to adjust: {before}')
     tap('Pork Adobo')
     tap('Adjust Leftovers / Bones')
-    fill_in('Waste / Bones (g)', '50')
-    tap('Bones')
+    fill_in('Left on the plate (g)', '50')
+    tap('Bones / Skin / Shells')
     expect(shows('150 g − 50 g bones = 100 g eaten') and shows('235 kcal, P 25 g'), 'the preview shows what was eaten')
-    shot('39_waste')
+    shot('39_waste', log=True)
+    # Not when the estimate had them off already
+    tap('The calories already leave the bones out')
+    expect(shows('353 kcal, P 38 g', False) or shows('352 kcal, P 38 g', False), 'bones that are left out already don\'t come off twice')
+    tap('The calories already leave the bones out')
+    expect(shows('235 kcal, P 25 g'), 'and they do when they were counted')
     tap('Save Adjustment')
     time.sleep(1.5)
-    expect(shows('−50 g waste'), 'the diary marks it')
+    expect(shows('−50 g bones'), 'the diary marks it')
     shot('39b_waste_diary')
-    row = "SELECT round(kcal, 1), originalGrams, wasteGrams, wasteNote FROM FoodLogEntry WHERE name='Pork Adobo' ORDER BY id LIMIT 1"
-    expect(sql(row) == '352.5|150.0|50.0|Bones', f'the entry keeps what was logged: {sql(row)}')
+    row = "SELECT round(kcal, 1), originalGrams, wasteGrams, wasteKind FROM FoodLogEntry WHERE name='Pork Adobo' ORDER BY id LIMIT 1"
+    expect(sql(row) == '352.5|150.0|50.0|BONES', f'the entry keeps what was logged: {sql(row)}')
     fresh()
     card('Nutrition')
     expect(shows('649', False), 'the dashboard counts what was eaten')
@@ -399,7 +425,7 @@ def waste():
     tap('Reset to 0')
     tap('Save Adjustment')
     time.sleep(1.5)
-    expect(sql(row) == '352.5|150.0|0.0|' and not find('−50 g waste'), f'undoing brings it all back: {sql(row)}')
+    expect(sql(row) == '352.5|150.0|0.0|' and not find('−50 g bones'), f'undoing brings it all back: {sql(row)}')
     alive('adjusting waste')
 
 
@@ -502,8 +528,12 @@ def sharing():
     tap('Back to workout', scroll=False)
     time.sleep(1)
     tap('Finish Workout')
-    tap('Not rated')
-    tap('8, 2 more reps in you')
+    time.sleep(1)
+    tap('Tap to rate how hard it was')
+    time.sleep(0.8)
+    expect(shows('Gave it everything', False) and shows('Light, could have kept going'), 'every step of the effort scale is explained')
+    shot('32c_effort', log=True)
+    tap('2 more reps were possible')
     shot('31_finish')
     tap('Save', scroll=False)
     time.sleep(3)
@@ -530,7 +560,7 @@ def sharing():
     tap('Adjust Leftovers / Bones')
     if find('Weight as served (g)'):
         fill_in('Weight as served (g)', '300')
-    fill_in('Waste / Bones (g)', '100')
+    fill_in('Left on the plate (g)', '100')
     tap('Save Adjustment')
     time.sleep(5)
     left = store("SELECT count(*),max(energy) FROM nutrition_record_table WHERE meal_name='Garlic Rice'")
@@ -604,3 +634,146 @@ def imports():
     left = sql("SELECT (SELECT count(*) FROM FoodLogEntry WHERE run>0),(SELECT count(*) FROM PastActivity),(SELECT count(*) FROM BodyEntry WHERE source='Imported'),(SELECT count(*) FROM SetEntry),(SELECT count(*) FROM ImportRun)")
     expect(left == f'0|0|0|{sets}|0', f'undoing takes everything out again: {left}')
     alive('imports')
+
+
+class SlowAi(http.server.BaseHTTPRequestHandler):
+    """Speaks Chat Completions like Ollama, and takes its time. The app only sees an address you could type in Settings."""
+    wait, asked = 8, []
+
+    def do_POST(self):
+        prompt = self.rfile.read(int(self.headers['Content-Length'])).decode()
+        self.asked.append(prompt)
+        time.sleep(self.wait)
+        ate = 'After I ate' in prompt
+        meal = {'assumptions': 'Fried, with bone.', 'items': [{'name': 'Chicken Wings', 'category': 'meat', 'grams': 200 if ate else 280, 'inedible': 80, 'calories': 460 if ate else 450, 'protein': 50, 'carbs': 5, 'fat': 26, 'confidence': 'high', 'assumptions': 'Skin eaten'}]}
+        body = json.dumps({'choices': [{'message': {'content': json.dumps(meal)}}]}).encode()
+        try:
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except OSError:
+            print('AI: nobody was listening any more')
+
+    def log_message(self, *_):
+        pass
+
+
+def until(query, value, seconds):
+    for _ in range(seconds // 2):
+        if sql(query) == value:
+            return True
+        time.sleep(2)
+    return False
+
+
+def notes():
+    return sh('dumpsys notification --noredact')
+
+
+def background():
+    """Asks a slow AI, leaves the app, and finds the answer on the right day. Then the bones of that meal are weighed."""
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 11434), SlowAi)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    adb('reverse', 'tcp:11434', 'tcp:11434')
+    sh(f'pm grant {PKG} android.permission.POST_NOTIFICATIONS')
+    sh(f'am force-stop {PKG}')
+    settings = f'{DATA}/shared_prefs/settings.xml'
+    sh(f"sed -i 's#</map>#<string name=\"ai_provider\">OLLAMA</string><string name=\"ai_url_OLLAMA\">http://localhost:11434/v1/</string></map>#' {settings}")
+    sh(f'chown $(stat -c %u:%g {DATA}/databases) {settings}; chmod 660 {settings}; restorecon {settings}')
+    expect('ai_url_OLLAMA' in sh(f'cat {settings}'), 'the stand-in AI is set up')
+
+    def draft(note):
+        open_diary()
+        tap('Scan Meal')
+        time.sleep(1)
+        fill_in('Cooked Meat (g)', '280')
+        fill_in('Optional Note', note)
+        tap('Save as Draft (Estimate Later)', scroll=False)
+        time.sleep(1.5)
+        return sql('SELECT max(id) FROM MealDraft')
+
+    first = draft('wings, has bones and skin')
+    tap('Meal to estimate')
+    time.sleep(1)
+    tap('Estimate with AI')
+    time.sleep(1.5)
+    expect(shows('Continue in Background') and shows("don't have to wait", False), 'nobody has to wait for it')
+    shot('70_estimating', log=True)
+    sh('input keyevent 3')
+    expect(until(f'SELECT status FROM MealDraft WHERE id={first}', 'PARSED', 60), 'the answer arrives while the app is in the background')
+    time.sleep(1)
+    seen = notes()
+    expect('is ready to check' in seen, 'and a notification says so')
+    expect(len(SlowAi.asked) == 1 and 'inedible' in SlowAi.asked[0] and '280 g' in SlowAi.asked[0], f'asked once, about the bones too: {len(SlowAi.asked)}')
+
+    # Ended by Android halfway, and yesterday's
+    SlowAi.wait = 20
+    launch()
+    second = draft('soup with noodles')
+    sql(f"UPDATE MealDraft SET date='{today(-1)}' WHERE id={second}")
+    fresh()
+    open_diary()
+    expect(not shows('soup with noodles', False), "today's queue leaves yesterday's meal out")
+    up()
+    tap('Previous day', scroll=False)
+    time.sleep(1)
+    tap('Meal to estimate')
+    time.sleep(1)
+    tap('Estimate with AI')
+    time.sleep(4)
+    sh('input keyevent 3')
+    time.sleep(1)
+    sh(f'kill -9 $(pidof {PKG})')
+    done = until(f'SELECT status FROM MealDraft WHERE id={second}', 'PARSED', 240)
+    expect(done, 'work that Android ended is picked up again')
+    if done:
+        time.sleep(1)
+        expect('From yesterday' in notes(), "the notification says it's about yesterday")
+    sh(f'am start -W -n {PKG}/com.example.fitdash.MainActivity -a com.example.fitdash.DRAFT{second} --el draft {second}')
+    time.sleep(3)
+    expect(shows('Review Meal') if done else shows('Pending Meal'), 'the notification leads to it')
+    back()
+    back()
+    time.sleep(1)
+    up()
+    expect(find('Yesterday'), 'on the day it was eaten')
+    shot('71_yesterday', log=True)
+
+    # The bones, afterwards
+    SlowAi.wait = 5
+    fresh()
+    open_diary()
+    tap('Meal to estimate')
+    time.sleep(1.5)
+    if find('Review and Confirm'):
+        tap('Review and Confirm')
+    expect(shows('80 g bones left out', False), 'the review says what the numbers leave out')
+    tap('Confirm & Log to', exact=False, scroll=False)
+    time.sleep(2)
+    entry = "FROM FoodLogEntry WHERE name='Chicken Wings' ORDER BY id DESC LIMIT 1"
+    expect(sql(f'SELECT kcal,originalGrams,inedibleGrams,mealNote {entry}') == '450.0|280.0|80.0|wings, has bones and skin', f'the entry knows about its bones: {sql(f"SELECT kcal,originalGrams,inedibleGrams,mealNote {entry}")}')
+    tap('Chicken Wings')
+    tap('Adjust Leftovers / Bones')
+    fill_in('Left on the plate (g)', '80')
+    expect(shows('280 g − 80 g bones = 200 g eaten') and shows('450 kcal, P 50 g', False), 'the same bones are not taken off twice')
+    shot('72_bones', log=True)
+    tap('Re-estimate with AI')
+    time.sleep(1.5)
+    expect(shows('Anything left on the plate?') and shows('nothing comes off its answer a second time', False), 'what was typed comes along')
+    shot('73_reestimate', log=True)
+    tap('Estimate with AI')
+    for _ in range(15):
+        time.sleep(2)
+        if find('Review Estimate'):
+            break
+    expect(find('Review Estimate'), 'the answer opens by itself when you do wait')
+    expect('After I ate, 80 g was left: only bones' in SlowAi.asked[-1] and 'exactly 200' in SlowAi.asked[-1], 'the AI was asked about what was eaten')
+    tap('Update', scroll=False)
+    time.sleep(2)
+    expect(sql(f'SELECT round(kcal),wasteGrams,inedibleGrams,wasteKind {entry}') == '460.0|80.0|80.0|BONES', f'its number counts as it is: {sql(f"SELECT round(kcal),wasteGrams,inedibleGrams,wasteKind {entry}")}')
+    expect(sql("SELECT count(*) FROM MealDraft WHERE status!='LOGGED' AND food IS NOT NULL") == '0', 'and nothing is left in the queue')
+    shot('74_done')
+    alive('estimating in the background')
+    server.shutdown()

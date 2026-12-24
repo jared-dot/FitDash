@@ -71,7 +71,7 @@ class DraftTest {
         DriverManager.getConnection("jdbc:sqlite::memory:").use { db ->
             val run = db.createStatement()
             run.execute("CREATE TABLE `SetEntry` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `date` TEXT NOT NULL)")
-            (foodTables + syncTables + versionEight).forEach { run.execute(it) }
+            (foodTables + syncTables + versionEight + versionEleven.map { addColumn(it) }).forEach { run.execute(it) }
             // The query the diary, dashboard, widgets and coach all use
             fun totals(): List<DayFood> = run.executeQuery(DAY_TOTALS).let { r ->
                 buildList { while (r.next()) add(DayFood(r.getString(1), r.getDouble(2), r.getDouble(3), r.getDouble(4), r.getDouble(5), r.getInt(6))) } }
@@ -113,6 +113,38 @@ class DraftTest {
         fun why(text: String) = try { readBatch(text, listOf(draft, other)); "" } catch (e: MealProblem) { e.message!! }
         for ((text, part) in listOf(answer to "no \"meals\"", "{\"meals\":[${one(7)}]}" to "isn't one of your drafts", "{\"meals\":[$answer]}" to "isn't one of your drafts", "{\"meals\":[${one(5)},${one(5)}]}" to "twice", "{\"meals\":[]}" to "no meals", "{\"meals\":[${one(5)}" to "stops partway")) assertTrue("${why(text)}", part in why(text))
         assertTrue("5, 9" in batchRepair("x", listOf(draft, other)))
+    }
+
+    @Test fun `what an AI was asked is remembered until the answer is there`() {
+        val asked = draft.failed("No connection").askedAt(50)
+        assertEquals(listOf(50L, null, DraftStatus.PENDING), listOf(asked.asked, asked.error, asked.status)); assertNull(asked.stopped().asked)
+        assertNull("done", asked.parsed(readMeal(answer), FoodSource.PHOTO).asked); assertEquals(listOf(null, "Busy"), asked.failed("Busy").let { listOf(it.asked, it.error) })
+        val parsed = asked.parsed(readMeal(answer), FoodSource.PHOTO)
+        assertEquals("one that's been estimated isn't asked about again", parsed, parsed.askedAt(60))
+        // The day is always the one it was eaten on
+        val monday = LocalDate.of(2026, 12, 21)
+        assertEquals("Lunch is ready to check", readyNote(parsed, monday).first); assertFalse("From" in readyNote(parsed, monday).second)
+        assertTrue(readyNote(parsed, monday.plusDays(1)).second.startsWith("From yesterday. ")); assertTrue(readyNote(parsed, monday.plusDays(3)).second.startsWith("From Monday, 2026-12-21. "))
+        assertEquals("Lunch couldn't be estimated" to "From yesterday. Busy", failedNote(asked.failed("Busy"), 1, monday.plusDays(1))); assertEquals("3 meals couldn't be estimated" to "Busy", failedNote(asked.failed("Busy"), 3, monday.plusDays(1)))
+    }
+
+    @Test fun `another estimate for one food waits in the same queue`() {
+        val left = Waste(80.0, "skin too", kind = WasteKind.BONES, inedible = 70.0)
+        assertEquals(left, readLeftover(left.json())); assertEquals(Waste(50.0, kind = WasteKind.FOOD), readLeftover(Waste(50.0, kind = WasteKind.FOOD).json())); assertEquals(Waste(), readLeftover(null)); assertEquals(Waste(), readLeftover("oops"))
+        val again = draftOf("2026-12-22", Meal.Dinner, "a.jpg", MealWeights(meat = 280.0, note = "has bones and skin"), 7).copy(asked = 7, entryId = 3, food = "Chicken Wings", leftover = left.json(), afterPhoto = "after.jpg")
+        for (s in listOf("only this food in it: Chicken Wings", "the second one shows what was left", "280 g", "After I ate, 80 g was left: only bones", "What was left, in my words: skin too", "exactly 200", "has bones and skin")) assertTrue(s + again.prompt(), s in again.prompt())
+        val parsed = again.parsed(readMeal("""{"items":[{"name":"Wings","category":"meat","grams":200,"inedible":75,"calories":450,"protein":50,"carbs":5,"fat":25,"confidence":"high","assumptions":"Skin eaten"}]}"""), FoodSource.GROQ)
+        val item = parsed.reading()!!.items.single()
+        assertEquals(listOf("Chicken Wings", 280.0, 80.0, WasteKind.BONES, 80.0), listOf(item.name, item.grams, item.waste, item.wasteKind, item.inedible)); assertEquals("the answer's own number", 450.0, item.eaten.kcal, 1e-9)
+        assertTrue(parsed.reading()!!.warnings.isEmpty()); assertEquals("Chicken Wings has a new estimate", readyNote(parsed, LocalDate.of(2026, 12, 22)).first); assertNull(parsed.logged(9).afterPhoto)
+    }
+
+    @Test fun `photos stay for a week`() {
+        val today = LocalDate.of(2026, 12, 24)
+        assertEquals("2026-12-17", photosFrom(today, keep = true)); assertEquals(7L, PHOTO_DAYS)
+        // Everything before that day is let go of: last Thursday's dinner is still there this Thursday, and Wednesday's isn't
+        for ((date, kept) in listOf("2026-12-24" to true, "2026-12-23" to true, "2026-12-18" to true, "2026-12-17" to true, "2026-12-16" to false, "2026-11-30" to false)) assertEquals(date, kept, date >= photosFrom(today, keep = true))
+        assertTrue("over the new year", "2026-12-29" >= photosFrom(LocalDate.of(2027, 1, 4), keep = true)); assertTrue("switched off, none stay", "2026-12-24" < photosFrom(today, keep = false))
     }
 
     @Test fun `only photos nobody needs are deleted`() {

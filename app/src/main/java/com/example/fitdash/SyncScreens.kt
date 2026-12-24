@@ -1,12 +1,22 @@
 package com.example.fitdash
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.Instant
@@ -54,10 +64,52 @@ fun FinishCard(day: List<SetEntry>, detail: WorkoutDetail?, today: Boolean, open
     val parts = remember(day, detail) { workoutParts(day, listOfNotNull(detail).associateBy { it.date }, Instant.now(), zone) }
     fun time(i: Instant) = i.atZone(zone).let { clock(it.hour * 60 + it.minute) }
     val when_ = parts.joinToString(", ") { "${time(it.start)} to ${time(it.end)}" }
-    val more = listOfNotNull(when_.ifEmpty { null }, detail?.rpe?.let { "RPE ${fmt(it)}" }, detail?.notes?.ifBlank { null }).joinToString(". ")
+    val more = listOfNotNull(when_.ifEmpty { null }, detail?.rpe?.let { "RPE ${fmt(it)}: ${effortWords(it).replaceFirstChar { c -> c.lowercase() }}" }, detail?.notes?.ifBlank { null }).joinToString(". ")
     Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (more.isNotEmpty()) Text(more, color = Muted, fontSize = 13.sp)
         if (today && detail?.finished != true) MainButton("Finish Workout", Modifier.fillMaxWidth(), Teal, onClick = open) else QuietButton("Workout Details", Modifier.fillMaxWidth(), onClick = open)
+    }
+}
+
+val efforts = listOf(10.0, 9.5, 9.0, 8.5, 8.0, 7.5, 7.0, 6.0, 5.0, 4.0)
+
+/** What a rating means, by how many more reps you had in you. Nobody should have to look that up. */
+fun effortWords(rpe: Double): String = when {
+    rpe >= 10 -> "Gave it everything, not one more rep"
+    rpe >= 9.5 -> "No more reps, but a touch more weight was possible"
+    rpe >= 9 -> "1 more rep was possible"
+    rpe >= 8.5 -> "1 more rep for sure, maybe 2"
+    rpe >= 8 -> "2 more reps were possible"
+    rpe >= 7.5 -> "2 more reps for sure, maybe 3"
+    rpe >= 7 -> "3 more reps were possible"
+    rpe >= 6 -> "About 4 more reps were possible"
+    rpe >= 5 -> "5 or 6 more reps were possible"
+    else -> "Light, could have kept going"
+}
+@Composable
+private fun effortColor(rpe: Double) = if (rpe >= 9.5) Red else if (rpe >= 8.5) Orange else if (rpe >= 7) Gold else Green
+
+/** The scale with a sentence for each step, hardest first. It's folded to what you picked until you tap it. */
+@Composable
+fun EffortPicker(rpe: Double?, pick: (Double?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    @Composable fun Step(e: Double, on: Boolean, tap: () -> Unit) = Row(Modifier.fillMaxWidth().clip(SmallShape).background(if (on) Well else Color.Transparent).semantics { selected = on }
+        .clickable(role = Role.RadioButton, onClick = tap).padding(horizontal = 8.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val color = effortColor(e)
+        Text(if (e == efforts.last()) "1–4" else fmt(e), Modifier.width(46.dp).clip(RoundedCornerShape(8.dp)).background(color).padding(vertical = 5.dp), color = textOn(color), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Text(effortWords(e), Modifier.weight(1f), color = Ink, fontSize = 14.sp)
+        if (on) Icon24(Ico.Check, null, Ink, 18.dp)
+    }
+    Column(Modifier.fillMaxWidth().clip(SmallShape).border(1.dp, Line, SmallShape).padding(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (!open) {
+            if (rpe != null) Step(rpe, false) { open = true }
+            else Text("Tap to rate how hard it was", Modifier.fillMaxWidth().clip(SmallShape).clickable(role = Role.Button) { open = true }.padding(horizontal = 10.dp, vertical = 11.dp), color = Muted, fontSize = 14.sp)
+        } else {
+            Text("Think of your hardest sets. How many more reps could you have done with good form?", Modifier.padding(horizontal = 8.dp, vertical = 6.dp), color = Muted, fontSize = 13.sp)
+            // A rating from before that isn't one of these keeps its place
+            (efforts + listOfNotNull(rpe)).distinct().sortedDescending().forEach { e -> Step(e, e == rpe) { pick(e); open = false } }
+            Text("Not rated", Modifier.fillMaxWidth().clip(SmallShape).clickable(role = Role.RadioButton) { pick(null); open = false }.padding(horizontal = 10.dp, vertical = 10.dp), color = Muted, fontSize = 14.sp)
+        }
     }
 }
 
@@ -74,7 +126,6 @@ fun WorkoutDetailsPanel(date: String, day: List<SetEntry>, detail: WorkoutDetail
     var rpe by remember { mutableStateOf(detail?.rpe) }
     var note by remember { mutableStateOf(detail?.notes.orEmpty()) }
     var picking by remember { mutableIntStateOf(0) }
-    val efforts = listOf<Double?>(null) + (2..20).map { it / 2.0 }.filter { it >= 6 || it % 1.0 == 0.0 }
     fun at(minutes: Int, after: Int? = null): Long = LocalDate.parse(date).plusDays(if (after != null && minutes <= after) 1 else 0).atTime(minutes / 60, minutes % 60).atZone(zone).toInstant().toEpochMilli()
     val halfTyped = typed && (start == null) != (end == null)
     Panel("Finish Workout", close, listOf("Cancel" to close, "Save" to if (halfTyped) null else ({
@@ -87,7 +138,7 @@ fun WorkoutDetailsPanel(date: String, day: List<SetEntry>, detail: WorkoutDetail
         if (start == null || end == null) Text("These sets have no times, because they were imported or filled in on another day. Set both times if you want this workout in Health Connect.", color = Muted, fontSize = 13.sp)
         else if (!typed && auto.size > 1) Text("There was a break of over 2 hours, so this is kept as ${auto.size} workouts. Changing a time makes it one.", color = Muted, fontSize = 13.sp)
         Text("Effort (RPE), optional", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-        Picker(efforts.map { e -> if (e == null) "Not rated" else fmt(e) + when (e) { 10.0 -> ", nothing left"; 8.0 -> ", 2 more reps in you"; 6.0 -> ", comfortable"; else -> "" } }, efforts.indexOf(rpe).coerceAtLeast(0)) { rpe = efforts[it] }
+        EffortPicker(rpe) { rpe = it }
         Entry(note, { note = it }, "Note (optional)", singleLine = false)
         if (!HealthSync.wanted(context)) Text("Sync to Health Connect is off in Settings, so this stays in FitDash.", color = Muted, fontSize = 13.sp)
     }

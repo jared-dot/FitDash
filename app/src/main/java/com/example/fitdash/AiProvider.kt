@@ -84,10 +84,10 @@ fun chatSchema(schema: JSONObject): JSONObject {
     return o
 }
 
-/** One question, with the photo as a data URL if there is one. Without a photo it's sent as plain text, which every server takes. */
-fun chatRequest(model: String, prompt: String, jpeg: String?, schema: JSONObject?): JSONObject {
-    val content: Any = if (jpeg == null) prompt else JSONArray().put(JSONObject().put("type", "text").put("text", prompt))
-        .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$jpeg")))
+/** One question, with the photo as a data URL if there is one, or two. Without a photo it's sent as plain text, which every server takes. */
+fun chatRequest(model: String, prompt: String, jpeg: String?, schema: JSONObject?, second: String? = null): JSONObject {
+    val content: Any = if (jpeg == null) prompt else JSONArray().put(JSONObject().put("type", "text").put("text", prompt)).apply {
+        listOfNotNull(jpeg, second).forEach { put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$it"))) } }
     return JSONObject().put("model", model).put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content))).apply {
         if (schema != null) put("response_format", JSONObject().put("type", "json_schema").put("json_schema", JSONObject().put("name", "meal").put("schema", chatSchema(schema)))) }
 }
@@ -138,14 +138,14 @@ fun chatProblem(code: Int, body: String, name: String): AiProblem {
 
 object AiClient {
     /** Asks once, and once more without the schema if the server doesn't take one. The prompt asks for the same JSON anyway. */
-    suspend fun ask(c: AiConfig, prompt: String, jpeg: String? = null, schema: JSONObject? = null): String = withContext(Dispatchers.IO) {
+    suspend fun ask(c: AiConfig, prompt: String, jpeg: String? = null, schema: JSONObject? = null, second: String? = null): String = withContext(Dispatchers.IO) {
         val url = chatUrl(c.url)
         val name = c.preset.short
-        // A model on your own computer may have to be loaded first
-        val patience = if (c.preset == AiProviderPreset.OLLAMA) 180_000 else 60_000
-        var (code, body) = post(url, c.key, chatRequest(c.model.trim(), prompt, jpeg, schema).toString(), name, patience)
+        // Nobody has to wait on the screen for it. A model on your own computer may have to be loaded first.
+        val patience = if (c.preset == AiProviderPreset.OLLAMA) 240_000 else 120_000
+        var (code, body) = post(url, c.key, chatRequest(c.model.trim(), prompt, jpeg, schema, second).toString(), name, patience)
         if (schema != null && code in setOf(400, 404, 422) && chatProblem(code, body, name).kind in setOf(AiTrouble.REFUSED, AiTrouble.NO_MODEL))
-            post(url, c.key, chatRequest(c.model.trim(), prompt, jpeg, null).toString(), name, patience).let { code = it.first; body = it.second }
+            post(url, c.key, chatRequest(c.model.trim(), prompt, jpeg, null, second).toString(), name, patience).let { code = it.first; body = it.second }
         if (code !in 200..299) throw chatProblem(code, body, name)
         chatAnswer(body)
     }
@@ -222,9 +222,9 @@ object AiSetup {
     /** The one that's asked first, or null when nothing is set up. */
     fun first(c: Context): AiConfig? = chain(c).firstOrNull()
 
-    suspend fun estimate(c: Context, image: String?, weights: MealWeights, prompt: String? = null): Pair<AiConfig, MealReading> {
+    suspend fun estimate(c: Context, image: String?, weights: MealWeights, prompt: String? = null, second: String? = null): Pair<AiConfig, MealReading> {
         val asked = prompt ?: MealPromptBuilder.build(weights, null, eachAssumes = true, photo = image != null)
-        return firstThatWorks(chain(c)) { readMeal(AiClient.ask(it, asked, image, mealSchema())) }
+        return firstThatWorks(chain(c)) { readMeal(AiClient.ask(it, asked, image, mealSchema(), second)) }
     }
 }
 

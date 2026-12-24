@@ -140,9 +140,12 @@ class StatsTest {
         // The gap counts e1RM to the next tier: 25 lbs from Advanced to Elite, and nothing past it
         assertEquals(25.0, bench(375.0).lifts.single().next!!, 1e-9); assertEquals(4.5f, bench(375.0).progress, 1e-6f)
         assertNull(bench(400.0).lifts.single().next); assertEquals(5f, bench(600.0).progress, 0f)
+        // The ring starts over at every level and is full when the next one is due
+        for ((weight, within, way) in listOf(Triple(50.0, 0.5f, "50% to Beginner"), Triple(100.0, 0f, "0% to Novice"), Triple(150.0, 0f, "0% to Intermediate"), Triple(195.0, 0.45f, "45% to Intermediate"), Triple(249.9, 0.999f, "99% to Intermediate"),
+            Triple(250.0, 0f, "0% to Advanced"), Triple(375.0, 0.5f, "50% to Elite"), Triple(400.0, 1f, "The highest level"), Triple(600.0, 1f, "The highest level"))) bench(weight).let { assertEquals("$weight", within, it.within, 1e-5f); assertEquals("$weight", way, it.way) }
         // No primary lift, no tier
         val none = strength(listOf(set("2026-12-16", 400.0, 1).copy(sessionRole = SessionRole.SECONDARY)), 200.0, tuesday)
-        assertFalse(none.ranked); assertEquals("No level yet" to 0, none.rank to none.level)
+        assertFalse(none.ranked); assertEquals("No level yet" to 0, none.rank to none.level); assertEquals(0f, none.within, 0f); assertNull(none.way)
     }
 
     @Test fun `exercise names map to the right lift`() {

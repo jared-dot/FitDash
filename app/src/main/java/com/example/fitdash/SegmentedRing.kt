@@ -30,10 +30,10 @@ import kotlin.math.roundToInt
 
 enum class Glyph { Heart, Bolt, Eye, Flame, Scale }
 
-/** progress counts filled segments, out of `segments`. `mark` tints the icon and adds a badge. */
+/** progress counts filled segments, out of `segments`. `words` replaces those numbers when it's read out. `mark` tints the icon and adds a badge. */
 @Composable
-fun SegmentedRing(progress: Float, color: Color, glyph: Glyph, label: String, mark: Mark? = null, segments: Int = 4) {
-    val said = Modifier.semantics { contentDescription = "$label, ${"%.1f".format(progress)} of $segments segments" }
+fun SegmentedRing(progress: Float, color: Color, glyph: Glyph, label: String, mark: Mark? = null, segments: Int = 4, words: String? = null) {
+    val said = Modifier.semantics { contentDescription = "$label, ${words ?: "${"%.1f".format(progress)} of $segments segments"}" }
     val p = Look.now
     val ink = if (mark != null) color else p.ink
     val fill = fillOf(color)

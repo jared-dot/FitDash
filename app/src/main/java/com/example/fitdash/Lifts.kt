@@ -104,6 +104,12 @@ data class Strength(val rank: String, val progress: Float, val level: Int, val w
     val lifts: List<LiftLevel> = emptyList(), val unmapped: List<String> = emptyList(), val bodyweight: Double = 0.0, val female: Boolean = false,
     val secondary: Map<Core, SetEntry> = emptyMap()) {
     val ranked get() = lifts.isNotEmpty()
+    /** The next level up, or null at the top and without a level. */
+    val nextRank get() = if (ranked && level < topTier) tiers[level + 1] else null
+    /** How far through this level you are, from 0 when you've just reached it to 1 when the next one is due. At the top it stays full. */
+    val within get() = if (!ranked) 0f else if (nextRank == null) 1f else (progress - level).coerceIn(0f, 1f)
+    /** "38% to Intermediate", which is what the ring shows. Rounded down, so it never says 100% before you're there. */
+    val way get() = nextRank?.let { "${(within * 100).toInt()}% to $it" } ?: if (ranked) "The highest level" else null
     val basis get() = "Based on ${lifts.size} of ${Core.entries.size} lifts"
 }
 

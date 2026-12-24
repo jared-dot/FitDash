@@ -72,6 +72,7 @@ class AiProviderTest {
         assertTrue(schema.getJSONObject("properties").has("items"))
         assertFalse("not every server knows limits", schema.toString().contains("minimum"))
         // Without a photo it's plain text, which text-only models take
+        assertEquals("the meal and what was left of it, in that order", listOf("data:image/jpeg;base64,QUJD", "data:image/jpeg;base64,WFla"), chatRequest("m", "p", "QUJD", null, "WFla").getJSONArray("messages").getJSONObject(0).getJSONArray("content").let { c -> (1 until c.length()).map { c.getJSONObject(it).getJSONObject("image_url").getString("url") } })
         val plain = chatRequest("openai/gpt-oss-120b", "Estimate this", null, null)
         assertEquals("Estimate this", plain.getJSONArray("messages").getJSONObject(0).get("content")); assertFalse(plain.has("response_format"))
     }

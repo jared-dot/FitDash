@@ -128,7 +128,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
                 Avatar(name, 52.dp, Modifier.semantics { contentDescription = "Settings" }.clip(CircleShape).clickable { go.settings(SettingsPage.MAIN) }) }
         }
         AtAGlance(listOf(
-            Glance("Strength", if (s.ranked) "Level ${s.level}" else "${s.weekSessions}/${t.gym}", s.progress / topTier, Pink, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }),
+            Glance("Strength", if (s.ranked) "Level ${s.level}" else "${s.weekSessions}/${t.gym}", s.within, Pink, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }),
             Glance("Steps", "%,d".format(d.steps), d.steps / t.steps.toFloat(), Teal, Glyph.Bolt, stepsFlag(d, t, minute)),
             Glance("Sleep", if (d.sleepMin > 0) hm(d.sleepMin) else "–", d.sleepMin / t.sleepMin.toFloat(), Violet, Glyph.Eye, sleepFlag(d, t)),
             Glance("Nutrition", "%,d".format(d.kcal), d.kcal / t.kcal.toFloat(), Gold, Glyph.Flame, nutritionFlag(d, t, minute)),
@@ -141,7 +141,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
         SectionBar("Fitness")
         StatCard("Strength", "${s.weekSessions}/${t.gym} workouts this week",
             if (s.ranked) "${s.rank} • Level ${s.level}/$topTier" else s.rank,
-            Pink, s.progress, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, { tops[0] = it }, foldOf(0), go.log, always = { if (resting) WorkoutWindow(if (barred) Modifier.padding(top = 14.dp) else Modifier.padding(top = 2.dp, bottom = 10.dp)) }, info = { standards = true }, chip = true, segments = topTier) {
+            Pink, s.within * 4, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, { tops[0] = it }, foldOf(0), go.log, always = { if (resting) WorkoutWindow(if (barred) Modifier.padding(top = 14.dp) else Modifier.padding(top = 2.dp, bottom = 10.dp)) }, info = { standards = true }, chip = true, way = s.way) {
             if (!resting) WeekWindow(remember(sets, t, today) { weekStrip(sets, t.gym, today) })
             Text(s.pr, color = Ink, fontSize = 14.sp)
             Text(if (s.ranked) s.basis + if (s.unmapped.isEmpty()) "." else ". ${s.unmapped.size} exercise${if (s.unmapped.size == 1) " isn't" else "s aren't"} matched to a lift yet."
@@ -202,7 +202,8 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
         val room = t.kcal - d.kcal
         StatCard("Nutrition", "%,d / %,d kcal".format(d.kcal, t.kcal), if (d.logStreak == 0) "No logging streak" else "${d.logStreak}-day logging streak",
             Gold, 4f * ratio, Glyph.Flame, nutritionFlag(d, t, minute), { tops[3] = it }, foldOf(3)) {
-            val pending by remember { database(context).food().draftCount() }.collectAsState(0)
+            val iso = LocalDate.now().toString()
+            val pending by remember(iso) { database(context).food().draftCount(iso) }.collectAsState(0)
             GaugeWindow("Protein window", proteinGauge(d.protein, t.protein, d.kcal, t.kcal), Gold, goal = GoalProgress(d.protein, t.protein))
             MacroSection(d.protein.toDouble(), d.carbs.toDouble(), d.fat.toDouble(), t, wide = true)
             Fact(if (room >= 0) "Calories left" else "Over by", "%,d kcal".format(kotlin.math.abs(room)), if (room >= 0) Ink else Gold)
@@ -500,12 +501,12 @@ fun ProgressCard(open: () -> Unit) = Row(
 
 /**
  * A card of the dashboard. With a `fold`, a tap on its top part, down to the ring, folds it up or opens it. Everything below only reacts to its own
- * buttons. Without one it's always open. `placed` is told how far down the page it starts.
+ * buttons. Without one it's always open. `placed` is told how far down the page it starts. `way` says what the ring stands for when the lines above don't.
  */
 @Composable
 fun StatCard(
     title: String, line1: String, line2: String, accent: Color, progress: Float, glyph: Glyph, flag: Flag?,
-    placed: (Int) -> Unit, fold: Fold? = null, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {}, info: (() -> Unit)? = null, chip: Boolean = false, segments: Int = 4,
+    placed: (Int) -> Unit, fold: Fold? = null, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {}, info: (() -> Unit)? = null, chip: Boolean = false, segments: Int = 4, way: String? = null,
     detail: @Composable ColumnScope.() -> Unit
 ) {
     // Twice on the card itself opens the page behind it, in the signature look
@@ -542,9 +543,10 @@ fun StatCard(
                     Text(line2, color = Ink, fontSize = 14.sp)
                     if (info != null) Icon24(Ico.Info, "Strength Standards", accent, 17.dp)
                 }
+                if (way != null) Text(way, color = Muted, fontSize = 13.sp)
             }
             // The title keeps the card's own color, and the ring carries the warning
-            SegmentedRing(progress, color, glyph, title, mark = flag?.mark, segments = segments)
+            SegmentedRing(progress, color, glyph, title, mark = flag?.mark, segments = segments, words = way)
         }
         if (Look.now.template == AppTemplate.SWISS) Box(Modifier.padding(start = side, end = side, top = 14.dp).fillMaxWidth().height(6.dp).background(Track)) {
             Box(Modifier.fillMaxWidth((progress / segments).coerceIn(0f, 1f)).fillMaxHeight().background(fillOf(color)))

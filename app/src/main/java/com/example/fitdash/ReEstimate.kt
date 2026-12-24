@@ -20,49 +20,83 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.math.abs
 
 /*
- * A second look at one food that's already in the diary. It goes through the same prompt, parser, providers and review as a new meal, but the answer
+ * A second look at one food that's already in the diary. It goes through the same prompt, parser, queue and review as a new meal, but the answer
  * is about one food, and it lands in the row that's already there.
  */
 
-/** An answer about one food as one item, even if the AI took it apart. It keeps the name you know it by, and a weight from the scale counts exactly. */
-fun asOne(reading: MealReading, name: String, w: MealWeights, waste: Waste = Waste()): MealReading {
+/**
+ * An answer about one food as one item, even if the AI took it apart. It keeps the name you know it by, and a weight from the scale counts exactly. With
+ * something `left`, the answer is about what was eaten.
+ */
+fun asOne(reading: MealReading, name: String, w: MealWeights, left: Waste = Waste()): MealReading {
     val all = reading.items
     val item = MealItem(0, name, all.maxBy { it.macros.kcal }.part, all.sumOf { it.grams }, all.map { it.macros }.total(), all.maxOf { it.confidence },
-        all.map { it.assumptions }.filter { it.isNotBlank() }.distinct().joinToString(" ").take(160), waste = waste.grams, wasteNote = waste.note)
+        all.map { it.assumptions }.filter { it.isNotBlank() }.distinct().joinToString(" ").take(160), inedible = all.mapNotNull { it.inedible }.takeIf { it.isNotEmpty() }?.sum())
     val grams = w.meat?.takeIf { it > 0 }
-    val sized = if (grams != null) item.withGrams(grams).copy(basis = WeightBasis.SCALE_GRAMS)
-        else item.copy(basis = WeightBasis.REFERENCE_ESTIMATE.takeIf { w.reference != null }, confidence = maxOf(item.confidence, Confidence.Medium))
-    return reading.copy(items = listOf(sized))
+    val sized = if (left.grams > 0) item.ate(left, grams) else item.withBonesIn().let { if (grams != null) it.weighed(grams) else it }
+    return reading.copy(items = listOf(if (grams != null) sized.copy(basis = WeightBasis.SCALE_GRAMS)
+        else sized.copy(basis = WeightBasis.REFERENCE_ESTIMATE.takeIf { w.reference != null }, confidence = maxOf(item.confidence, Confidence.Medium))))
+}
+
+/**
+ * An answer about what was eaten, put together with what was left. Its numbers already are what counts, so they're written down as what the whole portion
+ * would have had, in a way that taking off what was left gives exactly the answer's own numbers again. That way nothing comes off twice, and the
+ * adjustment can still be changed later.
+ */
+private fun MealItem.ate(left: Waste, served: Double?): MealItem {
+    val kind = left.kind ?: WasteKind.BOTH
+    val said = (inedible ?: left.bones).coerceAtLeast(0.0)
+    val bones = when (kind) {
+        WasteKind.BONES -> left.grams
+        WasteKind.BOTH -> minOf(said, left.grams)
+        WasteKind.FOOD -> if (served == null) said else minOf(said, (served - left.grams).coerceAtLeast(0.0))
+    }
+    val w = left.copy(kind = kind, inedible = bones)
+    val whole = served ?: (grams + w.uneaten)
+    val eaten = netGrams(whole, w)!!
+    // An answer that repeats the whole weight still has the numbers it was asked for, which are for what was eaten
+    val own = if (eaten <= 0 || abs(grams - whole) <= whole * 0.02) macros else macros * (eaten / grams)
+    return copy(grams = whole, macros = if (eaten <= 0) own else own * ((whole - bones) / eaten)).leaving(w)
 }
 
 /** The entry with a new estimate in it. Same row, day and time, so nothing is added twice here or in Health Connect. */
-fun FoodLogEntry.reestimated(x: MealItem, from: FoodSource, into: Meal, photo: String?): FoodLogEntry =
-    mealEntries(listOf(x), from, date, into, at).single().copy(id = id, run = run, localImageUri = photo)
+fun FoodLogEntry.reestimated(x: MealItem, from: FoodSource, into: Meal, photo: String?, said: String = ""): FoodLogEntry =
+    mealEntries(listOf(x), from, date, into, at, photo, said).single().copy(id = id, run = run)
 
+/** `left` is what was typed under Adjust Leftovers / Bones, saved or not. `asked` gets the draft that's being estimated. */
 @Composable
-fun ReEstimateScreen(dao: FoodDao, e: FoodLogEntry, aiReady: Boolean, back: () -> Unit) {
+fun ReEstimateScreen(dao: FoodDao, e: FoodLogEntry, aiReady: Boolean, left: Waste = e.waste, asked: (Long) -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // A weight that was judged from a photo isn't worth repeating
-    val fields = rememberWeights(MealWeights(meat = e.served?.takeIf { e.basis == WeightBasis.SCALE_GRAMS || !e.source.byAi }, note = e.note))
+    val fields = rememberWeights(MealWeights(meat = e.served?.takeIf { e.basis == WeightBasis.SCALE_GRAMS || !e.source.byAi }, note = e.mealNote ?: e.note))
+    var leftText by rememberSaveable { mutableStateOf(if (left.grams > 0) fmt(tenth(left.grams)) else "") }
+    var kind by rememberSaveable { mutableStateOf(left.kind ?: if (left.bones >= 1 || mentionsBones("${e.name}. ${e.mealNote.orEmpty()} ${e.note}")) WasteKind.BONES else WasteKind.BOTH) }
+    var leftNote by rememberSaveable { mutableStateOf(left.note.orEmpty()) }
+    val rest = Waste(number(leftText)?.takeIf { it in 0.0..20_000.0 } ?: 0.0, leftNote.trim().ifEmpty { null }, kind = kind, inedible = left.inedible)
+    val badRest = leftText.isNotBlank() && number(leftText)?.let { it in 0.0..20_000.0 } != true
     var version by remember { mutableIntStateOf(0) }
     var started by rememberSaveable { mutableStateOf(false) }
     var changed by rememberSaveable { mutableStateOf(false) }
     var shooting by rememberSaveable { mutableStateOf(false) }
+    // Whether the camera and gallery are for what was left, and not for the meal itself
+    var forRest by rememberSaveable { mutableStateOf(false) }
     var answer by rememberSaveable { mutableStateOf("") }
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
     var pasted by remember { mutableStateOf<MealReading?>(null) }
     LaunchedEffect(Unit) {
         if (started) return@LaunchedEffect
-        MealScan.clear()
         withContext(Dispatchers.IO) {
             MealPhoto.clear(context)
             e.localImageUri?.let { DraftPhotos.file(context, it) }?.takeIf { it.exists() }?.copyTo(MealPhoto.file(context), overwrite = true)
@@ -70,23 +104,26 @@ fun ReEstimateScreen(dao: FoodDao, e: FoodLogEntry, aiReady: Boolean, back: () -
         started = true
         version++
     }
-    val image = remember(version, started) { if (!started) null else MealPhoto.file(context).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap() }
-    val leave = { MealScan.clear(); MealPhoto.clear(context); back() }
+    fun picture(f: File) = if (!started) null else f.takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap()
+    val image = remember(version, started) { picture(MealPhoto.file(context)) }
+    val after = remember(version, started) { picture(MealPhoto.after(context)) }
+    val withAfter = after != null && rest.grams > 0
+    var saving by remember { mutableStateOf(false) }
+    val leave = { MealPhoto.clear(context); back() }
     fun use(uri: Uri) = scope.launch {
-        try { MealPhoto.save(context, uri); MealScan.clear(); changed = true; version++ } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(context, "That photo couldn't be used") }
+        val rest = forRest
+        try { MealPhoto.save(context, uri, if (rest) MealPhoto.after(context) else MealPhoto.file(context)); if (!rest) changed = true; version++ } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(context, "That photo couldn't be used") }
     }
     val gallery = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> if (uri != null) use(uri) }
     val choose = { gallery.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
     if (shooting) { MealCameraScreen({ shooting = false }, { shooting = false; choose() }) { file -> shooting = false; use(Uri.fromFile(file)) }; return }
 
     val weights = fields.weights
-    val finish = { r: MealReading -> asOne(r, e.name, weights, e.waste) }
-    val scanned = MealScan.reading
-    (pasted ?: scanned)?.let { r ->
-        val source = if (pasted != null) FoodSource.PASTE else MealScan.source
-        ReviewMeal(r, source, e.meal, "Update", weights.reference, { pasted = null; MealScan.clear() }, replacing = e) { items, into, _ ->
+    val finish = { r: MealReading -> asOne(r, e.name, weights, rest) }
+    pasted?.let { r ->
+        ReviewMeal(r, FoodSource.PASTE, e.meal, "Update", weights.reference, { pasted = null }, replacing = e, said = weights.note) { items, into, _ ->
             val photo = if (!changed) e.localImageUri else if (keepsPhotos(context)) DraftPhotos.keep(context) else null
-            if (saved("the new estimate for ${e.name}") { dao.updateEntry(e.reestimated(items.first(), source, into, photo)) == 1 }) {
+            if (saved("the new estimate for ${e.name}") { dao.updateEntry(e.reestimated(items.first(), FoodSource.PASTE, into, photo, weights.note)) == 1 }) {
                 if (photo != e.localImageUri) DraftPhotos.drop(context, e.localImageUri)
                 leave()
                 true
@@ -95,7 +132,8 @@ fun ReEstimateScreen(dao: FoodDao, e: FoodLogEntry, aiReady: Boolean, back: () -
         return
     }
     BackHandler(onBack = leave)
-    val prompt = { MealPromptBuilder.one(e.name, weights, image != null) }
+    val prompt = { MealPromptBuilder.one(e.name, weights, image != null, rest, withAfter) }
+    val wrong = fields.wrong || badRest
     fun read(text: String) { problem = null; try { pasted = finish(readMeal(text)) } catch (x: MealProblem) { problem = x.message } }
     Page({ TopBar("Re-estimate", leave, subtitle = e.name) }) {
         Column(Modifier.weight(1f).pageScroll().padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -103,22 +141,48 @@ fun ReEstimateScreen(dao: FoodDao, e: FoodLogEntry, aiReady: Boolean, back: () -
                 Text("In your diary now: ${e.amountText}, ${e.macros.short()}", color = Muted, fontSize = 13.sp)
                 if (image != null) Image(image, "Your meal", Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QuietButton(if (image == null) "Take Photo" else "Retake", Modifier.weight(1f), icon = Ico.Camera, enabled = !MealScan.running) { shooting = true }
-                    QuietButton(if (image == null) "From Gallery" else "Change", Modifier.weight(1f), enabled = !MealScan.running, onClick = choose)
+                    QuietButton(if (image == null) "Take Photo" else "Retake", Modifier.weight(1f), icon = Ico.Camera, enabled = !saving) { forRest = false; shooting = true }
+                    QuietButton(if (image == null) "From Gallery" else "Change", Modifier.weight(1f), enabled = !saving) { forRest = false; choose() }
                 }
                 if (image == null) Text("There's no photo with this entry. You can add one, or go by the weight and note.", color = Muted, fontSize = 13.sp)
             }
             Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) { Weights(fields, one = true) }
+            Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Anything left on the plate?", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Entry(leftText, { leftText = it }, "Left on the plate (g)", keyboard = KeyboardType.Decimal)
+                if (badRest) Text("Weights should be plain numbers in grams.", color = Red, fontSize = 13.sp)
+                if (rest.grams > 0) {
+                    KindChips(kind) { kind = it }
+                    Entry(leftNote, { leftNote = it.take(60) }, "What it was, optional", placeholder = "Trimmed fat, half the skin")
+                    if (after != null) Image(after, "What was left", Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        QuietButton(if (after == null) "Photo of It" else "Retake", Modifier.weight(1f), icon = Ico.Camera, enabled = !saving) { forRest = true; shooting = true }
+                        QuietButton(if (after == null) "From Gallery" else "Change", Modifier.weight(1f), enabled = !saving) { forRest = true; choose() }
+                    }
+                    weights.meat?.let { s -> if (kind != WasteKind.FOOD) Text(wasteSum(s, rest), color = Teal, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+                    Text("The AI is asked about what you ate, so nothing comes off its answer a second time.", color = Muted, fontSize = 13.sp)
+                }
+            }
             if (aiReady) Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Estimate it right here", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                MealScan.error?.let { Text(it, color = Orange, fontSize = 14.sp) }
-                MainButton(if (MealScan.running) "Estimating…" else if (MealScan.error != null) "Try Again" else "Estimate with AI", Modifier.fillMaxWidth(), enabled = started && !MealScan.running && !fields.wrong) { MealScan.start(context, weights, prompt(), finish) }
-                Text("Sends ${if (image != null) "the photo, " else ""}the food's name, your weight and note to ${remember { AiSetup.first(context)?.preset?.short }}.", color = Muted, fontSize = 13.sp)
+                MainButton("Estimate with AI", Modifier.fillMaxWidth(), enabled = started && !saving && !wrong) {
+                    saving = true
+                    scope.launch {
+                        val now = System.currentTimeMillis()
+                        val photo = if (image == null) null else if (!changed) e.localImageUri else DraftPhotos.keep(context)
+                        val id = dao.askAgain(draftOf(e.date, e.meal, photo, weights, now).copy(asked = now, entryId = e.id, food = e.name, leftover = rest.takeIf { it.grams > 0 }?.json(),
+                            afterPhoto = if (withAfter) DraftPhotos.keep(context, MealPhoto.after(context)) else null))
+                        MealPhoto.clear(context)
+                        DraftQueue.go(context)
+                        asked(id)
+                    }
+                }
+                Text("Sends ${if (image != null && withAfter) "both photos, " else if (image != null || withAfter) "the photo, " else ""}the food's name, your weights and notes to ${remember { AiSetup.first(context)?.preset?.short }}. It goes on in the background, and nothing changes until you've checked the answer.", color = Muted, fontSize = 13.sp)
             }
             Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                 Text(if (aiReady) "Or use any AI app" else "Use any AI app, no key needed", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                MainButton("Copy Prompt", Modifier.fillMaxWidth(), enabled = !fields.wrong) { copyText(context, "FitDash meal prompt", prompt()); toast(context, if (image != null) "Copied. Send it to your AI app with the photo." else "Copied. Send it to your AI app.") }
-                if (image != null) QuietButton("Share Photo and Prompt", Modifier.fillMaxWidth(), icon = Ico.Launch) { prompt().let { copyText(context, "FitDash meal prompt", it); sharePhotos(context, listOf(MealPhoto.file(context)), it) } }
+                MainButton("Copy Prompt", Modifier.fillMaxWidth(), enabled = !wrong) { copyText(context, "FitDash meal prompt", prompt()); toast(context, if (image != null && withAfter) "Copied. Send it to your AI app with both photos, the meal first." else if (image != null || withAfter) "Copied. Send it to your AI app with the photo." else "Copied. Send it to your AI app.") }
+                if (image != null || withAfter) QuietButton(if (image != null && withAfter) "Share Photos and Prompt" else "Share Photo and Prompt", Modifier.fillMaxWidth(), icon = Ico.Launch) { prompt().let { copyText(context, "FitDash meal prompt", it); sharePhotos(context, listOfNotNull(MealPhoto.file(context), MealPhoto.after(context).takeIf { withAfter }), it) } }
                 AnswerBox(answer, { answer = it }, problem, { problem = it }, MealPromptBuilder::repair) { read(it) }
                 if (answer.isNotBlank()) MainButton("Review", Modifier.fillMaxWidth()) { read(answer) }
             }

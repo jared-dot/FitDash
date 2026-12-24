@@ -87,7 +87,7 @@ fun ProviderFields(p: AiProviderPreset, version: Int, simple: Boolean = false, c
     result?.second?.let { Text(it, color = Orange, fontSize = 13.sp) }
 }
 
-/** Whether FitDash keeps a small copy of meal photos until the day is over. */
+/** Whether FitDash keeps a small copy of meal photos for a week. */
 fun savePhotoChoice(c: Context, on: Boolean) {
     prefs(c).edit().putBoolean("keep_photos", on).apply()
     val app = c.applicationContext

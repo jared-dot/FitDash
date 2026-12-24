@@ -43,6 +43,7 @@ private fun oneLine(note: String, most: Int = 400) = note.replace(Regex("\\s+"),
 private fun amountOf(e: FoodLogEntry): String {
     val served = e.served
     if (served != null && e.wasteGrams > 0) return wasteSum(served, e.waste)
+    if (e.waste.bones >= 1) return "${e.amountText} with ${fmt(Math.round(e.waste.bones).toDouble())} g of bones, which the numbers leave out"
     return e.amountText + if (e.grams == null || Regex("""\d ?g\b""") in e.amountText) "" else " (${fmt(tenth(e.grams))} g)"
 }
 
