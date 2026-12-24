@@ -28,7 +28,9 @@ import java.time.Period
 import java.time.ZoneId
 import kotlin.reflect.KClass
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 object Health {
     /** The last 30 days as they were last read, for the Progress page. */
@@ -99,13 +101,37 @@ object Health {
      * Used by the app and the background refresh alike, so both always show the same number.
      */
     suspend fun sync(c: Context, why: String, fresh: Boolean = false): Day {
-        val dao = database(c).sets()
         if (fresh) older = null
         val before = HealthCache.load(c, LocalDate.now())?.first
-        val day = read(c, targets(prefs(c), latestWeight(dao)), why, before)
+        val goals = try { targets(prefs(c), latestWeight(database(c).sets())) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            // The diagnostics are the only place that can say this, because nothing has been asked yet
+            SyncLog.add(c, SyncAttempt(System.currentTimeMillis(), why, error = "FitDash's own data: ${e.javaClass.simpleName} ${e.message.orEmpty().take(200)}".trim()))
+            throw e
+        }
+        val day = read(c, goals, why, before)
         HealthCache.save(c, day)
         Widgets.refresh(c, now = true)
         return day
+    }
+
+    /**
+     * Everything the dashboard shows from Health Connect, or null while nothing is allowed. Weight comes last and on its own, so trouble there never costs the rest.
+     * It runs apart from the screen, because a month of records takes a moment to go through.
+     */
+    suspend fun readAll(c: Context, why: String, fresh: Boolean): HealthRead? = withContext(Dispatchers.Default) {
+        if (granted(c).isEmpty()) { HealthCache.clear(c); return@withContext null }
+        val day = sync(c, why, fresh)
+        val body = attempt { syncBody(c) }
+        HealthRead(day, body.getOrNull(), body.exceptionOrNull())
+    }
+
+    /** Reads weight and body fat and keeps what's new. */
+    suspend fun syncBody(c: Context): BodySync {
+        val dao = database(c).sets()
+        val (readings, found) = readBody(c)
+        val news = bodyUpdates(readings, dao.bodySnapshot())
+        if (news.isNotEmpty()) dao.saveBody(news)
+        return found
     }
 
     /** A fresh connection for each try. Problems that pass, such as Health Connect restarting or updating, get two more goes. */
@@ -149,12 +175,13 @@ object Health {
         val from = today.minusDays(29)
         var log = SyncAttempt(System.currentTimeMillis(), why)
         val problems = mutableListOf<String>()
-        var first: Exception? = null
+        var first: Throwable? = null
         suspend fun <T> part(name: String, block: suspend (HealthConnectClient) -> T): T? = try {
             connected(c, block)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // Not only exceptions: some phones' Health Connect lacks a method that this library calls, and that's an error of its own kind
             if (first == null) first = e
             problems += "$name: ${e.javaClass.simpleName} ${e.message.orEmpty().take(140)}".trim()
             null

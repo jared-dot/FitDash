@@ -162,8 +162,11 @@ object AiClient {
             return code to (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
         } catch (e: SocketTimeoutException) {
             throw AiProblem(AiTrouble.TIMEOUT, "$name took too long to answer.")
+        } catch (e: IllegalArgumentException) {
+            // Android refuses to send a key with, say, a line break or a curly quote in it
+            throw AiProblem(AiTrouble.BAD_KEY, "$name's API key has a character that can't be sent. Copy it again in Settings.")
         } catch (e: IOException) {
-            throw AiProblem(AiTrouble.UNREACHABLE, "Couldn't reach $name. Check your connection" + (if (isPrivateHost(URI(url).host.orEmpty())) ", and that the server is running and listens on your network." else "."))
+            throw AiProblem(AiTrouble.UNREACHABLE, "Couldn't reach $name. Check your connection" + (if (isPrivateHost(runCatching { URI(url).host }.getOrNull().orEmpty())) ", and that the server is running and listens on your network." else "."))
         } finally {
             c.disconnect()
         }

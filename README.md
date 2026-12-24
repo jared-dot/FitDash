@@ -46,7 +46,7 @@ Bench taken? Hold an exercise and drag it somewhere else, or swap it for another
 
 <img src="docs/food.webp" width="100%" alt="An estimated meal under review, the food diary, and taking the bones off a portion">
 
-Snap the plate, scan the barcode, search millions of foods, or just type 450 kcal and be done. Weighed your adobo with the bones in? Take them off. It does the subtraction.
+Snap the plate, scan the barcode or the Nutrition Facts label, search millions of foods, or just type 450 kcal and be done. Weighed your adobo with the bones in? Take them off. It does the subtraction.
 
 ## A coach that did the math
 
@@ -80,8 +80,9 @@ The countdown stays in your notification shade with its own buttons. Glass widge
 
 **Food**
 - Diary with calories and macros as eaten, left, or as a share of your calories
-- Search in Open Food Facts right away, and in USDA and FatSecret with a free key of your own
-- Barcode scanner that works without any setup, with a light for dark kitchens
+- Search in Open Food Facts and USDA right away, and in FatSecret with a free key of your own
+- Barcode scanner that works without any setup, asks one database after the other, and remembers what it found for when you're offline
+- Nutrition Facts scanner for American and Canadian labels. It reads them on your phone, without a connection and without AI
 - Meal photos estimated against a scale, your hand or an object, and always yours to check before they count
 - Quick Add, recipes, copied meals, pending meals, leftovers and bones
 - Imports MyFitnessPal exports
@@ -121,7 +122,7 @@ cd FitDash
 gradle assembleDebug
 ```
 
-The APK ends up in `app/build/outputs/apk/debug`. Every push to `main` also builds one on GitHub, and then walks through the app on real Android versions in an emulator. [SIGNING.md](SIGNING.md) explains the signing key.
+The APK ends up in `app/build/outputs/apk/debug`. Every push to `main` also builds one on GitHub in a few minutes. Before a release, the app is also walked through on real Android versions in emulators. [SIGNING.md](SIGNING.md) explains the signing key.
 
 </details>
 

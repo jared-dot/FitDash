@@ -4,12 +4,26 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -58,6 +72,30 @@ class TemplateTest {
         compose.onNodeWithText("Protein • 38%").assertExists(); compose.onNodeWithContentDescription("Carbs 26%, Fat 36%, Protein 38%").assertExists()
 
         compose.onNodeWithText("GTA 6").performClick(); compose.waitUntil(5_000) { Look.now == Night }
+    }
+
+    @Test fun `the lens follows a finger to the nearest tab, and a tap works as before`() {
+        val opened = mutableListOf<Pair<Tab, Boolean>>()
+        runBlocking { lookStore(app).setTemplate(AppTemplate.LIQUID_GLASS) }
+        compose.setContent { AppTheme {
+            var tab by remember { mutableStateOf(Tab.HOME) }
+            val scope = rememberCoroutineScope()
+            val lens = remember { Lens(0, scope) }
+            LaunchedEffect(lens) { lens.hover() }
+            Box(Modifier.size(350.dp, 62.dp).testTag("bar")) { LensTabs(tab, lens, 350.dp) { t, again -> opened += t to again; tab = t } }
+        } }
+        // From the middle of Home to a little short of Progress, in steps like a real finger
+        compose.onNodeWithTag("bar").performTouchInput { down(Offset(width * 0.1f, height / 2f)); repeat(11) { moveBy(Offset(width * 0.05f, 0f)) } }
+        assertTrue("nothing opens before it's let go", opened.isEmpty())
+        compose.onNodeWithTag("bar").performTouchInput { up() }
+        compose.waitUntil(5_000) { opened.isNotEmpty() }
+        assertEquals(listOf(Tab.PROGRESS to false), opened)
+        compose.onNodeWithText("Food").performClick()
+        compose.waitUntil(5_000) { opened.size == 2 }
+        assertEquals(Tab.FOOD to false, opened.last())
+        compose.onNodeWithText("Food").performClick()
+        compose.waitUntil(5_000) { opened.size == 3 }
+        assertEquals("tapping the open tab again says so", Tab.FOOD to true, opened.last())
     }
 
     private fun targetsOf(protein: Int, carbs: Int, fat: Int) = Targets(170.0, 4, 6500, 480, 1700, protein, carbs, fat, 5.0, 90)

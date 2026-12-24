@@ -33,10 +33,7 @@ import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 import kotlin.reflect.KClass
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -177,7 +174,7 @@ fun otherApps(seen: Set<String>, own: String): Set<String>? = if (own in seen) s
 object HealthSync {
     val permissions = mapOf(SyncKind.FOOD to HealthPermission.getWritePermission(NutritionRecord::class), SyncKind.WORKOUT to HealthPermission.getWritePermission(ExerciseSessionRecord::class))
     private val busy = Mutex()
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val scope = backgroundScope(Dispatchers.Default)
     var running by mutableStateOf(false)
         private set
     /** Goes up whenever `error` or `syncedAt` may have changed. */
@@ -192,21 +189,21 @@ object HealthSync {
     fun error(c: Context): String? = store(c).getString("error", null)
 
     /** Sends what changed since last time. `check` first looks at what Health Connect really has, so anything deleted there is written again. */
-    suspend fun push(c: Context, check: Boolean = false): Unit = busy.withLock {
-        if (!wanted(c) || !Health.available(c)) return
-        try {
-            val kinds = allowed(Health.granted(c))
-            if (kinds.isEmpty()) return
-            running = true
-            withContext(Dispatchers.Default) { send(c, kinds, check) }
-            store(c).edit().putLong("at", System.currentTimeMillis()).remove("error").apply()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            store(c).edit().putString("error", plain(e)).apply()
-        } finally {
-            running = false
-            updates++
+    suspend fun push(c: Context, check: Boolean = false) {
+        busy.withLock {
+            if (!wanted(c)) return
+            try {
+                // Whatever goes wrong is kept for Settings to show. It's never a reason for the app to close.
+                attempt {
+                    val kinds = if (Health.available(c)) allowed(Health.granted(c)) else emptySet()
+                    if (kinds.isNotEmpty()) { running = true; withContext(Dispatchers.Default) { send(c, kinds, check) } }
+                    kinds.isNotEmpty()
+                }.onSuccess { sent -> if (sent) store(c).edit().putLong("at", System.currentTimeMillis()).remove("error").apply() }
+                    .onFailure { store(c).edit().putString("error", plain(it)).apply() }
+            } finally {
+                running = false
+                updates++
+            }
         }
     }
 
@@ -215,7 +212,7 @@ object HealthSync {
         if (wanted(c)) WorkManager.getInstance(c.applicationContext).enqueueUniqueWork("health_sync", ExistingWorkPolicy.REPLACE, OneTimeWorkRequestBuilder<SyncWorker>().setInitialDelay(50, TimeUnit.MINUTES).build())
     }
 
-    private fun plain(e: Exception) = if (e is SecurityException) "Health Connect refused. Check that FitDash may write nutrition and exercise."
+    private fun plain(e: Throwable) = if (e is SecurityException) "Health Connect refused. Check that FitDash may write nutrition and exercise."
         else if ("quota" in e.message.orEmpty().lowercase()) "Health Connect is limiting how often apps can write. The next sync will catch up." else "Couldn't write to Health Connect: ${e.message ?: e.javaClass.simpleName}".take(200)
 
     private suspend fun send(c: Context, kinds: Set<SyncKind>, check: Boolean) {

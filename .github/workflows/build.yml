@@ -2,8 +2,14 @@ name: Build APK
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
+
+# On other branches a new push takes the place of the build that's still going. On main and for releases every commit gets its own APK, and none waits for another.
+concurrency:
+  group: build-${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build:
@@ -14,6 +20,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      # Installs Gradle and keeps ~/.gradle/caches and ~/.gradle/wrapper between runs, under a key made from the build files: libraries, compiled build scripts, and
+      # the build cache with every step's result. Only main saves it, and every branch starts from it.
       - uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '9.8.0'
@@ -28,9 +36,6 @@ jobs:
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           (set +o pipefail; yes 2>/dev/null | "$sdk" --licenses > /dev/null)
           "$sdk" --install 'platforms;android-37.0' 'build-tools;36.0.0' > /dev/null
-      # The wrapper jar is a binary and isn't committed, so create it here
-      - run: gradle wrapper --gradle-version 9.8.0
-
       # See SIGNING.md. Your own KEYSTORE_BASE64 wins, then the locked key in app/fitdash.jks, then a throwaway key.
       - name: Choose signing key
         env:
@@ -53,9 +58,12 @@ jobs:
             echo "Signed with a throwaway key. See SIGNING.md." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # Library downloads are sometimes rate-limited, so wait and try once more before giving up
+      # One pass over all unit tests, side by side with the APK. A library server that turns the build away for a moment gets a second try. A failing test doesn't.
       - name: Test and build
-        run: ./gradlew testDebugUnitTest assembleDebug --stacktrace || (sleep 90 && ./gradlew testDebugUnitTest assembleDebug --stacktrace)
+        run: |
+          build() { gradle testDebugUnitTest assembleDebug --build-cache --parallel --stacktrace 2>&1 | tee build.log; }
+          set -o pipefail
+          build || { grep -qE "Could not (GET|HEAD|resolve|download)|status code (403|429|5..)" build.log && sleep 60 && build; }
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.SIGNING_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'fitdash' }}
@@ -70,16 +78,18 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-  # Tries the APK above on an emulator. It never holds up or fails the build: app-debug can be downloaded as soon as `build` is done.
+  # Tries the APK above on emulators, which takes a quarter of an hour. It never holds up or fails the build: app-debug can be downloaded as soon as `build` is done.
+  # It runs when you start this workflow yourself, for release tags, and for a push with [emulator] in its commit message. Everyday pushes end with the APK.
   check:
     needs: build
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || contains(github.event.head_commit.message, '[emulator]')
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        part: [app, looks, glass, food, meals, data, setup]
+        part: [app, looks, glass, food, meals, data, scan, setup]
         api: [34]
         # The timer lives by Android's rules for background work, and those change with every version
         include:

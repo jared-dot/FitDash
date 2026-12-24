@@ -9,6 +9,7 @@
         <domain includeSubdomains="true">groq.com</domain>
         <domain includeSubdomains="true">openfoodfacts.org</domain>
         <domain includeSubdomains="true">nal.usda.gov</domain>
+        <domain includeSubdomains="true">upcitemdb.com</domain>
         <domain includeSubdomains="true">fatsecret.com</domain>
         <domain includeSubdomains="true">github.com</domain>
         <domain includeSubdomains="true">githubusercontent.com</domain>

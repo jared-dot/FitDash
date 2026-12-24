@@ -12,8 +12,9 @@ android {
         applicationId = "com.example.fitdash"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "1.0.0"
+        // Above 20, which is the DEXA build 1.0.1, so this installs over either of them
+        versionCode = 21
+        versionName = "1.0.2"
         // Phones have been ARM for years, and x86_64 is for the emulator. Leaving out 32-bit Intel keeps the scanner from adding more than it has to.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
@@ -25,6 +26,11 @@ android {
             keyPassword = System.getenv("KEY_PASSWORD")
         }
     }
+    // There's one kind of build, and it's the one on your phone. Android runs a debuggable app without most of its optimizations, which shows in every animation.
+    buildTypes { getByName("debug") { isDebuggable = false } }
+    // Both belong to builds for the Play Store and would only take time here
+    lint { checkReleaseBuilds = false }
+    dependenciesInfo { includeInApk = false; includeInBundle = false }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -63,6 +69,8 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.2")
     implementation("androidx.camera:camera-view:1.4.2")
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    // Reads Nutrition Facts labels, with its model in the app as well. Only the Latin letters.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     // The type CameraX answers with when the light is switched. The compiler has to know it.
     compileOnly("com.google.guava:guava:31.1-android")
     testImplementation("junit:junit:4.13.2")

@@ -49,6 +49,8 @@ private val LocalWhole = staticCompositionLocalOf<HazeState?> { null }
 private val LocalInPanel = staticCompositionLocalOf { false }
 /** The page as the buttons above it see it through their glass. Null for what's part of the page. */
 private val LocalUnder = staticCompositionLocalOf<HazeState?> { null }
+/** The bar at the bottom of the glass template, which stays while the pages under it change. Null in the others, where it's part of the page. */
+private val LocalDockHost = staticCompositionLocalOf<DockHost?> { null }
 /** Whether the bar at the bottom is there to lead home. */
 val LocalDocked = staticCompositionLocalOf { false }
 
@@ -147,7 +149,25 @@ fun GlassApp(content: @Composable () -> Unit) {
     // The same boxes in every template, so changing it leaves you where you are
     val whole = rememberHazeState()
     val glass = Look.now.glass
-    CompositionLocalProvider(LocalWhole provides whole.takeIf { glass }) { Box(if (glass) Modifier.hazeSource(whole) else Modifier) { content() } }
+    val page = rememberHazeState()
+    val dock = remember(page) { DockHost(page) }
+    CompositionLocalProvider(LocalWhole provides whole.takeIf { glass }, LocalDockHost provides dock.takeIf { glass }) {
+        Box(if (glass) Modifier.hazeSource(whole) else Modifier) {
+            content()
+            if (glass) Box(Modifier.matchParentSize(), contentAlignment = Alignment.BottomCenter) { DockOver(dock) }
+        }
+    }
+}
+
+/** The bar, on a page that fades out under it and around the phone's own line for going home. */
+@Composable
+private fun DockOver(dock: DockHost) {
+    if (!dock.shown) return
+    val p = Look.now
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+        Spacer(Modifier.matchParentSize().background(Brush.verticalGradient(0.45f to p.bg.copy(alpha = 0f), 0.85f to p.bg.copy(alpha = 0.72f), 1f to p.bg.copy(alpha = 0.9f))))
+        CompositionLocalProvider(LocalUnder provides dock.page) { GlassDock(dock.tab, dock.page) { tab, again -> dock.go(tab, again) } }
+    }
 }
 
 /** For what's inside a dialog, which lies on the dialog's own glass. */
@@ -156,7 +176,7 @@ fun OnPanel(content: @Composable () -> Unit) = CompositionLocalProvider(LocalInP
 
 // ---- Pages ----
 
-/** The bar at the bottom, in every template but the signature one. There the dashboard's cards have the buttons instead. */
+/** The bar at the bottom, in every template but the signature one. There the buttons on the dashboard's cards lead everywhere. */
 enum class Tab(val label: String, val icon: Ico, val screen: String) {
     HOME("Home", Ico.Home, "home"), FOOD("Food", Ico.Fork, "food"), WORKOUTS("Workouts", Ico.Dumbbell, "log"), PROGRESS("Progress", Ico.Trend, "progress"), COACH("Coach", Ico.Spark, "coach")
 }
@@ -206,7 +226,15 @@ fun Page(bar: (@Composable ColumnScope.() -> Unit)?, tab: Tab? = null, main: Boo
         }
         return
     }
-    val page = rememberHazeState()
+    val host = LocalDockHost.current
+    val page = host?.page ?: rememberHazeState()
+    if (host != null) {
+        val me = remember { Any() }
+        val go = LocalGoTo.current
+        SideEffect { host.show(me, dock, tab, go) }
+        DisposableEffect(me) { onDispose { host.leave(me) } }
+    }
+    val under = if (dock) dockRoom(tab) else 0.dp
     SubcomposeLayout(Modifier.fillMaxSize()) { c ->
         val loose = c.copy(minWidth = 0, minHeight = 0)
         val top = subcompose("bar") {
@@ -219,14 +247,7 @@ fun Page(bar: (@Composable ColumnScope.() -> Unit)?, tab: Tab? = null, main: Boo
                 }
             }
         }.map { it.measure(loose) }
-        val bottom = if (!dock) emptyList() else subcompose("dock") {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-                // The same around the phone's own line for going home
-                Spacer(Modifier.matchParentSize().background(Brush.verticalGradient(0.45f to p.bg.copy(alpha = 0f), 0.85f to p.bg.copy(alpha = 0.72f), 1f to p.bg.copy(alpha = 0.9f))))
-                CompositionLocalProvider(LocalUnder provides page) { GlassDock(tab, page) }
-            }
-        }.map { it.measure(loose) }
-        val pad = PagePad((top.maxOfOrNull { it.height } ?: 0).toDp() + if (bar == null) (-6).dp else 0.dp, (bottom.maxOfOrNull { it.height } ?: 0).toDp())
+        val pad = PagePad((top.maxOfOrNull { it.height } ?: 0).toDp() + if (bar == null) (-6).dp else 0.dp, under)
         val body = subcompose("page") {
             CompositionLocalProvider(LocalPagePad provides pad) {
                 Box(Modifier.fillMaxSize().hazeSource(page).backdrop()) {
@@ -237,7 +258,6 @@ fun Page(bar: (@Composable ColumnScope.() -> Unit)?, tab: Tab? = null, main: Boo
         layout(c.maxWidth, c.maxHeight) {
             body.forEach { it.place(0, 0) }
             top.forEach { it.place(0, 0) }
-            bottom.forEach { it.place((c.maxWidth - it.width) / 2, c.maxHeight - it.height) }
         }
     }
 }

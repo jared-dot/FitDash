@@ -14,6 +14,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import java.time.LocalDate
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -118,6 +119,51 @@ class StoredFoodTest {
             now.close()
         }
         app.deleteDatabase("old.db")
+    }
+
+    /** Those builds keep scans in pounds and call that version 10. Installed over one of them, 1.0.0 couldn't open the data: the sync failed first, and then the app closed. */
+    @Test fun `data from a DEXA build opens, with its scans and everything else`() {
+        app.deleteDatabase("dexa.db")
+        openDatabase(app, "dexa.db").run { runBlocking { food().log(listOf(entryOf(rice, 280.0, FoodUnit.GRAM, day, Meal.Lunch, 5))) }; close() }
+        val path = app.getDatabasePath("dexa.db").path
+        android.database.sqlite.SQLiteDatabase.openDatabase(path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use { old ->
+            old.execSQL("DROP TABLE BodyScan")
+            old.execSQL("CREATE TABLE `BodyScan` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `date` TEXT NOT NULL, `totalWeightLbs` REAL, `leanSoftTissueLbs` REAL, `fatLbs` REAL, `boneLbs` REAL, `notes` TEXT NOT NULL, `oldFatPercent` REAL)")
+            old.execSQL("INSERT INTO BodyScan VALUES (3, '2026-10-10', 152.6, 105.4, 42.4, 4.9, 'Rexall', NULL)")
+            old.version = 10
+        }
+        val now = openDatabase(app, "dexa.db")
+        val scan = runBlocking { now.sets().scanSnapshot() }.single()
+        assertEquals(listOf("2026-10-10", 152.6, 27.8, 105.4, "Rexall"), listOf(scan.date, scan.weight, tenth(scan.fat), scan.lean, scan.notes))
+        assertEquals("Cooked White Rice", runBlocking { now.food().entries(day).first() }.single().name)
+        now.close()
+        android.database.sqlite.SQLiteDatabase.openDatabase(path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { raw ->
+            assertEquals(9, raw.version)
+            // Bone and the exact pounds wait here for the next DEXA build
+            raw.rawQuery("SELECT boneLbs FROM BodyScanInPounds WHERE id = 3", null).use { q -> assertTrue(q.moveToFirst()); assertEquals(4.9, q.getDouble(0), 0.0) }
+        }
+        app.deleteDatabase("dexa.db")
+    }
+
+    @Test fun `data from a version that doesn't exist yet is left alone`() {
+        app.deleteDatabase("workouts.db"); assertFalse("a new phone", madeByNewer(app))
+        for ((version, newer) in listOf(9 to false, 10 to false, 11 to true)) {
+            app.openOrCreateDatabase("workouts.db", Context.MODE_PRIVATE, null).use { it.version = version }
+            assertEquals("version $version", newer, madeByNewer(app))
+        }
+        app.deleteDatabase("workouts.db")
+    }
+
+    @Test fun `trouble in the background ends that job and nothing else`() {
+        var closed: Throwable? = null
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> closed = e }
+        try {
+            val scope = backgroundScope(kotlinx.coroutines.Dispatchers.Default)
+            var after = false
+            runBlocking { scope.launch { error("A migration from 10 to 9 was required but not found.") }.join(); scope.launch { throw NoSuchMethodError("insertRecords") }.join(); scope.launch { after = true }.join() }
+            assertNull("this is what closes an app", closed); assertTrue("the next job still runs", after)
+        } finally { Thread.setDefaultUncaughtExceptionHandler(before) }
     }
 
     @Test fun `photos last for the day`() {

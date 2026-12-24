@@ -5,9 +5,8 @@ import android.content.SharedPreferences
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.IOException
@@ -314,7 +313,7 @@ role: SECONDARY if the name itself says back-off, light, volume or accessory, PR
  * If Android cuts the request off in the background, or closes the app, it is sent again on return.
  */
 object CoachJob {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = backgroundScope(Dispatchers.Main)
     /** The mode being analyzed, or null. */
     var running by mutableStateOf<Mode?>(null)
         private set
@@ -364,6 +363,10 @@ object CoachJob {
                     if (!interrupted) { error = mode to e.message.orEmpty(); forget(p); break }
                     // Still away: onOpen picks it up. Already back: send it again.
                     if (!visible) break
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    error = mode to unexpected(e); forget(p); break
                 }
             }
             running = null

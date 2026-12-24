@@ -15,11 +15,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import java.time.LocalDate
 import java.time.LocalTime
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-private const val LOADING = "Loading health data"
 
 class MainActivity : ComponentActivity() {
     private var resumes by mutableIntStateOf(0)
@@ -43,6 +40,7 @@ class MainActivity : ComponentActivity() {
         if (RestTimer.running || RestTimer.paused) RestService.sync(this)
         if (savedInstanceState == null) readCard(intent)
         Widgets.schedule(this)
+        if (madeByNewer(this)) { setContent { AppTheme { NewerData() } }; return }
         val dao = database(applicationContext).sets()
         val allSets = dao.all()
         val allBody = dao.body()
@@ -76,7 +74,7 @@ class MainActivity : ComponentActivity() {
                 // Primary or secondary follows from each workout's order, so any change to a workout or a mapping settles it again
                 val movements = remember(mappings) { Movements(me.mapping) }
                 val sets = remember(stored, movements) { assignRoles(stored, movements) }
-                LaunchedEffect(stored, mappings) { if (mappings != null) saveRoles(dao, stored, sets) }
+                LaunchedEffect(stored, mappings) { if (mappings != null) attempt { saveRoles(dao, stored, sets) } }
                 val body = remember(raw, scans) { timeline(raw, scans) }
                 val t = remember(edits, body) { targets(p, body.lastOrNull { it.weight != null }?.weight) }
                 val live = remember(edits) { p.getBoolean("live", false) }
@@ -88,51 +86,31 @@ class MainActivity : ComponentActivity() {
                 // Keeps the bedtime reminder in step with the settings
                 LaunchedEffect(edits) { Bedtime.schedule(applicationContext) }
                 val mock = remember(edits) { p.getInt("mock", 0) }
-                var liveDay by remember { mutableStateOf(Day()) }
-                var note by remember { mutableStateOf<String?>(LOADING) }
+                var health by remember { mutableStateOf(HealthNow()) }
                 val insights = CoachJob.insights
                 var syncs by remember { mutableIntStateOf(0) }
                 var asked by remember { mutableStateOf(false) }
-                var syncedAt by remember { mutableLongStateOf(0L) }
-                var syncFailed by remember { mutableStateOf(false) }
                 // Reads on opening, on coming back to the app or the dashboard, on request, and every 2 minutes
-                var bodySync by remember { mutableStateOf<BodySync?>(null) }
-                LaunchedEffect(screen, resumes, live, syncs, cardio) {
+                val atHome = screen == "home"
+                LaunchedEffect(atHome, resumes, live, syncs, cardio) {
                     if (!live) {
                         if (asked) { delay(500); asked = false; toast(this@MainActivity, "Mock data is on. Turn on live data in Settings.") }
                         return@LaunchedEffect
                     }
+                    // Going to another tab isn't a reason to read again. What's there is at most 2 minutes old.
+                    if (!atHome && !asked) delay((health.syncedAt + 120_000 - System.currentTimeMillis()).coerceIn(0L, 120_000L))
                     var opened = false
                     while (true) {
-                        try {
-                            if (Health.granted(applicationContext).isEmpty()) {
-                                liveDay = Day(); note = "Connect Health Connect in Settings"
-                                HealthCache.clear(applicationContext)
-                                bodySync = null
-                            } else {
-                                // Always asks Health Connect again. A pull or the refresh button also drops what's remembered of older days
-                                liveDay = Health.sync(applicationContext, if (asked) "Refresh" else if (opened) "Timer" else "Opened", fresh = asked)
-                                opened = true
-                                note = null
-                                val (readings, found) = Health.readBody(applicationContext)
-                                bodySync = found
-                                val fresh = bodyUpdates(readings, dao.bodySnapshot())
-                                if (fresh.isNotEmpty()) dao.saveBody(fresh)
-                                syncedAt = System.currentTimeMillis()
-                            }
-                            syncFailed = false
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            syncFailed = true
-                            if (note != null) { liveDay = Day(); note = "Couldn't read Health Connect" }
-                        }
+                        // Always asks Health Connect again. A pull or the refresh button also drops what's remembered of older days. A read that fails is a banner, and never a crash.
+                        val (why, fresh) = (if (asked) "Refresh" else if (opened) "Timer" else "Opened") to asked
+                        health = health.next { Health.readAll(applicationContext, why, fresh) }
+                        opened = opened || health.note == null
                         // Long enough for the indicator to be seen and to settle
                         if (asked) { delay(500); asked = false }
                         delay(120_000)
                     }
                 }
-                val reported = if (live) liveDay else samples[mock.mod(samples.size)].let { if (cardio) it else it.copy(activities = emptyList()) }
+                val reported = if (live) health.day else samples[mock.mod(samples.size)].let { if (cardio) it else it.copy(activities = emptyList()) }
                 val details by myDetails.collectAsState(emptyList())
                 // What the coach gets to see of today, item by item
                 val iso = LocalDate.now().toString()
@@ -145,14 +123,14 @@ class MainActivity : ComponentActivity() {
                 // The coach's label counts for the day it was made. After that the app's own score takes over.
                 val coached = insights.values.filter { it.date == LocalDate.now().toString() && it.live == live }.maxByOrNull { it.at }
                 val label = coached?.status ?: status(day, t, if (live) LocalTime.now().hour else 22)
-                val problem = note
+                val problem = health.note
                 val shown = when {
                     !live -> "$label (mock data)" to statusColor(label)
                     problem != null -> problem to statusColor("")
                     else -> label to statusColor(label)
                 }
                 // Workouts, settings and synced data all end up on the widgets
-                LaunchedEffect(sets, body, edits, liveDay, syncedAt, food) { Widgets.refresh(applicationContext) }
+                LaunchedEffect(sets, body, edits, health, food) { Widgets.refresh(applicationContext) }
                 // Meals and workouts go to Health Connect shortly after they change. The repeat catches a workout ending.
                 LaunchedEffect(stored, food, details, edits, resumes) { delay(1500); while (true) { HealthSync.push(applicationContext); delay(300_000) } }
                 // The guide opens once, for new users. Until that's known, only the background shows.
@@ -188,14 +166,14 @@ class MainActivity : ComponentActivity() {
                 if (screen != "home") BackHandler { screen = "home" }
                 CompositionLocalProvider(LocalGoTo provides { tab, again -> if (again) Again.taps++ else screen = tab.screen }) { when (screen) {
                     "log" -> LogScreen(dao, sets, t, movements, home)
-                    "body" -> BodyScreen(dao, raw, me, bodySync.takeIf { live }, t, changed) { screen = bodyFrom }
+                    "body" -> BodyScreen(dao, raw, me, health.body.takeIf { live }, t, changed) { screen = bodyFrom }
                     "food" -> NutritionScreen(reported, t, live, aiReady, home)
-                    "progress" -> ProgressScreen(dao, sets, raw, body, food, me, t, day, live, syncedAt, openBody, home)
+                    "progress" -> ProgressScreen(dao, sets, raw, body, food, me, t, day, live, health.syncedAt, openBody, home)
                     "coach" -> CoachScreen(desk, home)
                     "settings" -> SettingsScreen(dao, sets, raw, me, t, resumes, settingsPage, changed, { settingsPage = SettingsPage.MAIN; screen = "import" }, { scope.launch { setup.begin() } }, home)
                     "import" -> ImportScreen { screen = "settings" }
-                    else -> DashboardScreen(dao, name, sets, body, me, bodySync.takeIf { live }, day, t, shown, cardio, desk,
-                        Sync(live, asked, syncedAt, syncFailed) { asked = true; syncs++ }, changed, card, { wantedCard = null }, Go({ screen = "log" }, openBody, settings, { screen = "food" }))
+                    else -> DashboardScreen(dao, name, sets, body, me, health.body.takeIf { live }, day, t, shown, cardio, desk,
+                        Sync(live, asked, health.syncedAt, health.trouble) { asked = true; syncs++ }, changed, card, { wantedCard = null }, Go({ screen = "log" }, openBody, settings, { screen = "food" }))
                 } }
             }
         }

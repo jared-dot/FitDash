@@ -11,10 +11,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -245,7 +243,7 @@ object MealPhoto {
 
 /** Asks the AI you've set up about a photo, apart from any screen, so leaving the app for a moment doesn't lose the answer. */
 object MealScan {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = backgroundScope(Dispatchers.Main)
     private var job: Job? = null
     var running by mutableStateOf(false)
         private set
@@ -272,6 +270,8 @@ object MealScan {
                 throw e
             } catch (e: IOException) {
                 error = e.message ?: "Something went wrong. Try again."
+            } catch (e: Exception) {
+                error = unexpected(e)
             } finally {
                 running = false
             }

@@ -3,10 +3,12 @@ package com.example.fitdash
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Which food databases to search, their keys, and how each one is doing. */
 @Composable
@@ -21,10 +23,31 @@ fun FoodSourceSettings(aiReady: Boolean, changed: () -> Unit) {
     Text("Foods you've logged are saved on this phone and always searched first. These are searched after that.", color = Muted, fontSize = 13.sp)
     SourceRow("Open Food Facts", "Packaged foods and barcodes. Free, no key needed.", FoodSource.OFF, state(FoodSource.OFF)) { tick++; changed() }
     Rule()
-    SourceRow("USDA FoodData Central", "Whole and cooked foods. Needs a free key.", FoodSource.USDA, state(FoodSource.USDA)) { tick++; changed() }
+    SourceRow("Product names from UPCitemdb", "Fills in the name and brand when a barcode has no nutrition anywhere. Free, no key needed.", UpcItemDb.namesOn(context)) { UpcItemDb.setNamesOn(context, it); changed() }
+    Rule()
+    SourceRow("USDA FoodData Central", "Whole, cooked and branded foods, and barcodes. Works right away.", FoodSource.USDA, state(FoodSource.USDA)) { tick++; changed() }
     if (sourceOn(context, FoodSource.USDA)) {
-        KeyEntry("usda", "USDA API key") { tick++ }
-        Text("Get one by email at fdc.nal.usda.gov/api-key-signup. It allows 1,000 searches an hour.", color = Muted, fontSize = 13.sp)
+        val usda = remember { FoodSources.usda(context) }
+        val scope = rememberCoroutineScope()
+        var checking by remember { mutableStateOf(false) }
+        var checked by remember { mutableStateOf<SourceState?>(null) }
+        KeyEntry("usda", "USDA API key, optional") { checked = null; tick++ }
+        val now = state(FoodSource.USDA)
+        val own = usda.hasKey
+        val (line, color) = when {
+            now == SourceState.Rejected -> "USDA doesn't accept this key. Copy it again from the email, or clear it to go on with the shared one." to Orange
+            now == SourceState.RateLimited && !own -> "The shared demo key is used up for now. A free key of your own fixes that." to Gold
+            now == SourceState.RateLimited -> "Your key has reached its 1,000 searches an hour. It opens again by itself." to Gold
+            checked != null && checked != SourceState.Ready -> "USDA couldn't be reached. Check your connection." to Orange
+            checked == SourceState.Ready -> (if (own) "Your key works." else "The shared demo key works.") to Green
+            own -> "Using your own key, good for 1,000 searches an hour." to Muted
+            else -> "Using USDA's shared demo key, for about 30 searches an hour and 50 a day. Your own is free, by email from fdc.nal.usda.gov/api-key-signup, and allows 1,000 an hour." to Muted
+        }
+        Text(line, color = color, fontSize = 13.sp)
+        QuietButton(if (checking) "Checking…" else "Check USDA", Modifier.fillMaxWidth(), enabled = !checking, icon = Ico.Refresh) {
+            checking = true
+            scope.launch { checked = usda.check(); checking = false; tick++ }
+        }
     }
     Rule()
     SourceRow("FatSecret", "Restaurant and branded foods. Needs your own free developer account.", FoodSource.FATSECRET, state(FoodSource.FATSECRET)) { tick++; changed() }
@@ -37,7 +60,14 @@ fun FoodSourceSettings(aiReady: Boolean, changed: () -> Unit) {
     Rule()
     SourceRow("AI estimates", "For dishes no database has. Uses the same AI Provider as the coach, and only when you tap it.", FoodSource.GEMINI,
         if (!sourceOn(context, FoodSource.GEMINI)) SourceState.Off else if (aiReady) SourceState.Ready else SourceState.KeyMissing) { tick++; changed() }
-    Text("Keys are encrypted on this phone and left out of backups. What you type in the search goes to the databases that are on. Open Food Facts data is under the Open Database License.", color = Muted, fontSize = 13.sp)
+    Text("Keys are encrypted on this phone and left out of backups. What you type in the search, and the numbers of barcodes, go to the databases that are on. Labels are read on this phone. Open Food Facts data is under the Open Database License.", color = Muted, fontSize = 13.sp)
+}
+
+/** One without a state of its own, because it only helps out. */
+@Composable
+private fun SourceRow(name: String, detail: String, start: Boolean, change: (Boolean) -> Unit) {
+    var on by remember { mutableStateOf(start) }
+    ToggleRow(name, detail, on) { on = it; change(it) }
 }
 
 @Composable

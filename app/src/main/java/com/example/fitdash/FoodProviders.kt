@@ -5,6 +5,8 @@ import android.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,8 +22,8 @@ import kotlin.coroutines.resumeWithException
 
 class HttpAnswer(val code: Int, val text: String, val retryAfterMs: Long?)
 
-/** One request. Cancelling closes the connection, so an abandoned search doesn't keep running. */
-suspend fun http(url: String, headers: Map<String, String> = emptyMap(), form: String? = null): HttpAnswer = suspendCancellableCoroutine { cont ->
+/** One request, with a `form` or a `json` body if there is one. Cancelling closes the connection, so an abandoned search doesn't keep running. */
+suspend fun http(url: String, headers: Map<String, String> = emptyMap(), form: String? = null, json: String? = null): HttpAnswer = suspendCancellableCoroutine { cont ->
     val c = URL(url).openConnection() as HttpURLConnection
     cont.invokeOnCancellation { Dispatchers.IO.asExecutor().execute { runCatching { c.disconnect() } } }
     Dispatchers.IO.asExecutor().execute {
@@ -29,11 +31,11 @@ suspend fun http(url: String, headers: Map<String, String> = emptyMap(), form: S
             c.connectTimeout = 6_000
             c.readTimeout = 9_000
             headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
-            if (form != null) {
+            (form ?: json)?.let { body ->
                 c.requestMethod = "POST"
                 c.doOutput = true
-                c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-                c.outputStream.use { it.write(form.toByteArray()) }
+                c.setRequestProperty("Content-Type", if (form != null) "application/x-www-form-urlencoded" else "application/json")
+                c.outputStream.use { it.write(body.toByteArray()) }
             }
             val code = c.responseCode
             val text = (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
@@ -65,24 +67,38 @@ private const val KJ = 4.184
 
 // ---- Reading each answer ----
 
+private fun offName(o: JSONObject): String? = listOf("product_name_en", "product_name", "product_name_fr", "generic_name").firstNotNullOfOrNull { k -> o.optString(k).takeIf { it.isNotBlank() && it != "null" } }?.let { calm(it) }
+
+/** Search sends a list such as ["xx:Chobani"], and lookups send "Ferrero, Nutella". */
+private fun offBrand(o: JSONObject): String = (o.optJSONArray("brands")?.optString(0) ?: o.optString("brands").substringBefore(",")).takeIf { it != "null" }.orEmpty().replace(Regex("^[a-z]{2}:"), "").trim()
+    .let { b -> if (b.any { it.isUpperCase() }) b else b.replace('-', ' ').split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } } }
+
 /** A product from Open Food Facts, from either its search or its barcode lookup. */
 fun offFood(o: JSONObject): FoodItem? {
-    val name = listOf("product_name_en", "product_name").firstNotNullOfOrNull { k -> o.optString(k).takeIf { it.isNotBlank() && it != "null" } } ?: return null
+    val name = offName(o) ?: return null
     val n = o.optJSONObject("nutriments") ?: return null
     val kcal = n.number("energy-kcal_100g") ?: n.number("energy-kj_100g")?.div(KJ) ?: n.number("energy_100g")?.div(KJ) ?: return null
     val protein = n.number("proteins_100g"); val carbs = n.number("carbohydrates_100g"); val fat = n.number("fat_100g")
     if (!possible(kcal, protein, carbs, fat)) return null
-    // Search sends a list such as ["xx:Chobani"], and lookups send "Ferrero, Nutella"
-    val brand = (o.optJSONArray("brands")?.optString(0) ?: o.optString("brands").substringBefore(",")).takeIf { it != "null" }.orEmpty().replace(Regex("^[a-z]{2}:"), "").trim()
-        .let { b -> if (b.any { it.isUpperCase() }) b else b.replace('-', ' ').split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } } }
     val code = o.optString("code").takeIf { it.isNotBlank() }
-    return FoodItem(name = calm(name), brand = brand, barcode = code, source = FoodSource.OFF, sourceId = code.orEmpty(), kcal = kcal, protein = protein, carbs = carbs, fat = fat,
+    return FoodItem(name = name, brand = offBrand(o), barcode = code, source = FoodSource.OFF, sourceId = code.orEmpty(), kcal = kcal, protein = protein, carbs = carbs, fat = fat,
         servingGrams = o.number("serving_quantity")?.takeIf { it in 0.5..3000.0 }, servingText = o.optString("serving_size").takeIf { it != "null" }.orEmpty().trim().replace(Regex("(\\d)\\.0+(?=\\D|$)"), "$1"),
         ml = "ml" in listOf(o.optString("serving_quantity_unit"), o.optString("product_quantity_unit")).map { it.lowercase() })
 }
 
 fun offSearch(text: String): List<FoodItem> = json(text).optJSONArray("hits")?.objects().orEmpty().mapNotNull { offFood(it) }
-fun offProduct(text: String): FoodItem? = json(text).takeIf { it.optInt("status") == 1 }?.optJSONObject("product")?.let { offFood(it) }
+/** Null when nobody has added the product. Many are only half filled in, and then there's a name but no food. */
+fun offProduct(text: String): Product? = json(text).takeIf { it.optInt("status") == 1 }?.optJSONObject("product")?.let { o ->
+    offFood(o)?.let { Product(it.name, it.brand, it) } ?: offName(o)?.let { Product(it, offBrand(o), null) } }
+
+/** What UPCitemdb calls a product. It lists what shops sell, without any nutrition. The brand is taken off the front of the title, where shops like to repeat it. */
+fun upcProduct(text: String): Product? {
+    val o = json(text).optJSONArray("items")?.optJSONObject(0) ?: return null
+    val brand = calm(o.optString("brand").takeIf { it != "null" }.orEmpty())
+    val title = calm(o.optString("title").takeIf { it != "null" }.orEmpty())
+    val name = if (brand.isNotEmpty() && title.startsWith(brand, ignoreCase = true)) title.drop(brand.length).trim(' ', '-', ',', ':').ifEmpty { title } else title
+    return if (name.isEmpty()) null else Product(name.take(80).trim(), brand, null)
+}
 
 /** USDA search results. Its nutrients are always per 100 g, branded foods included. */
 fun usdaSearch(text: String): List<FoodItem> = json(text).optJSONArray("foods")?.objects().orEmpty().mapNotNull { f ->
@@ -146,14 +162,17 @@ fun signedQuery(url: String, params: Map<String, String>, key: String, secret: S
 /** On unless switched off in Settings. */
 fun sourceOn(c: Context, s: FoodSource) = prefs(c).getBoolean("food_${s.name.lowercase()}", true)
 
+private const val AN_HOUR = 3_600_000L
+private val whoAsks get() = "FitDash - Android - Version ${BuildConfig.VERSION_NAME} (https://github.com/jared-dot/FitDash)"
+
 /** Free and without a key, run by volunteers. It allows about 10 searches a minute and none per keystroke, so this waits longer and stops at 8. */
 class OpenFoodFacts(private val c: Context) : FoodSearchProvider {
     override val source = FoodSource.OFF
     override val pauseMs = 900L
     override val shortest = 3
     private val searches = CallLimit(8, 60_000)
-    private val lookups = CallLimit(12, 60_000)
-    private val headers = mapOf("User-Agent" to "FitDash - Android - Version ${BuildConfig.VERSION_NAME} (https://github.com/jared-dot/FitDash)", "Accept" to "application/json")
+    private val lookups = CallLimit(14, 60_000)
+    private val headers = mapOf("User-Agent" to whoAsks, "Accept" to "application/json")
     private val fields = "code,product_name,product_name_en,brands,nutriments,serving_size,serving_quantity,serving_quantity_unit,product_quantity_unit"
 
     override fun state() = if (!sourceOn(c, source)) SourceState.Off else if (!searches.open()) SourceState.RateLimited else SourceState.Ready
@@ -168,39 +187,94 @@ class OpenFoodFacts(private val c: Context) : FoodSearchProvider {
         if (a.code != 200) throw SourceProblem(SourceState.Failed)
         return offSearch(a.text)
     }
-    override suspend fun barcode(code: String): FoodItem? {
-        val a = get("https://world.openfoodfacts.org/api/v2/product/${code.filter { it.isDigit() }}?fields=$fields", lookups)
-        // Unknown codes come back as 200 or 404, with status 0 either way
-        if (a.code != 200 && a.code != 404) throw SourceProblem(SourceState.Failed)
-        return offProduct(a.text)
+
+    /** Canada's site first and then the world's, until one has the nutrition. A name without numbers is kept in case neither does. */
+    override suspend fun product(code: String): Product? {
+        var named: Product? = null
+        var answered = false
+        var problem: SourceProblem? = null
+        for (site in listOf("ca", "world")) try {
+            val a = get("https://$site.openfoodfacts.org/api/v2/product/${paddedCode(code)}?fields=$fields,product_name_fr,generic_name", lookups)
+            // Unknown codes come back as 200 or 404, with status 0 either way
+            if (a.code != 200 && a.code != 404) throw SourceProblem(SourceState.Failed)
+            val p = offProduct(a.text)
+            answered = true
+            if (p?.food != null) return p
+            named = named ?: p
+        } catch (e: SourceProblem) { problem = e }
+        // They share one database, so either of them answering is as good as both
+        if (!answered) problem?.let { throw it }
+        return named
     }
 }
 
-/** Whole and cooked foods from USDA, with branded ones when there are few. Needs a free key from api.data.gov, good for 1,000 calls an hour. */
+/** What anyone may use without signing up, for 30 calls an hour and 50 a day from one network. */
+const val DEMO_KEY = "DEMO_KEY"
+/** The key to send: yours without the spaces that copying likes to bring along, or else the shared one. */
+fun usdaKey(saved: String): String = saved.filterNot { it.isWhitespace() }.ifEmpty { DEMO_KEY }
+
+/** What a search asks USDA for. As JSON, because that's how it documents a list of kinds. Without `types`, it looks through everything. */
+fun usdaRequest(query: String, types: List<String>, size: Int): String = JSONObject().put("query", query).put("pageSize", size).apply { if (types.isNotEmpty()) put("dataType", JSONArray(types)) }.toString()
+
+/** The entry for a barcode. One product can be in there several times, so the most complete one wins, and then the newest. */
+fun usdaMatch(all: List<FoodItem>, code: String): FoodItem? =
+    all.filter { barcodeKey(it.barcode) == barcodeKey(code) }.sortedWith(compareByDescending<FoodItem> { it.complete }.thenByDescending { it.sourceId.toLongOrNull() ?: 0L }).firstOrNull()
+
+/** Whole, cooked and branded foods from USDA. It works right away with the shared demo key. Your own free one from api.data.gov allows 1,000 calls an hour. */
 class Usda(private val c: Context) : FoodSearchProvider {
     override val source = FoodSource.USDA
-    private val limit = CallLimit(900, 3_600_000)
-    private var rejected: String? = null
-    private val key get() = SecretBox.get(c, "usda")
+    private val own = CallLimit(900, AN_HOUR)
+    private val shared = CallLimit(28, AN_HOUR)
+    @Volatile private var rejected: String? = null
+    private val key get() = usdaKey(SecretBox.get(c, "usda"))
+    private fun limit(key: String) = if (key == DEMO_KEY) shared else own
+    val hasKey get() = key != DEMO_KEY
 
-    override fun state(): SourceState = key.let { if (!sourceOn(c, source)) SourceState.Off else if (it.isBlank()) SourceState.KeyMissing else if (it == rejected) SourceState.Rejected
-        else if (!limit.open()) SourceState.RateLimited else SourceState.Ready }
+    // With so few calls to share, a word has to be finished before it's worth one
+    override val pauseMs get() = if (hasKey) 450L else 1_100L
+    override val shortest get() = if (hasKey) 2 else 3
+    override fun state(): SourceState = key.let { if (!sourceOn(c, source)) SourceState.Off else if (it == rejected) SourceState.Rejected else if (!limit(it).open()) SourceState.RateLimited else SourceState.Ready }
+
     private suspend fun ask(query: String, types: List<String>, size: Int): List<FoodItem> {
-        if (!limit.take()) throw SourceProblem(SourceState.RateLimited)
         val used = key
-        val a = http("https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${enc(used)}&query=${enc(query)}&pageSize=$size&requireAllWords=true" + types.joinToString("") { "&dataType=${enc(it)}" })
+        if (!limit(used).take()) throw SourceProblem(SourceState.RateLimited)
+        val a = http("https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${enc(used)}", mapOf("Accept" to "application/json"), json = usdaRequest(query, types, size))
         when (a.code) {
-            200 -> return usdaSearch(a.text)
-            403 -> { rejected = used; throw SourceProblem(SourceState.Rejected) }
-            429 -> { limit.close(a.retryAfterMs ?: 3_600_000); throw SourceProblem(SourceState.RateLimited) }
+            200 -> { rejected = null; return usdaSearch(a.text) }
+            401, 403 -> { rejected = used; throw SourceProblem(SourceState.Rejected) }
+            429 -> { limit(used).close(a.retryAfterMs ?: AN_HOUR); throw SourceProblem(SourceState.RateLimited) }
             else -> throw SourceProblem(SourceState.Failed)
         }
     }
-    override suspend fun search(query: String): List<FoodItem> {
-        val basics = ask(query, listOf("Foundation", "SR Legacy", "Survey (FNDDS)"), 20)
-        return if (basics.size >= 6) basics else basics + try { ask(query, listOf("Branded"), 15) } catch (e: SourceProblem) { emptyList() }
+
+    /** Basic foods and branded ones are asked for apart, because there are so many brands that they would fill the page. */
+    override suspend fun search(query: String): List<FoodItem> = coroutineScope {
+        val brands = if (hasKey) async { attempt { ask(query, listOf("Branded"), 25) } } else null
+        val basics = closest(query, ask(query, listOf("Foundation", "SR Legacy", "Survey (FNDDS)"), 25))
+        val branded = brands?.await() ?: if (basics.size < 6) attempt { ask(query, listOf("Branded"), 25) } else Result.success(emptyList())
+        basics + closest(query, branded.getOrDefault(emptyList()))
     }
-    override suspend fun barcode(code: String): FoodItem? = ask(code, listOf("Branded"), 5).firstOrNull { barcodeKey(it.barcode) == barcodeKey(code) }
+
+    /** All the ways the number can be written go in one search, which finds any of them. */
+    override suspend fun barcode(code: String): FoodItem? = usdaMatch(ask(codeForms(code).joinToString(" "), emptyList(), 10), code)
+
+    /** One small search, to see whether the key works. */
+    suspend fun check(): SourceState = try { rejected = null; ask("egg", listOf("Foundation"), 1); SourceState.Ready } catch (e: SourceProblem) { e.state }
+}
+
+/** Knows what most barcodes in shops are called, but not what's in them. Free without a key for 100 lookups a day and 6 a minute, so it's only asked when nobody else knows. */
+class UpcItemDb(private val c: Context) {
+    private val limit = CallLimit(6, 60_000)
+    suspend fun product(code: String): Product? {
+        if (!namesOn(c) || !limit.take()) return null
+        val a = http("https://api.upcitemdb.com/prod/trial/lookup?upc=${paddedCode(code)}", mapOf("User-Agent" to whoAsks, "Accept" to "application/json"))
+        if (a.code == 429) limit.close(a.retryAfterMs ?: AN_HOUR)
+        return if (a.code == 200) upcProduct(a.text) else null
+    }
+    companion object {
+        fun namesOn(c: Context) = prefs(c).getBoolean("food_upcitemdb", true)
+        fun setNamesOn(c: Context, on: Boolean) = prefs(c).edit().putBoolean("food_upcitemdb", on).apply()
+    }
 }
 
 /**
@@ -254,7 +328,9 @@ object FoodSources {
     private var repository: FoodSearchRepository? = null
     @Synchronized fun remotes(c: Context): List<FoodSearchProvider> = made ?: c.applicationContext.let { listOf(OpenFoodFacts(it), Usda(it), FatSecret(it)) }.also { made = it }
     @Synchronized fun search(c: Context): FoodSearchRepository = repository ?: c.applicationContext.let { app ->
-        FoodSearchRepository({ q -> findSaved(q, database(app).food().foodsNow()) }, remotes(app)) }.also { repository = it }
+        val names = UpcItemDb(app)
+        FoodSearchRepository({ q -> findSaved(q, database(app).food().foodsNow()) }, remotes(app), names = { names.product(it) }) }.also { repository = it }
+    fun usda(c: Context): Usda = remotes(c).filterIsInstance<Usda>().first()
 }
 
 // ---- Estimates for dishes no database has ----

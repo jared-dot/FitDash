@@ -3,14 +3,14 @@ package com.example.fitdash
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
@@ -23,7 +23,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -36,42 +41,48 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Where the dashboard can take you. */
 class Go(val log: () -> Unit, val body: () -> Unit, val settings: (SettingsPage) -> Unit, val food: () -> Unit)
 
-/** `at` is the time of the last successful read, or 0. */
-class Sync(val live: Boolean, val busy: Boolean, val at: Long, val failed: Boolean, val now: () -> Unit)
+/** `at` is the time of the last successful read, or 0. `trouble` says why the latest one failed, or is null. */
+class Sync(val live: Boolean, val busy: Boolean, val at: Long, val trouble: String?, val now: () -> Unit)
 
 fun ago(then: Long, now: Long): String {
     val minutes = ((now - then) / 60_000).coerceAtLeast(0)
     return if (minutes < 1) "just now" else if (minutes < 60) "$minutes min ago" else "${minutes / 60}h ago"
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<BodyEntry>, me: Me, bodySync: BodySync?, d: Day, t: Targets, status: Pair<String, Color>,
     cardio: Boolean, desk: CoachDesk, sync: Sync, changed: () -> Unit, jump: Int?, landed: () -> Unit, go: Go) {
     val context = LocalContext.current
     val today = LocalDate.now()
-    var open by rememberSaveable { mutableIntStateOf(0) }
-    // With a bar at the bottom, this is a page to read: every card is open and none has a button
-    val glance = !Look.now.signature
+    // With a bar at the bottom, the coach has a tab of its own, and what only leads to other apps is left out
+    val barred = !Look.now.signature
     val s = remember(sets, t, today, me) { strength(sets, t.bw, today, me.mapping, me.female) }
     var standards by remember { mutableStateOf(false) }
     val b = remember(body, t, today) { BodyStats(body, t, today) }
     val minute = rememberMinute()
     val resting = RestTimer.running || RestTimer.paused
     var bedtime by remember { mutableStateOf(false) }
-    fun toggle(i: Int) { open = if (open == i) -1 else i }
-    val spots = remember { List(5) { BringIntoViewRequester() } }
+    val scope = rememberCoroutineScope()
+    val scroll = rememberScrollState()
+    // How far down each card starts, kept up to date as the cards grow and shrink
+    val tops = remember { IntArray(5) }
+    suspend fun show(card: Int) = scroll.animateScrollTo(tops[card], tween(520, easing = FastOutSlowInEasing))
     LaunchedEffect(jump) {
-        if (jump == null) return@LaunchedEffect
-        open = jump
-        // Once the card has finished opening, so all of it can be scrolled to
+        if (jump == null || jump !in tops.indices) return@LaunchedEffect
         delay(450)
-        spots.getOrNull(jump)?.bringIntoView()
+        show(jump)
+        // Opened from a widget, the cards above may still be filling up and push this one down
+        val was = tops[jump]
+        delay(800)
+        if (tops[jump] != was) show(jump)
         landed()
     }
 
@@ -83,41 +94,47 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             PullToRefreshDefaults.Indicator(pull, sync.busy, Modifier.align(Alignment.TopCenter).padding(top = pad.top), containerColor = Raised, color = Accent.takeIf { !Look.now.signature } ?: Ink)
         }) {
     Column(
-        Modifier.fillMaxSize().pageScroll().padding(horizontal = 14.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().pageScroll(scroll).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(headline(name, minute / 60), color = Ink, fontSize = if (Look.now.signature) 25.sp else 30.sp, lineHeight = if (Look.now.signature) TextUnit.Unspecified else 36.sp, fontFamily = TitleFont, fontWeight = Heavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(status.first, color = status.second, fontSize = 16.sp)
-                // Reading `minute` keeps "3 min ago" current
+                // Reading `minute` keeps "3 min ago" current. A sync that failed has its own banner below.
                 if (sync.live) Text(when {
                     sync.busy -> "Syncing…"
-                    sync.failed -> "Sync failed. Pull down to try again."
                     sync.at == 0L -> "Not synced yet"
                     else -> minute.let { "Synced ${ago(sync.at, System.currentTimeMillis())}" }
-                }, color = if (sync.failed) Orange else Muted, fontSize = 13.sp)
+                }, color = Muted, fontSize = 13.sp)
             }
             if (sync.live) LoneBtn(Ico.Refresh, "Sync now", if (sync.busy) Faint else Ink) { if (!sync.busy) sync.now() }
             Spacer(Modifier.width(6.dp))
             OnLight {
                 Avatar(name, 52.dp, Modifier.semantics { contentDescription = "Settings" }.clip(CircleShape).clickable { go.settings(SettingsPage.MAIN) }) }
         }
+        AtAGlance(listOf(
+            Glance("Strength", if (s.ranked) "Level ${s.level}" else "${s.weekSessions}/${t.gym}", s.progress / topTier, Pink, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }),
+            Glance("Steps", "%,d".format(d.steps), d.steps / t.steps.toFloat(), Teal, Glyph.Bolt, stepsFlag(d, t, minute)),
+            Glance("Sleep", if (d.sleepMin > 0) hm(d.sleepMin) else "–", d.sleepMin / t.sleepMin.toFloat(), Violet, Glyph.Eye, sleepFlag(d, t)),
+            Glance("Nutrition", "%,d".format(d.kcal), d.kcal / t.kcal.toFloat(), Gold, Glyph.Flame, nutritionFlag(d, t, minute)),
+            Glance("Weight", b.weight?.let { "%.1f".format(it.value) } ?: "–", b.progress, Blue, Glyph.Scale, weightFlag(b, t.goalWeight)))) { scope.launch { show(it) } }
+        SyncBanner(sync)
         UpdateBanner()
-        if (!glance) CoachCard(desk)
+        if (!barred) CoachCard(desk)
         else desk.insights[Mode.Today]?.takeIf { it.date == today.toString() && it.live == sync.live }?.let { CoachNote(it) }
 
         SectionBar("Fitness")
         StatCard("Strength", "${s.weekSessions}/${t.gym} workouts this week",
             if (s.ranked) "${s.rank} • Level ${s.level}/$topTier" else s.rank,
-            Pink, s.progress, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, open == 0, spots[0], { toggle(0) }, go.log, always = { if (resting) WorkoutWindow(Modifier.padding(top = 14.dp)) }, info = ({ standards = true }).takeIf { !glance }, chip = true, segments = topTier) {
+            Pink, s.progress, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, { tops[0] = it }, go.log, always = { if (resting) WorkoutWindow(Modifier.padding(top = 14.dp)) }, info = { standards = true }, chip = true, segments = topTier) {
             if (!resting) WeekWindow(remember(sets, t, today) { weekStrip(sets, t.gym, today) })
             Text(s.pr, color = Ink, fontSize = 14.sp)
             Text(if (s.ranked) s.basis + if (s.unmapped.isEmpty()) "." else ". ${s.unmapped.size} exercise${if (s.unmapped.size == 1) " isn't" else "s aren't"} matched to a lift yet."
                 else if (s.secondary.isNotEmpty()) "Only secondary sets so far. Your level comes from primary ones. To change a role, tap it in the workout log."
                 else "Your level comes from bench, incline bench, squat, deadlift or RDL, pulldown or row, and overhead press. Log one to get it.", color = Muted, fontSize = 13.sp)
-            if (!glance) QuietButton("Strength Standards", Modifier.fillMaxWidth(), icon = Ico.Trophy) { standards = true }
-            if (!glance) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (!barred) QuietButton("Strength Standards", Modifier.fillMaxWidth(), icon = Ico.Trophy) { standards = true }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MainButton("Open Workout Log", Modifier.weight(1f), onClick = go.log)
                 if (!resting) QuietButton("Rest", icon = Ico.Hourglass) { if (RestTimer.recent) RestTimer.resume() else RestTimer.start(t.restSec, "") }
             }
@@ -125,7 +142,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
         val hit = d.steps >= t.steps
         val streak = if (d.stepStreak == 0) "No streak" else "${d.stepStreak}-day streak"
         StatCard("Steps", "%,d / %,d".format(d.steps, t.steps), if (hit) "$streak, goal hit today" else "$streak, today in progress",
-            Teal, 4f * d.steps / t.steps, Glyph.Bolt, stepsFlag(d, t, minute), open == 1, spots[1], { toggle(1) }) {
+            Teal, 4f * d.steps / t.steps, Glyph.Bolt, stepsFlag(d, t, minute), { tops[1] = it }) {
             WeekDots(d.stepDays.takeLast(7), t.steps)
             if (!hit) Fact("Left today", "%,d".format(t.steps - d.steps) + ", about ${duration(((t.steps - d.steps) / 100).coerceAtLeast(1))} of walking")
             Fact("7-day average", d.avgSteps?.let { "%,d".format(it) } ?: "No data")
@@ -142,13 +159,13 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
                 }
             }
             if (cardio) Activities(d.activities, today)
-            if (!glance) QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
+            if (!barred) QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
         }
         StatCard("Sleep", (if (d.sleepMin > 0) hm(d.sleepMin) else "No sleep recorded") + (d.sleepScore?.let { " • Score $it" } ?: ""),
             if (d.sleepStreak == 0) "No streak" else "${d.sleepStreak}-day streak",
-            Violet, 4f * d.sleepMin / t.sleepMin, Glyph.Eye, sleepFlag(d, t), open == 2, spots[2], { toggle(2) }) {
+            Violet, 4f * d.sleepMin / t.sleepMin, Glyph.Eye, sleepFlag(d, t), { tops[2] = it }) {
             GaugeWindow("Bedtime window", sleepGauge(t.sleepMin, t.bedTarget, t.wakeTarget, minute), Violet)
-            if (!glance) QuietButton(if (t.bedTarget == null) "Set bedtime" else "Bedtime and reminder", Modifier.fillMaxWidth(), icon = Ico.Clock) { bedtime = true }
+            QuietButton(if (t.bedTarget == null) "Set bedtime" else "Bedtime and reminder", Modifier.fillMaxWidth(), icon = Ico.Clock) { bedtime = true }
             if (d.nights.isEmpty()) Fact("Last 7 nights", "No data")
             else {
                 val balance = sleepBalance(d, t.sleepMin)
@@ -163,14 +180,14 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
                 }, if (late != null && late > 30) Orange else Ink)
                 Fact("Average wake time", d.wake?.let { clock(it) } ?: "No data")
             }
-            if (!glance) QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
+            if (!barred) QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
         }
 
         SectionBar("Body & Nutrition")
         val ratio = d.kcal / t.kcal.toFloat()
         val room = t.kcal - d.kcal
         StatCard("Nutrition", "%,d / %,d kcal".format(d.kcal, t.kcal), if (d.logStreak == 0) "No logging streak" else "${d.logStreak}-day logging streak",
-            Gold, 4f * ratio, Glyph.Flame, nutritionFlag(d, t, minute), open == 3, spots[3], { toggle(3) }) {
+            Gold, 4f * ratio, Glyph.Flame, nutritionFlag(d, t, minute), { tops[3] = it }) {
             val pending by remember { database(context).food().draftCount() }.collectAsState(0)
             GaugeWindow("Protein window", proteinGauge(d.protein, t.protein, d.kcal, t.kcal), Gold, goal = GoalProgress(d.protein, t.protein))
             MacroSection(d.protein.toDouble(), d.carbs.toDouble(), d.fat.toDouble(), t, wide = true)
@@ -187,14 +204,14 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             }
             if (pending > 0) Text(if (pending == 1) "1 meal is waiting for an estimate and isn't counted yet." else "$pending meals are waiting for an estimate and aren't counted yet.", color = Gold, fontSize = 13.sp)
             // Last, like the main button of every other card
-            if (!glance) MainButton("Open Food Diary", Modifier.fillMaxWidth(), onClick = go.food)
+            MainButton("Open Food Diary", Modifier.fillMaxWidth(), onClick = go.food)
         }
         val fatLine = b.fat?.let {
             val old = daysBetween(it.date, today) > 14
             "%.1f%% body fat".format(it.value) + if (b.rawFat?.source == DEXA) " (DEXA)" else if (old) " (${dayTitle(it.date)})" else " (estimate)"
         }
         StatCard("Weight", b.weight?.let { "%.1f lbs".format(it.value) + (t.goalWeight?.let { g -> " / ${fmt(g)} lbs" } ?: "") } ?: "No weigh-ins yet",
-            fatLine ?: if (bodySync?.fatAllowed == false) "Body fat isn't allowed yet" else if (bodySync?.weight != null) "No body fat synced" else "No body fat yet", Blue, 4f * b.progress, Glyph.Scale, weightFlag(b, t.goalWeight), open == 4, spots[4], { toggle(4) }, go.body) {
+            fatLine ?: if (bodySync?.fatAllowed == false) "Body fat isn't allowed yet" else if (bodySync?.weight != null) "No body fat synced" else "No body fat yet", Blue, 4f * b.progress, Glyph.Scale, weightFlag(b, t.goalWeight), { tops[4] = it }, go.body) {
             WeightWindow(remember(b) { weightRange(b.weights, today) }, b.change, goalPace(b.average ?: b.weight?.value, b.change, t.goalWeight))
             Fact("7-day average", b.average?.let { "%.1f lbs".format(it) } ?: "No data")
             if (b.weight != null && t.goalWeight != null) Fact("To goal", signed(t.goalWeight - b.weight.value, "lbs"))
@@ -202,10 +219,10 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             me.anchor?.let { Fact("DEXA anchor", "%.1f%%, ${scanAge(it, today)}".format(it.fat)) }
             bodySync?.let { BodySyncLines(it, today) }
             calibrationNote(b.rawFat, t)?.let { Text("$it, your own calibration", color = Muted, fontSize = 13.sp) }
-            if (!glance) MainButton(if (b.weight == null) "Log weight" else "Open Weight & Body Fat", Modifier.fillMaxWidth(), onClick = go.body)
+            MainButton(if (b.weight == null) "Log weight" else "Open Weight & Body Fat", Modifier.fillMaxWidth(), onClick = go.body)
         }
 
-        if (!glance) { SectionBar("Quick launch"); AppLaunchers() }
+        if (!barred) { SectionBar("Quick launch"); AppLaunchers() }
     }
     }
     }
@@ -402,16 +419,56 @@ private fun WeekDots(values: List<Int>, goal: Int) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+/** On the dashboard after a sync that didn't work. The app goes on as usual, with the numbers from before. */
+@Composable
+private fun SyncBanner(sync: Sync) {
+    val why = sync.trouble ?: return
+    Row(Modifier.fillMaxWidth().card().clickable(enabled = !sync.busy, onClickLabel = "Sync again", onClick = sync.now).padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Icon24(Ico.Alert, null, Orange, 20.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Sync failed", color = Orange, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(why + if (sync.at > 0) " These are the last numbers that came through." else "", color = Muted, fontSize = 13.sp)
+        }
+        Text(if (sync.busy) "Trying…" else "Try Again", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** One small tile. `share` is how much of the goal is reached, where 1 is all of it. */
+private class Glance(val title: String, val value: String, val share: Float, val color: Color, val glyph: Glyph, val flag: Flag?)
+
+/** Everything on this page in one row, at the very top. A tap goes down to the card with the rest. */
+@Composable
+private fun AtAGlance(all: List<Glance>, open: (Int) -> Unit) {
+    // Large text needs more room than a fifth of the screen
+    val across = if (LocalDensity.current.fontScale > 1.15f) 3 else all.size
+    Column(Modifier.fillMaxWidth().card().padding(horizontal = 4.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        all.withIndex().chunked(across).forEach { row ->
+            Row(Modifier.fillMaxWidth()) {
+                row.forEach { (i, g) ->
+                    val color = g.flag?.takeUnless { it.calm }?.let { levelColor(it.level, g.color) }
+                    Column(Modifier.weight(1f).clip(SmallShape).clickable(onClickLabel = "Go to ${g.title}", role = Role.Button) { open(i) }.padding(horizontal = 2.dp, vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        SmallRing(g.share, color ?: g.color, g.glyph)
+                        Text(g.value, Modifier.padding(top = 6.dp), color = color ?: Ink, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(g.title, color = Muted, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                repeat(across - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/** A card is always open, and a tap on it does nothing by itself, so only its buttons do something. `placed` is told how far down the page it starts. */
 @Composable
 private fun StatCard(
     title: String, line1: String, line2: String, accent: Color, progress: Float, glyph: Glyph, flag: Flag?,
-    selected: Boolean, spot: BringIntoViewRequester, onTap: () -> Unit, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {}, info: (() -> Unit)? = null, chip: Boolean = false, segments: Int = 4,
+    placed: (Int) -> Unit, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {}, info: (() -> Unit)? = null, chip: Boolean = false, segments: Int = 4,
     detail: @Composable ColumnScope.() -> Unit
 ) {
-    // Only the signature look has cards to open and close
-    val taps = Look.now.signature
-    Column(Modifier.bringIntoViewRequester(spot).fillMaxWidth().card(selected && taps).then(if (taps) Modifier.combinedClickable(onClick = onTap, onDoubleClick = onDoubleTap) else Modifier).padding(horizontal = 18.dp, vertical = if (Look.now.signature) 20.dp else 17.dp)) {
+    // Twice on the card itself opens the page behind it, in the signature look
+    val twice = onDoubleTap?.takeIf { Look.now.signature }
+    Column(Modifier.onGloballyPositioned { placed(it.positionInParent().y.roundToInt()) }.fillMaxWidth().card()
+        .then(if (twice != null) Modifier.pointerInput(Unit) { detectTapGestures(onDoubleTap = { twice() }) } else Modifier).padding(horizontal = 18.dp, vertical = if (Look.now.signature) 20.dp else 17.dp)) {
         val color = if (flag == null) accent else levelColor(flag.level, accent)
         Row(Modifier.heightIn(min = if (Look.now.signature) 96.dp else 60.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -432,9 +489,7 @@ private fun StatCard(
             Box(Modifier.fillMaxWidth((progress / segments).coerceIn(0f, 1f)).fillMaxHeight().background(fillOf(color)))
         }
         always()
-        AnimatedVisibility(selected || !taps) {
-            Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = detail)
-        }
+        Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = detail)
     }
 }
 

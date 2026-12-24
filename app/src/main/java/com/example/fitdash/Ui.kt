@@ -192,7 +192,7 @@ private class VeilNode(private val source: InteractionSource, private val color:
 
 enum class Ico {
     Left, Right, Down, Up, Calendar, Plus, More, Trophy, Star, StarOutline, Comment, Clock, Info, Pencil, Check, Close, Drag,
-    Hourglass, Launch, Trash, Link, Refresh, Copy, Alert, Camera, Barcode, Torch, Person, Trend, Swap, Lock, Home, Fork, Dumbbell, Spark, Reorder, SelectAll, Pause, Play
+    Hourglass, Launch, Trash, Link, Refresh, Copy, Alert, Camera, Barcode, Torch, Person, Trend, Swap, Lock, Home, Fork, Dumbbell, Spark, Reorder, SelectAll, Pause, Play, Label
 }
 
 /** Small line icons drawn in code, on a 24 x 24 grid. */
@@ -275,6 +275,8 @@ fun Icon24(icon: Ico, label: String?, tint: Color = Ink, size: Dp = 24.dp, pen: 
             Ico.Person -> { drawCircle(tint, 3.7f * u, at(12f, 8f), style = line); drawArc(tint, 180f, 180f, false, at(5f, 14f), Size(14f * u, 13f * u), style = line); stroke(5f, 20.5f, 19f, 20.5f) }
             Ico.Torch -> { stroke(7.5f, 3.5f, 16.5f, 3.5f, 16.5f, 6.5f, 14f, 10.5f, 14f, 20.5f, 10f, 20.5f, 10f, 10.5f, 7.5f, 6.5f, close = true); stroke(7.5f, 6.5f, 16.5f, 6.5f); stroke(12f, 12.5f, 12f, 14.5f) }
             Ico.Barcode -> { stroke(4f, 6f, 4f, 18f); stroke(7.5f, 6f, 7.5f, 18f); stroke(10.5f, 6f, 10.5f, 18f); stroke(14.5f, 6f, 14.5f, 18f); stroke(17f, 6f, 17f, 18f); stroke(20f, 6f, 20f, 18f) }
+            // A table with a heading, like the one on the back of a package
+            Ico.Label -> { stroke(5f, 3.5f, 19f, 3.5f, 19f, 20.5f, 5f, 20.5f, close = true); stroke(8f, 8f, 16f, 8f); stroke(8f, 12f, 12.5f, 12f); stroke(15.5f, 12f, 16f, 12f); stroke(8f, 16f, 11.5f, 16f); stroke(15.5f, 16f, 16f, 16f) }
             Ico.Copy -> { stroke(9f, 9f, 19f, 9f, 19f, 20f, 9f, 20f, close = true); stroke(5.5f, 15f, 5f, 15f, 5f, 4f, 15f, 4f, 15f, 5.5f) }
             Ico.Trash -> {
                 stroke(5f, 7f, 19f, 7f); stroke(9.5f, 7f, 10f, 4f, 14f, 4f, 14.5f, 7f)

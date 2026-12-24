@@ -1,12 +1,17 @@
 package com.example.fitdash
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -33,7 +38,15 @@ interface FoodSearchProvider {
     fun state(): SourceState
     suspend fun search(query: String): List<FoodItem>
     suspend fun barcode(code: String): FoodItem? = null
+    /** The same, for a source that also knows products it has no nutrition for. */
+    suspend fun product(code: String): Product? = barcode(code)?.let { Product(it.name, it.brand, it) }
 }
+
+/** What a barcode belongs to. Without `food`, only the name is known, and the numbers have to come from the label. */
+data class Product(val name: String, val brand: String, val food: FoodItem?)
+
+/** What came of looking a barcode up. `product` is null when nobody knows it, and `troubles` are the sources that couldn't be asked. */
+class Lookup(val product: Product?, val troubles: Map<FoodSource, SourceState> = emptyMap())
 
 data class FoodResults(val query: String, val items: List<FoodItem>, val states: Map<FoodSource, SourceState> = emptyMap()) {
     val searching get() = states.values.any { it == SourceState.Searching }
@@ -58,7 +71,11 @@ class CallLimit(private val max: Int, private val perMs: Long, private val now: 
  */
 class FoodSearchRepository(
     private val local: suspend (String) -> List<FoodItem>, private val remotes: List<FoodSearchProvider>,
-    private val timeoutMs: Long = 7_000, private val now: () -> Long = System::currentTimeMillis
+    private val timeoutMs: Long = 7_000, private val now: () -> Long = System::currentTimeMillis,
+    /** Asked last, for a barcode that no database has nutrition for. It only knows names. */
+    private val names: suspend (String) -> Product? = { null },
+    /** How long a source may take over a barcode before the next one is asked as well. */
+    private val patienceMs: Long = 2_500
 ) {
     private class Cached(val at: Long, val items: List<FoodItem>)
     /** Answers from the last half hour, so going back to a word doesn't ask again. */
@@ -106,30 +123,54 @@ class FoodSearchRepository(
         }
     }.flowOn(Dispatchers.Default)
 
-    /** Looks a barcode up on this phone, then source by source until one knows it. Throws when none could be reached. */
-    suspend fun barcode(code: String, saved: List<FoodItem>): FoodItem? {
-        val key = barcodeKey(code) ?: return null
-        saved.firstOrNull { barcodeKey(it.barcode) == key }?.let { return it }
-        var problem: SourceProblem? = null
-        var answered = false
-        for (p in remotes) {
-            if (!p.state().ok) continue
-            try {
-                val item = withTimeoutOrNull(timeoutMs) { p.barcode(code) ?: MISSING } ?: throw SourceProblem(SourceState.Slow)
-                answered = true
-                if (item !== MISSING) return item
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: SourceProblem) {
-                problem = e
-            } catch (e: Exception) {
-                problem = SourceProblem(SourceState.Failed)
+    private class Answer(val product: Product?, val trouble: SourceState?)
+
+    /**
+     * Looks a barcode up on this phone, then source by source in their order until one has its nutrition. A slow one doesn't hold the others up: after a moment
+     * the next is asked too, and the first to answer with it wins. When none has the numbers, a name is the next best thing.
+     * Throws when none could be asked at all, because that's not the same as nobody knowing it.
+     */
+    suspend fun barcode(code: String, saved: List<FoodItem>): Lookup {
+        val key = barcodeKey(code) ?: return Lookup(null)
+        saved.firstOrNull { barcodeKey(it.barcode) == key }?.let { return Lookup(Product(it.name, it.brand, it)) }
+        val troubles = LinkedHashMap<FoodSource, SourceState>()
+        for (p in remotes) p.state().let { if (!it.ok && it != SourceState.Off && it != SourceState.KeyMissing) troubles[p.source] = it }
+        val asked = remotes.filter { it.state().ok }
+        val answers = coroutineScope {
+            val tries = asked.map { p -> async(start = CoroutineStart.LAZY) { ask(p, code) } }
+            var hit: Product? = null
+            suspend fun look() { hit = tries.filter { it.isCompleted }.firstNotNullOfOrNull { it.await().product?.takeIf { p -> p.food != null } } }
+            for (t in tries) {
+                t.start()
+                withTimeoutOrNull(patienceMs) { t.join() }
+                look()
+                if (hit != null) break
             }
+            // All of them are asked by now, and whoever knows it first is good enough
+            while (hit == null) {
+                val left = tries.filter { !it.isCompleted }
+                if (left.isNotEmpty()) select<Unit> { left.forEach { it.onJoin {} } }
+                look()
+                if (left.isEmpty()) break
+            }
+            if (hit != null) { tries.forEach { it.cancel() }; listOf(Answer(hit, null)) } else tries.awaitAll()
         }
-        if (!answered) throw problem ?: SourceProblem(SourceState.Off, "Every food source that knows barcodes is off.")
-        return null
+        answers.firstNotNullOfOrNull { it.product?.takeIf { p -> p.food != null } }?.let { return Lookup(it) }
+        asked.zip(answers).forEach { (p, a) -> if (a.trouble != null) troubles[p.source] = a.trouble }
+        val named = answers.firstNotNullOfOrNull { it.product } ?: try { withTimeoutOrNull(timeoutMs) { names(code) } } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+        if (named == null && answers.none { it.trouble == null }) throw SourceProblem(troubles.values.lastOrNull() ?: SourceState.Off)
+        return Lookup(named, troubles)
     }
-    private companion object { val MISSING = FoodItem(name = "", source = FoodSource.LOCAL, kcal = 0.0, protein = null, carbs = null, fat = null) }
+
+    private suspend fun ask(p: FoodSearchProvider, code: String): Answer = try {
+        withTimeoutOrNull(timeoutMs) { Answer(p.product(code), null) } ?: Answer(null, SourceState.Slow)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: SourceProblem) {
+        Answer(null, e.state)
+    } catch (e: Exception) {
+        Answer(null, SourceState.Failed)
+    }
 }
 
 // ---- Matching, merging and ordering ----
@@ -194,15 +235,37 @@ fun rankFoods(query: String, items: List<FoodItem>): List<FoodItem> {
     return items.map { it to score(it) }.filter { it.second > 0.7 }.sortedByDescending { it.second }.map { it.first }
 }
 
+/** Every typed word starts a word of the name or brand. */
+private fun hasAll(words: List<String>, f: FoodItem): Boolean = (foodWords(f.name) + foodWords(f.brand)).let { all -> words.all { w -> all.any { it.startsWith(w) } } }
+
+/** What's worth showing from a source that also answers with foods that share only one word: the full matches, or else what comes close. */
+fun closest(query: String, items: List<FoodItem>): List<FoodItem> {
+    val words = foodWords(query)
+    return items.filter { hasAll(words, it) }.ifEmpty { items.filter { f -> val all = foodWords(f.name) + foodWords(f.brand); words.count { w -> all.any { it.startsWith(w) } } * 2 >= words.size } }
+}
+
+/** Why foods may be missing from the results, or null when every source that's on has answered. */
+fun searchTrouble(states: Map<FoodSource, SourceState>, usdaKey: Boolean): String? {
+    val lines = states.filterKeys { it == FoodSource.OFF || it == FoodSource.USDA || it == FoodSource.FATSECRET }.mapNotNull { (source, s) -> when (s) {
+        SourceState.RateLimited -> if (source == FoodSource.USDA && !usdaKey) "USDA's shared demo key is used up for now. Your own free key, in Settings under Food Databases, allows 1,000 searches an hour." else "${source.label} has reached its limit. Wait a little, then search again."
+        SourceState.Rejected -> "${source.label} doesn't accept the key in Settings under Food Databases."
+        SourceState.Blocked -> "${source.label} doesn't accept this network."
+        SourceState.Slow -> "${source.label} took too long to answer."
+        SourceState.Failed -> "${source.label} couldn't be reached."
+        else -> null
+    } }
+    return if (lines.isEmpty()) null else lines.joinToString(" ") + " Some foods may be missing."
+}
+
 /** Saved foods where every typed word starts a word of the name or brand. */
 fun findSaved(query: String, foods: List<FoodItem>): List<FoodItem> {
     val words = foodWords(query)
     if (words.isEmpty()) return emptyList()
-    return foods.filter { f -> val all = foodWords(f.name) + foodWords(f.brand); words.all { w -> all.any { it.startsWith(w) } } }
+    return foods.filter { hasAll(words, it) }
 }
 
 /** Nothing found, or nothing that has every word. That's when an estimate is worth offering first. */
 fun poorResults(r: FoodResults): Boolean {
     val words = foodWords(r.query)
-    return r.items.none { f -> val all = foodWords(f.name) + foodWords(f.brand); words.all { w -> all.any { it.startsWith(w) } } }
+    return r.items.none { hasAll(words, it) }
 }

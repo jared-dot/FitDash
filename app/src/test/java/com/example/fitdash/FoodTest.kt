@@ -70,11 +70,11 @@ class FoodTest {
         val down = Fake(FoodSource.FATSECRET) { throw SourceProblem(SourceState.Failed) }
         val usda = Fake(FoodSource.USDA) { listOf(food("Cheerios", barcode = "00016000322622")) }
         val repo = FoodSearchRepository({ emptyList() }, listOf(none, down, usda))
-        assertEquals("Cheerios", repo.barcode("016000322622", emptyList())?.name)
+        assertEquals("Cheerios", repo.barcode("016000322622", emptyList()).product?.name)
         // A saved food needs no source at all
         val asked = usda.asked
-        assertEquals("Mine", repo.barcode("16000322622", listOf(food("Mine", barcode = "0016000322622")))?.name); assertEquals(asked, usda.asked)
-        assertNull(FoodSearchRepository({ emptyList() }, listOf(none)).barcode("12345678", emptyList()))
+        assertEquals("Mine", repo.barcode("16000322622", listOf(food("Mine", barcode = "0016000322622"))).product?.name); assertEquals(asked, usda.asked)
+        assertNull(FoodSearchRepository({ emptyList() }, listOf(none)).barcode("12345678", emptyList()).product)
         try { FoodSearchRepository({ emptyList() }, listOf(down)).barcode("12345678", emptyList()); fail() } catch (e: SourceProblem) { assertEquals(SourceState.Failed, e.state) }
     }
 
@@ -131,7 +131,7 @@ class FoodTest {
         assertEquals(listOf("Chobani", 86.04, 8.6, 160.0), hits[0].let { listOf(it.brand, it.kcal, it.protein, it.servingGrams) }); assertEquals("1 serving (160 g)", hits[0].unitLabel(FoodUnit.SERVING))
         // Only kJ given, no macros, and a drink
         assertEquals(100.0, hits[1].kcal, 1e-6); assertNull(hits[1].protein); assertFalse(hits[1].complete); assertEquals("100 ml", hits[1].unitLabel(FoodUnit.HUNDRED)); assertEquals("Butcher S Choice", hits[1].brand)
-        val nutella = offProduct("""{"code":"3017624010701","product":{"brands":"Ferrero, Nutella","code":"3017624010701","nutriments":{"energy-kcal_100g":539,"proteins_100g":6.3,"carbohydrates_100g":57.5,"fat_100g":30.9},"product_name":"Nutella"},"status":1}""")!!
+        val nutella = offProduct("""{"code":"3017624010701","product":{"brands":"Ferrero, Nutella","code":"3017624010701","nutriments":{"energy-kcal_100g":539,"proteins_100g":6.3,"carbohydrates_100g":57.5,"fat_100g":30.9},"product_name":"Nutella"},"status":1}""")!!.food!!
         assertEquals(listOf("Nutella", "Ferrero", "3017624010701", 539.0), listOf(nutella.name, nutella.brand, nutella.barcode, nutella.kcal))
         assertNull(offProduct("""{"code":"00000001","status":0,"status_verbose":"no code or invalid code"}"""))
         try { offSearch("<!DOCTYPE html>"); fail() } catch (e: SourceProblem) { assertEquals(SourceState.Failed, e.state) }

@@ -1,5 +1,6 @@
 """The food diary, meals waiting for an estimate, writing to Health Connect, and importing files."""
 import csv, io, json, time, zipfile
+import label
 from phone import *
 
 ANSWER = {'meal': 'Dinner', 'assumptions': 'Braised pork, fat trimmed.', 'items': [
@@ -155,9 +156,66 @@ def scanner():
     tap('Try Again', scroll=False)
     time.sleep(12)
     shot('21g_missing')
-    expect(shows('No product found', False) or shows('kcal', False), 'trying again asks once more')
+    expect(shows('No product found', False) or shows('Only the name was found', False) or shows('kcal', False), 'trying again asks once more')
     sql("SELECT 1")
     alive('the scanner')
+
+
+def labels():
+    """A Canadian label from the gallery, read on the phone alone, becomes a food with its numbers."""
+    sh('svc wifi disable; svc data disable')
+    for name, rows in (('canadian', label.CANADIAN), ('american', label.AMERICAN)):
+        label.draw(rows, f'{name}.png', 2)
+        adb('push', f'{name}.png', f'/sdcard/Pictures/{name}.png')
+        sh(f'content call --uri content://media --method scan_file --arg /sdcard/Pictures/{name}.png')
+        time.sleep(2)
+        open_diary()
+        tap('Add Food')
+        tap('Scan nutrition label')
+        time.sleep(3)
+        allow = find('While using the app', False) or find('Only this time', False)
+        if allow:
+            touch(allow[2], allow[3])
+            time.sleep(4)
+        shot(f'62_{name}_scanner')
+        tap('Choose a Photo', scroll=False)
+        time.sleep(4)
+        photo = find('Photo taken', False) or find('Media item', False) or find('Photo', False)
+        if not photo:
+            shot(f'62_{name}_picker')
+            fail(f'no photo to pick, on screen: {texts()[:30]}')
+            back()
+            continue
+        touch(photo[2], photo[3])
+        time.sleep(5)
+        shot(f'63_{name}_review')
+        expect(find('Review & Save Food'), 'the photo leads to the review')
+        fields = [x[0] for x in nodes() if 'EditText' in x[4]]
+        want = ['1 cup', '240', '210', '9', '27', '8'] if name == 'canadian' else ['2/3 cup', '55', '230', '3', '37', '8']
+        expect(all(w in fields for w in want), f'every number is read: {fields}')
+        fill_in('Name', f'Label {name}')
+        tap('Save', scroll=False)
+        time.sleep(1.5)
+        expect(sql(f"SELECT round(kcal*servingGrams/100),servingText,ml,mine FROM FoodItem WHERE name='Label {name}'") == ('210.0|1 cup|1|1' if name == 'canadian' else '230.0|2/3 cup|0|1'), 'and saved to My Foods')
+        tap('Add', scroll=False)
+        time.sleep(1.5)
+        expect(sql(f"SELECT round(kcal) FROM FoodLogEntry WHERE name='Label {name}'") == ('210.0' if name == 'canadian' else '230.0'), 'and logged right away')
+    sh('svc wifi enable; svc data enable')
+    time.sleep(8)
+    alive('scanning labels')
+
+
+def usda():
+    """USDA without a key. Build machines share their addresses, so the shared key may well be used up there, and then the app has to say so."""
+    open_diary()
+    tap('Add Food')
+    type_in('Search for a food', 'cheddar cheese')
+    time.sleep(12)
+    shot('64_search')
+    seen = ' | '.join(texts())
+    print('SEARCH', seen[:900])
+    expect('USDA: Done' in seen or 'demo key' in seen or 'USDA couldn' in seen or 'USDA took' in seen or shows('USDA: ', False), 'USDA answers, or the app says why not')
+    alive('searching')
 
 
 def drafts():

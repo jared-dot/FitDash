@@ -95,7 +95,7 @@ class CaptureTest {
         val none = object : FoodSearchProvider { override val source = FoodSource.OFF; override fun state() = SourceState.Ready; override suspend fun search(query: String) = emptyList<FoodItem>(); override suspend fun barcode(code: String): FoodItem? = throw SourceProblem(SourceState.Failed) }
         runBlocking {
             val repo = FoodSearchRepository({ emptyList() }, listOf(none))
-            assertEquals("Pepsi", repo.barcode(typedCodes("04252614").first(), listOf(saved))?.name)
+            assertEquals("Pepsi", repo.barcode(typedCodes("04252614").first(), listOf(saved)).product?.name)
             try { repo.barcode("96385074", listOf(saved)); fail() } catch (e: SourceProblem) { assertTrue("still scan offline" in lookupTrouble(e.state)) }
         }
         for (s in SourceState.entries) assertTrue(lookupTrouble(s).length > 20)

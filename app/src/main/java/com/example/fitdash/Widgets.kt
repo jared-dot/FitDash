@@ -37,10 +37,8 @@ import androidx.work.WorkerParameters
 import java.time.LocalDate
 import java.time.LocalTime
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -74,21 +72,11 @@ class WidgetWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val c = applicationContext
         // Meal photos only last for the day, even if the app isn't opened on the next one
         runCatching { DraftPhotos.tidy(c) }
-        try {
-            if (prefs(c).getBoolean("live", false) && Health.inBackground(c)) {
-                val dao = database(c).sets()
-                Health.sync(c, "Background")
-                val fresh = bodyUpdates(Health.readBody(c).first, dao.bodySnapshot())
-                if (fresh.isNotEmpty()) dao.saveBody(fresh)
-            }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // The widgets keep the last numbers that were read
-        }
+        // If this doesn't work, the widgets keep the last numbers that were read
+        attempt { if (prefs(c).getBoolean("live", false) && Health.inBackground(c)) { Health.sync(c, "Background"); Health.syncBody(c) } }
         // Writing is allowed in the background, so a workout nobody finished by hand still gets there
         HealthSync.push(c)
-        Widgets.draw(c)
+        attempt { Widgets.draw(c) }
         return Result.success()
     }
 }
@@ -99,7 +87,7 @@ object Widgets {
     private val hues = Night.main
     private val accents = listOf(hues.pink, hues.teal, hues.violet, hues.gold)
     private val glyphs = listOf(Glyph.Heart, Glyph.Bolt, Glyph.Eye, Glyph.Flame)
-    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val scope = backgroundScope(Dispatchers.Default)
     private val drawing = Mutex()
     private var waiting: Job? = null
 

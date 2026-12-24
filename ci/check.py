@@ -40,10 +40,18 @@ def dashboard():
     expect(shows('Today', False) and shows('Week', False), 'the coach has Today and Week')
     shot('02_coach_open')
     tap('Collapse coach')
+    up()
+    row = [x for x in nodes() if x[0] in ('Strength', 'Steps', 'Sleep', 'Nutrition', 'Weight') and x[3] < 900]
+    expect(len(row) >= 5 and max(x[3] for x in row[:5]) - min(x[3] for x in row[:5]) < 60, 'the mini-dashboard has its five tiles in a row')
     for i, (card, inside) in enumerate([('Steps', '7-day average'), ('Sleep', 'Bedtime window'), ('Nutrition', 'Protein window'), ('Weight', '4-week trend')]):
         up()
-        tap(card)
-        expect(shows(inside), f'{card} opens')
+        tap(card, scroll=False)
+        time.sleep(1)
+        title = find(card)
+        expect(title and title[3] < 1700 and find(inside), f'the {card} tile goes down to its card, which is open')
+        if title:
+            touch(title[2], title[3])
+            expect(find(inside), f'a tap on the {card} card leaves it open')
         expect(not find('Walk window'), 'no walk window')
         expect(not find('Recent activities'), 'no activities until they are turned on')
         if card == 'Nutrition':
@@ -238,7 +246,8 @@ def tour(looks):
         up()
         shot(f'51_{name}_home')
         expect(shows('Workout window') and shows('Protein window') and shows('4-week trend'), f'{label}, {mode}: every card is open')
-        expect(not find('Open Workout Log') and not find('Analyze'), 'without any buttons')
+        expect(find('Log weight') or find('Open Weight & Body Fat'), 'with its buttons')
+        expect(not find('Quick launch') and not find('Analyze'), 'without the coach and the app launchers, which have a tab or an icon of their own')
         shot(f'52_{name}_home_end')
         for tab, title in (('Food', 'Food Diary'), ('Workouts', 'Workout Log'), ('Progress', '7 days'), ('Coach', 'Week')):
             tap_last(tab)
@@ -254,6 +263,64 @@ def glass():
     """On its own, because an emulator draws glass without a graphics chip and takes its time."""
     small()
     tour((('Liquid Glass', 'Light'), ('Liquid Glass', 'Dark')))
+    drag()
+
+
+def drag():
+    """The lens on the bar follows a finger and snaps to the nearest tab."""
+    tab = {x[0]: x for x in nodes() if x[0] in ('Home', 'Food', 'Workouts', 'Progress', 'Coach') and x[3] > 1900}
+    if len(tab) < 5:
+        return fail(f'only {list(tab)} on the bar')
+    y = tab['Home'][3]
+    # A third of the way past Workouts is still nearest to Workouts
+    x = tab['Workouts'][2] + (tab['Progress'][2] - tab['Workouts'][2]) // 3
+    sh(f'input motionevent DOWN {tab["Home"][2]} {y}')
+    for i in range(1, 9):
+        sh(f'input motionevent MOVE {tab["Home"][2] + (x - tab["Home"][2]) * i // 8} {y}')
+    shot('54c_lens_held')
+    expect(not find('Workout Log'), 'nothing opens while it is held')
+    sh(f'input motionevent UP {x} {y}')
+    time.sleep(2)
+    expect(find('Workout Log'), 'letting go opens the nearest tab')
+    shot('54d_lens_landed')
+    sh(f'input swipe {tab["Workouts"][2]} {y} {tab["Food"][2]} {y} 700')
+    time.sleep(2)
+    expect(find('Food Diary'), 'and so does a quick drag')
+    tap('Home', scroll=False)
+    time.sleep(1)
+    expect(find('Fitness') or find('Strength'), 'a plain tap still works')
+    alive('dragging the lens')
+
+
+def dexa_data():
+    """The DEXA test builds save scans in pounds, as version 10 of the database. 1.0.0 failed to sync and closed when it was installed over one of them."""
+    launch()
+    sets = sql('SELECT count(*) FROM SetEntry')
+    sh(f'am force-stop {PKG}')
+    sql("DROP TABLE BodyScan; CREATE TABLE BodyScan (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, date TEXT NOT NULL, totalWeightLbs REAL, leanSoftTissueLbs REAL, fatLbs REAL, boneLbs REAL, notes TEXT NOT NULL, oldFatPercent REAL); "
+        "INSERT INTO BodyScan VALUES (3,'2026-10-10',152.6,105.4,42.4,4.9,'Rexall',NULL); PRAGMA user_version=10;")
+    sh(f'chown $(stat -c %u:%g {DATA}/databases) {DB}*')
+    expect(sql('PRAGMA user_version') == '10', 'the data is as a DEXA build leaves it')
+    launch()
+    time.sleep(3)
+    alive('opening data from a DEXA build')
+    expect(find('Settings') and not find('Your data is from a newer FitDash'), 'it opens')
+    shot('60_dexa_data')
+    expect(sql('PRAGMA user_version') == '9' and sql('SELECT count(*) FROM SetEntry') == sets, 'with every set')
+    expect(sql('SELECT date,weight,round(fat,1),lean FROM BodyScan') == '2026-10-10|152.6|27.8|105.4' and sql('SELECT boneLbs FROM BodyScanInPounds') == '4.9', 'and the scan, with its bone kept for the next DEXA build')
+    # Something from the future is left alone
+    sh(f'am force-stop {PKG}')
+    sql('PRAGMA user_version=11')
+    sh(f'chown $(stat -c %u:%g {DATA}/databases) {DB}*')
+    launch()
+    expect(find('Your data is from a newer FitDash'), 'data from a later version is explained')
+    shot('61_newer_data')
+    alive('data from a later version')
+    sh(f'am force-stop {PKG}')
+    sql('PRAGMA user_version=9')
+    sh(f'chown $(stat -c %u:%g {DATA}/databases) {DB}*')
+    launch()
+    expect(find('Settings'), 'and is still there for the version it belongs to')
 
 
 def looks():
@@ -581,6 +648,7 @@ if __name__ == '__main__':
              'food': (seed, check_food.diary, check_food.waste, check_food.over, check_food.quick, check_food.repair),
              'meals': (seed, check_food.diary, check_food.drafts, check_food.references, check_food.again),
              'data': (seed, check_food.diary, check_food.scanner, check_food.sharing, check_food.imports),
+             'scan': (seed, check_food.labels, check_food.usda, dexa_data),
              'setup': (check_setup.guide,)}
     for part in parts[sys.argv[2]] if len(sys.argv) > 2 else dict.fromkeys(sum((parts[p] for p in ('app', 'looks', 'glass', 'food', 'meals', 'data')), ())):
         try:

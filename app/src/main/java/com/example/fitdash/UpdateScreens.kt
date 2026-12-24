@@ -22,6 +22,19 @@ fun updateLine(s: UpdateState): String? = when (s) {
     is UpdateState.Failed -> s.message
 }
 
+/** All there is to see when the data on this phone was saved by a later version. Opening it with this one could only lose something. */
+@Composable
+fun NewerData() {
+    val context = LocalContext.current
+    Column(Modifier.fillMaxSize().backdrop().systemBarsPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
+        Text("Your data is from a newer FitDash", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        Text("Version ${AppUpdater.installed} can't read it, so it's left exactly as it is. Install the version you had before, or a later one, and everything is there again.", color = Muted, fontSize = 15.sp)
+        updateLine(AppUpdater.state)?.let { Text(it, color = Muted, fontSize = 13.sp) }
+        MainButton("Check for Updates", Modifier.fillMaxWidth()) { AppUpdater.check(context, asked = true) }
+    }
+    UpdatePanel()
+}
+
 /** On the dashboard while there's a newer version that hasn't been put off. */
 @Composable
 fun UpdateBanner() {

@@ -33,6 +33,19 @@ fun typedCodes(text: String): List<String> = text.filter { it.isDigit() }.let { 
         if (d.length == 6) (0..9).firstNotNullOfOrNull { expandUpcE("0$d$it") } else null).distinct()
 }
 
+/**
+ * Every way a database may have written the same number. A UPC-A code is an EAN-13 with a zero in front, and shipping codes have two, so what's 12 digits on the
+ * package can be stored with 11 to 14. A search that takes the digits as a word only finds the one it's asked for.
+ */
+fun codeForms(code: String): List<String> {
+    val digits = code.filter { it.isDigit() }
+    val key = barcodeKey(digits) ?: return emptyList()
+    return (listOf(digits) + listOf(8, 12, 13, 14).filter { it >= key.length }.map { key.padStart(it, '0') } + key).distinct()
+}
+
+/** The number the way Open Food Facts files it: 13 digits, or 8 for the short codes. */
+fun paddedCode(code: String): String = code.filter { it.isDigit() }.let { d -> (barcodeKey(d) ?: d).let { it.padStart(if (it.length <= 8) 8 else 13, '0') } }
+
 /** Lets one code through and then nothing until it's released. A code has to be read twice in a row, and the same one isn't taken again right after. */
 class ScanLock(private val cooldownMs: Long = 1500, private val now: () -> Long = System::currentTimeMillis) {
     private var last: String? = null

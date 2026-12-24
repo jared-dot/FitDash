@@ -304,6 +304,10 @@ private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Rec
     var quickly by remember { mutableStateOf(false) }
     var forgetting by remember { mutableStateOf<FoodItem?>(null) }
     var coding by rememberSaveable { mutableStateOf(false) }
+    // The food whose label is being scanned, with what's known about it so far
+    var labeling by remember { mutableStateOf<FoodItem?>(null) }
+    // What was read off a label, while it's being checked
+    var reading by remember { mutableStateOf<NutritionLabel?>(null) }
     var meals by remember { mutableStateOf(false) }
     var estimating by remember { mutableStateOf(false) }
     var problem by remember(query) { mutableStateOf<String?>(null) }
@@ -311,7 +315,18 @@ private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Rec
     LaunchedEffect(query, foods.size) { if (query.isBlank()) results = null else FoodSources.search(context).search(query).collect { results = it } }
 
     recipe?.let { r -> RecipeScreen(dao, foods, aiReady, r) { recipe = null }; return }
-    if (coding) { BarcodeScannerScreen(foods, { coding = false }, { code -> coding = false; editing = blankFood("").copy(barcode = code) }) { coding = false; chosen = it }; return }
+    labeling?.let { base ->
+        LabelScannerScreen({ labeling = null }, { labeling = null; editing = base }) { l -> labeling = null; reading = l; editing = l.food(base) }
+        return
+    }
+    if (coding) {
+        BarcodeScannerScreen(foods, { coding = false }, { base -> coding = false; labeling = base }, { base -> coding = false; editing = base }) { f ->
+            coding = false
+            // Kept from the first scan on, so the next one is instant and works without a connection
+            scope.launch { chosen = attempt { dao.keep(f) }.getOrDefault(f) }
+        }
+        return
+    }
 
     fun quick(f: FoodItem) = f.usual.let { (a, u) -> pick(f, a, u) }
     fun estimate() {
@@ -343,6 +358,7 @@ private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Rec
             Entry(query, { query = it }, null, Modifier.weight(1f), placeholder = "Search for a food")
             if (query.isNotEmpty()) IconBtn(Ico.Close, "Clear search", Muted) { query = "" }
             IconBtn(Ico.Barcode, "Scan barcode") { coding = true }
+            IconBtn(Ico.Label, "Scan nutrition label") { labeling = blankFood(query.trim()) }
         }
         val tabs = FoodTab.entries.filter { it != FoodTab.Recipes || mealChanged != null }
         Segments(tabs.map { it.label }, tabs.indexOf(tab), Modifier.padding(vertical = 10.dp), compact = true) { tab = tabs[it] }
@@ -365,17 +381,18 @@ private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Rec
                     rows("Recent", recentFoods(foods).take(12), "Foods you log show up here. Search above to find the first one.", { chosen = it }, { forgetting = it }) { quick(it) }
                 } else results?.let { r ->
                     val poor = !r.searching && poorResults(r)
+                    searchTrouble(r.states, FoodSources.usda(context).hasKey)?.let { why -> item { TroubleLine(why) } }
                     if (canEstimate && poor) item { Estimate() }
                     items(r.items) { f -> FoodRow(f, { chosen = f }) { quick(f) } }
                     if (r.items.isEmpty() && !r.searching) item { Text("Nothing found for \"${query.trim()}\".", color = Muted, fontSize = 15.sp) }
                     item { SourceStates(r.states) }
                     if (r.items.any { it.source == FoodSource.FATSECRET }) item { Text("Powered by fatsecret", color = Muted, fontSize = 12.sp) }
                     if (canEstimate && !poor) item { Estimate() }
-                    item { QuietButton("Create a Food", Modifier.fillMaxWidth(), icon = Ico.Plus) { editing = blankFood(query.trim()) } }
+                    item { NewFood({ editing = blankFood(query.trim()) }) { labeling = blankFood(query.trim()) } }
                 }
                 FoodTab.Recent -> rows(null, recentFoods(foods).filter { query.isBlank() || it in findSaved(query, foods) }.take(60), "Foods you log show up here.", { chosen = it }, { forgetting = it }) { quick(it) }
                 FoodTab.Mine -> {
-                    item { QuietButton("Create a Food", Modifier.fillMaxWidth(), icon = Ico.Plus) { editing = blankFood(query.trim()) } }
+                    item { NewFood({ editing = blankFood(query.trim()) }) { labeling = blankFood(query.trim()) } }
                     rows(null, foods.filter { it.mine && (query.isBlank() || it in findSaved(query, foods)) }.sortedBy { it.name.lowercase() }, "Foods you create or edit show up here.", { chosen = it }) { quick(it) }
                 }
                 FoodTab.Recipes -> {
@@ -391,7 +408,7 @@ private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Rec
         FoodSheet(f, f.usual, if (mealChanged == null) null else meal, "Add", { chosen = null }, edit = { chosen = null; editing = f }) { a, u, m, _, _ -> if (m != null) mealChanged?.invoke(m); pick(f, a, u); true }
     }
     editing?.let { f ->
-        FoodEditor(f, { editing = null }, if (f.id > 0) ({ scope.launch { dao.deleteFood(f) } }) else null) { done -> scope.launch { chosen = dao.keep(done.copy(mine = true)) } }
+        FoodEditor(f, { editing = null; reading = null }, if (f.id > 0) ({ scope.launch { dao.deleteFood(f) } }) else null, reading) { done -> scope.launch { chosen = dao.keep(done.copy(mine = true)) } }
     }
     forgetting?.let { f -> ConfirmPanel("Remove ${f.name} from Recent?", if (f.mine) "It stays in My Foods, and what you logged stays in your diary." else "What you logged stays in your diary, and a search finds it again.", "Remove", { forgetting = null }) { scope.launch { dao.forget(f) } } }
     if (quickly) QuickAddPanel(date, meal, null, { quickly = false }, null) { e -> scope.launch {
@@ -401,7 +418,21 @@ private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Rec
     if (copying) CopyMealPanel(dao, date, meal, { copying = false }) { m -> scope.launch { dao.log(copyEntries(m, date, meal, System.currentTimeMillis())); toast(context, "Copied ${m.size} to $meal") } }
 }
 
-private fun blankFood(name: String) = FoodItem(name = name, source = FoodSource.LOCAL, kcal = 0.0, protein = null, carbs = null, fat = null)
+fun blankFood(name: String) = FoodItem(name = name, source = FoodSource.LOCAL, kcal = 0.0, protein = null, carbs = null, fat = null)
+
+/** Making a food: by typing its numbers, or by reading them off its label. */
+@Composable
+private fun NewFood(type: () -> Unit, scan: () -> Unit) = Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    QuietButton("Create a Food", Modifier.weight(1f), icon = Ico.Plus, onClick = type)
+    QuietButton("Scan Label", Modifier.weight(1f), icon = Ico.Label, onClick = scan)
+}
+
+/** Why foods may be missing below. Quiet, because what was found is still good. */
+@Composable
+private fun TroubleLine(why: String) = Row(Modifier.fillMaxWidth().clip(SmallShape).background(Gold.copy(alpha = 0.13f)).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Icon24(Ico.Alert, null, Gold, 17.dp)
+    Text(why, Modifier.weight(1f), color = Ink, fontSize = 13.sp)
+}
 
 private fun LazyListScope.rows(title: String?, foods: List<FoodItem>, empty: String, tap: (FoodItem) -> Unit, hold: ((FoodItem) -> Unit)? = null, quick: (FoodItem) -> Unit) {
     if (title != null && foods.isNotEmpty()) item { SectionBar(title) }
@@ -527,16 +558,18 @@ fun FoodSheet(food: FoodItem, start: Pair<Double, FoodUnit>, meal: Meal?, action
 
 /** Creates or corrects a food. Estimates are checked here before they're saved to My Foods. */
 @Composable
-private fun FoodEditor(food: FoodItem, close: () -> Unit, delete: (() -> Unit)?, save: (FoodItem) -> Unit) {
-    val byServing = food.perServing || (food.source.byAi && food.servingGrams != null)
+private fun FoodEditor(food: FoodItem, close: () -> Unit, delete: (() -> Unit)?, read: NutritionLabel? = null, save: (FoodItem) -> Unit) {
+    // A label and an AI both count by the serving, so that's how their numbers are shown
+    val byServing = food.perServing || ((food.source.byAi || read != null) && food.servingGrams != null)
     val shown = if (byServing && !food.perServing) food.servingGrams!! / 100 else 1.0
-    fun start(x: Double?) = if (food.kcal == 0.0 && food.protein == null) "" else x?.let { fmt(tenth(it * shown)) }.orEmpty()
+    fun start(x: Double?) = if (read == null && food.kcal == 0.0 && food.protein == null) "" else x?.let { fmt(tenth(it * shown)) }.orEmpty()
     var name by remember { mutableStateOf(food.name) }
     var brand by remember { mutableStateOf(food.brand) }
     var serving by remember { mutableStateOf(byServing) }
     var grams by remember { mutableStateOf(food.servingGrams?.let { fmt(tenth(it)) }.orEmpty()) }
     var label by remember { mutableStateOf(food.servingText) }
-    var kcal by remember { mutableStateOf(start(food.kcal)) }
+    // Calories that couldn't be read stay empty. A food without any would look like it has none.
+    var kcal by remember { mutableStateOf(if (read != null && read.kcal == null) "" else start(food.kcal)) }
     var protein by remember { mutableStateOf(start(food.protein)) }
     var carbs by remember { mutableStateOf(start(food.carbs)) }
     var fat by remember { mutableStateOf(start(food.fat)) }
@@ -551,12 +584,16 @@ private fun FoodEditor(food: FoodItem, close: () -> Unit, delete: (() -> Unit)?,
         else -> null
     }
     val ready = name.isNotBlank() && energy != null && wrong == null
-    Panel(if (food.source.byAi) "Check the estimate" else if (food.id > 0) "Edit Food" else "New Food", close, listOfNotNull("Cancel" to close, delete?.let { "Delete" to { it(); close() } }, "Save" to if (!ready) null else ({
+    Panel(if (read != null) "Review & Save Food" else if (food.source.byAi) "Check the estimate" else if (food.id > 0) "Edit Food" else "New Food", close, listOfNotNull("Cancel" to close, delete?.let { "Delete" to { it(); close() } }, "Save" to if (!ready) null else ({
         save(food.copy(name = name.trim(), brand = brand.trim(), kcal = energy * x, protein = macros[0]?.times(x), carbs = macros[1]?.times(x), fat = macros[2]?.times(x),
             perServing = serving && weight == null, servingGrams = weight, servingText = label.trim(), lastAmount = null, lastUnit = null))
         close()
     }))) {
         if (food.source.byAi) Text("This is an AI estimate, not a database entry. Check it before saving to My Foods." + if (food.note.isBlank()) "" else " It assumed: ${food.note}", color = Violet, fontSize = 14.sp)
+        if (read != null) {
+            Text(if (read.complete && read.amount != null) "Read from the label, for one serving. Compare it with the package before you save." else "Not everything on the label could be read. Fill in what's empty, for one serving.", color = if (read.complete && read.amount != null) Muted else Gold, fontSize = 14.sp)
+            food.barcode?.let { Text("Saved with barcode $it, so it scans from now on.", color = Muted, fontSize = 13.sp) }
+        }
         Entry(name, { name = it }, "Name")
         Entry(brand, { brand = it }, "Brand, optional")
         Segments(listOf("Per 100 ${if (food.ml) "ml" else "g"}", "Per serving"), if (serving) 1 else 0, compact = true) { serving = it == 1 }
@@ -565,7 +602,9 @@ private fun FoodEditor(food: FoodItem, close: () -> Unit, delete: (() -> Unit)?,
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Entry(kcal, { kcal = it }, "Calories", Modifier.weight(1f), KeyboardType.Decimal); Entry(protein, { protein = it }, "Protein (g)", Modifier.weight(1f), KeyboardType.Decimal) }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Entry(carbs, { carbs = it }, "Carbs (g)", Modifier.weight(1f), KeyboardType.Decimal); Entry(fat, { fat = it }, "Fat (g)", Modifier.weight(1f), KeyboardType.Decimal) }
+        val sum = macros[0]?.let { p -> macros[1]?.let { c -> macros[2]?.let { f -> p * 4 + c * 4 + f * 9 } } }
         if (wrong != null) Text(wrong, color = Red, fontSize = 13.sp)
+        else if (read != null && sum != null && energy != null && kotlin.math.abs(sum - energy) > maxOf(40.0, energy * 0.3)) Text("The macros add up to about ${fmt(sum.roundToInt().toDouble())} kcal, which doesn't fit the calories. One of the numbers may be misread. Fiber and sweeteners can also explain it.", color = Gold, fontSize = 13.sp)
         else if (serving && weight == null) Text("Without a weight, this food can only be logged by the serving.", color = Muted, fontSize = 13.sp)
     }
 }

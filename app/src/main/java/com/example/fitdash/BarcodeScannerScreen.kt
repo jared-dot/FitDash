@@ -11,7 +11,9 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -59,16 +61,18 @@ private class BarcodeAnalyzer(lock: ScanLock, reader: BarcodeScanner, found: (St
 private sealed interface ScanState {
     data object Looking : ScanState
     data class Asking(val code: String) : ScanState
-    data class Missing(val code: String) : ScanState
+    /** Nobody has its nutrition. `food` has the number, and the name and brand if anyone knew those. */
+    data class Missing(val code: String, val food: FoodItem, val doubt: String?) : ScanState
     data class Failed(val codes: List<String>, val why: String) : ScanState
 }
 
 /**
  * Scans a product and looks it up, first among your own foods and then in the databases. The number can always be typed instead, so a dark kitchen,
- * a torn label or a phone without a camera is never the end of it.
+ * a torn label or a phone without a camera is never the end of it. When no database has the numbers, `label` reads them off the package and `create`
+ * is for typing them. Both get a food that already has the barcode and whatever name is known.
  */
 @Composable
-fun BarcodeScannerScreen(foods: List<FoodItem>, back: () -> Unit, create: (String) -> Unit, found: (FoodItem) -> Unit) {
+fun BarcodeScannerScreen(foods: List<FoodItem>, back: () -> Unit, label: (FoodItem) -> Unit, create: (FoodItem) -> Unit, found: (FoodItem) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -86,9 +90,15 @@ fun BarcodeScannerScreen(foods: List<FoodItem>, back: () -> Unit, create: (Strin
         state = ScanState.Asking(codes.first())
         scope.launch {
             state = try {
-                val f = codes.firstNotNullOfOrNull { FoodSources.search(context).barcode(it, mine) }
-                if (f != null) { haptics.performHapticFeedback(HapticFeedbackType.LongPress); found(f); return@launch }
-                ScanState.Missing(codes.first())
+                var named: Product? = null
+                val doubts = LinkedHashMap<FoodSource, SourceState>()
+                for (code in codes) {
+                    val r = FoodSources.search(context).barcode(code, mine)
+                    r.product?.food?.let { f -> haptics.performHapticFeedback(HapticFeedbackType.LongPress); found(f); return@launch }
+                    named = named ?: r.product
+                    doubts += r.troubles
+                }
+                ScanState.Missing(codes.first(), blankFood(named?.name.orEmpty()).copy(brand = named?.brand.orEmpty(), barcode = codes.first()), searchTrouble(doubts, FoodSources.usda(context).hasKey))
             } catch (e: SourceProblem) { ScanState.Failed(codes, lookupTrouble(e.state)) }
         }
     }
@@ -114,10 +124,16 @@ fun BarcodeScannerScreen(foods: List<FoodItem>, back: () -> Unit, create: (Strin
                 }
                 is ScanState.Asking -> Over { Text("Looking up ${s.code}…", color = Ink, fontSize = 16.sp) }
                 is ScanState.Missing -> Over {
-                    Text("No product found", color = Gold, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    Text("No database has nutrition facts for ${s.code}. Copy them from the label once, and it scans from then on.", color = Ink, fontSize = 14.sp, textAlign = TextAlign.Center)
-                    MainButton("Create a Food With It", Modifier.fillMaxWidth()) { create(s.code) }
-                    QuietButton("Scan Again", Modifier.fillMaxWidth()) { again() }
+                    val name = listOf(s.food.brand, s.food.name).filter { it.isNotBlank() }.joinToString(", ")
+                    Text(if (name.isEmpty()) "No product found" else "Only the name was found", color = Gold, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    if (name.isNotEmpty()) Text(name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+                    Text("No database has nutrition facts for ${s.code}. Take them from the label once, and it scans from then on.", color = Ink, fontSize = 14.sp, textAlign = TextAlign.Center)
+                    s.doubt?.let { Text(it, color = Orange, fontSize = 13.sp, textAlign = TextAlign.Center) }
+                    MainButton("Scan Nutrition Label", Modifier.fillMaxWidth()) { label(s.food) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        QuietButton("Type It In", Modifier.weight(1f)) { create(s.food) }
+                        QuietButton("Scan Again", Modifier.weight(1f)) { again() }
+                    }
                 }
                 is ScanState.Failed -> Over {
                     Text(s.why, color = Orange, fontSize = 15.sp, textAlign = TextAlign.Center)
@@ -139,4 +155,4 @@ fun BarcodeScannerScreen(foods: List<FoodItem>, back: () -> Unit, create: (Strin
 
 /** A panel over the picture. */
 @Composable
-private fun Over(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.padding(20.dp).widthIn(max = 380.dp).clip(CardShape).background(Raised).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+private fun Over(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.padding(20.dp).widthIn(max = 380.dp).clip(CardShape).background(Raised).verticalScroll(rememberScrollState()).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp), content = content)

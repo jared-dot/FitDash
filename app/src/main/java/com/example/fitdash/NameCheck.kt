@@ -4,9 +4,8 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.IOException
@@ -42,7 +41,7 @@ fun readNames(text: String, names: List<String>): List<NameAnswer> {
 
 /** Asks the AI about new exercise names once and saves the answers. Runs apart from the screens, so leaving one doesn't stop it. */
 object NameCheck {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = backgroundScope(Dispatchers.Main)
     var running by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
@@ -71,6 +70,11 @@ object NameCheck {
                 failedAt = 0L
             } catch (e: IOException) {
                 error = e.message
+                failedAt = System.currentTimeMillis()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = unexpected(e)
                 failedAt = System.currentTimeMillis()
             } finally {
                 running = false

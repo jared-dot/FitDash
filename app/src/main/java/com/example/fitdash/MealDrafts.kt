@@ -16,9 +16,7 @@ import java.io.IOException
 import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -186,7 +184,7 @@ fun sharePhotos(c: Context, files: List<File>, prompt: String) {
 
 /** Works through drafts one at a time, apart from any screen. A failure is kept on its draft, which stays pending and can be tried again. */
 object DraftQueue {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = backgroundScope(Dispatchers.Main)
     var working by mutableStateOf<Set<Long>>(emptySet())
         private set
 
@@ -210,6 +208,9 @@ object DraftQueue {
                 dao.changeDraft(id) { it.failed(e.message ?: "Something went wrong. Try again.") }
                 // No connection, a refused key or a used-up limit would stop the next one as well. An answer that couldn't be read wouldn't.
                 if (e is AiProblem && e.kind !in setOf(AiTrouble.UNREADABLE, AiTrouble.REFUSED, AiTrouble.BLIND)) stopped = true
+            } catch (e: Exception) {
+                val why = unexpected(e)
+                dao.changeDraft(id) { it.failed(why) }
             } finally {
                 working = working - id
             }

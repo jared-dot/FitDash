@@ -1,6 +1,7 @@
 package com.example.fitdash
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.room.*
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -262,11 +263,28 @@ private val addPhotoIfMissing = object : Migration(8, 9) {
     }
 }
 
-private var instance: Db? = null
-fun database(context: Context): Db = instance ?: openDatabase(context, "workouts.db").also { instance = it }
+/**
+ * The DEXA builds (0.9.2 and 1.0.1) keep scans in pounds, which they call version 10. Nothing else is different, so their scans are set aside again the way
+ * version 7 does it, and everything else stays as it is. Without a way back, this version couldn't open that data at all.
+ */
+private val backFromDexa = object : Migration(10, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) { (listOf("DROP TABLE IF EXISTS `BodyScanInPounds`") + dexaScansAside).forEach { db.execSQL(it) } }
+}
+/** The newest format there's a way back from. */
+private const val READS_UP_TO = 10
+
+private const val FILE = "workouts.db"
+/** Whether the data was saved by a later FitDash in a format this one doesn't know. It's left alone then. */
+fun madeByNewer(context: Context): Boolean = context.getDatabasePath(FILE).let { f ->
+    f.exists() && runCatching { SQLiteDatabase.openDatabase(f.path, null, SQLiteDatabase.OPEN_READONLY).use { it.version } }.getOrDefault(0) > READS_UP_TO }
+
+@Volatile private var instance: Db? = null
+private val opening = Any()
+/** One for the whole app. Widgets and workers ask from threads of their own, and two at once would get in each other's way. */
+fun database(context: Context): Db = instance ?: synchronized(opening) { instance ?: openDatabase(context, FILE).also { instance = it } }
 /** Any version from 1 on is brought up to date without losing anything. */
 fun openDatabase(context: Context, name: String): Db = Room.databaseBuilder(context, Db::class.java, name)
-    .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste, addPhotoIfMissing).build()
+    .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste, addPhotoIfMissing, backFromDexa).build()
 
 fun parseCsv(text: String, by: Char = ','): List<List<String>> {
     val rows = mutableListOf<List<String>>()
