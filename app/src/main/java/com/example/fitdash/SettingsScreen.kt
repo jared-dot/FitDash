@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.sp
 import androidx.health.connect.client.PermissionController
 import kotlinx.coroutines.launch
 
+private const val KO_FI = "https://ko-fi.com/jarednazarethalasaas"
+
 /** The main list, and what its rows open. */
 enum class SettingsPage(val title: String) {
     MAIN("Settings"),
@@ -205,6 +207,12 @@ private fun MainSettings(sets: List<SetEntry>, me: Me, t: Targets, resumes: Int,
         { SettingRow("Re-run Setup Guide", onClick = openSetup) },
         { SettingRow("Import Data", "Health Connect or a file", onClick = openImport) },
         { SettingRow("Backup & Export") { open(SettingsPage.BACKUP) } }
+    )
+
+    GroupTitle("Credits & Support")
+    Rows(
+        { SettingRow("Built by Jared Alasa-as") },
+        { SettingRow("Support on Ko-fi", detail = KO_FI.removePrefix("https://")) { openLink(context, KO_FI) } }
     )
 }
 

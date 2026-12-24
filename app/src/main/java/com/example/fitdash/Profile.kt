@@ -103,6 +103,12 @@ fun openApp(c: Context, id: String) {
     toast(c, "Couldn't open that app")
 }
 
+/** Opens a web page. A phone without a browser gets to see the address. */
+fun openLink(c: Context, url: String) {
+    try { c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    catch (e: ActivityNotFoundException) { toast(c, "No browser found. The address is ${url.removePrefix("https://")}") }
+}
+
 fun openHealthConnect(c: Context) = try {
     c.startActivity(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 } catch (e: ActivityNotFoundException) { openApp(c, "com.google.android.apps.healthdata") }

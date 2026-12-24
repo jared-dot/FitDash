@@ -128,6 +128,12 @@ The APK ends up in `app/build/outputs/apk/debug`. Every push to `main` also buil
 
 </details>
 
+## Credits
+
+Built by **Jared Alasa-as**. FitDash is free. If it helps you, you can [support it on Ko-fi](https://ko-fi.com/jarednazarethalasaas).
+
+<a href="https://ko-fi.com/jarednazarethalasaas"><img src="https://img.shields.io/badge/Support%20on-Ko--fi-F2A7C3?style=flat-square&logo=kofi&logoColor=F2A7C3&labelColor=141419" alt="Support on Ko-fi"></a>
+
 ## Small print
 
 The screenshots are the real app with made-up data. Calories, body fat and strength levels are estimates, not medical advice.

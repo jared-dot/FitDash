@@ -248,7 +248,7 @@ def settings():
     sh(f'am force-stop {PKG}')
     launch()
     tap('Settings')
-    for group in ('PROFILE & GOALS', 'APPEARANCE', 'TRACKING & PACING', 'AI & COACH', 'CONNECTIONS & SYNC', 'APP & UPDATES'):
+    for group in ('PROFILE & GOALS', 'APPEARANCE', 'TRACKING & PACING', 'AI & COACH', 'CONNECTIONS & SYNC', 'APP & UPDATES', 'CREDITS & SUPPORT'):
         expect(shows(group), f'Settings has {group}')
         shot('07_settings_' + group.split()[0].lower())
     up()
@@ -283,6 +283,19 @@ def settings():
     tap('Expand Steps', scroll=False)
     expect(shows('Recent activities'), 'and come back with it')
     alive('settings')
+
+
+def credits():
+    """Who made it, and a link that opens."""
+    fresh()
+    tap('Settings')
+    expect(shows('Built by Jared Alasa-as'), 'Settings says who built it')
+    expect(shows('Support on Ko-fi'), 'and how to support it')
+    shot('07b_credits', log=True)
+    tap('Support on Ko-fi')
+    time.sleep(3)
+    expect('ko-fi.com/jarednazarethalasaas' in sh('dumpsys activity activities'), 'the link opens in the browser')
+    alive('credits')
 
 
 def tour(looks):
@@ -697,7 +710,7 @@ if __name__ == '__main__':
     if sys.argv[2:] != ['setup']:
         skip_setup()
     # Split up, so each part is done within a quarter of an hour
-    parts = {'app': (seed, dashboard, strength, history, profile, settings, widgets, reminder),
+    parts = {'credits': (credits,), 'app': (seed, dashboard, strength, history, profile, settings, widgets, reminder),
              'looks': (seed, macros, looks, exercises),
              'glass': (seed, glass, glass_log),
              'timer': (seed, timer),
