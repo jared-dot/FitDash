@@ -242,7 +242,7 @@ def usda():
     shot('64_search', log=True)
     seen = ' | '.join(texts())
     print('SEARCH', seen[:900])
-    expect('USDA: Done' in seen or 'demo key' in seen or 'USDA couldn' in seen or 'USDA took' in seen or shows('USDA', False), 'USDA answers, or the app says why not')
+    expect('USDA: Done' in seen or 'demo key' in seen or 'USDA couldn' in seen or 'USDA took' in seen or shows('USDA: ') or find('USDA', False), 'USDA answers, or the app says why not')
     alive('searching')
 
 

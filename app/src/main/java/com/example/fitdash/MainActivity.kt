@@ -20,12 +20,13 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var resumes by mutableIntStateOf(0)
-    override fun onPause() { super.onPause(); RestTimer.visible = false }
-    override fun onResume() { super.onResume(); RestTimer.visible = true; Front.visible = true; RestNotes.cancel(this, RestNotes.DONE); RestTimer.tick(); CoachJob.onOpen(this); AppUpdater.onOpen(this); tidyPhotos(); resumes++ }
+    // An answer that comes in while the app is on its way out counts as one you didn't see. `onStop` can be a second later than that.
+    override fun onPause() { super.onPause(); RestTimer.visible = false; Front.visible = false }
+    override fun onResume() { super.onResume(); RestTimer.visible = true; Front.visible = true; DraftQueue.open?.let { AiNotes.seen(this, it) }; RestNotes.cancel(this, RestNotes.DONE); RestTimer.tick(); CoachJob.onOpen(this); AppUpdater.onOpen(this); tidyPhotos(); resumes++ }
     /** The day the photos of earlier days were last cleared out. */
     private var tidied: LocalDate? = null
     private fun tidyPhotos() { LocalDate.now().let { if (it != tidied) { tidied = it; HealthSync.scope.launch { runCatching { DraftPhotos.tidy(applicationContext) } } } } }
-    override fun onStop() { super.onStop(); Front.visible = false; CoachJob.onLeave(); AppUpdater.onLeave(); Widgets.refresh(this); HealthSync.later(this) }
+    override fun onStop() { super.onStop(); CoachJob.onLeave(); AppUpdater.onLeave(); Widgets.refresh(this); HealthSync.later(this) }
     /** The card a widget asked for, until the dashboard has shown it. */
     private var wantedCard by mutableStateOf<Int?>(null)
     /** The draft a notification leads to, and whether it leads to the coach. */

@@ -55,7 +55,7 @@ jobs:
           last=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty')
           if [ -n "$last" ] && git rev-parse -q --verify "$last" > /dev/null; then git log "$last"..HEAD --format='%B'; else git log -1 --format=%b; fi > notes.md
           # The mark that asks for the emulator checks is nothing to read about
-          sed -i 's/ *\[emulator\]//' notes.md
+          sed -i 's/ *\[emulator[^]]*\]//' notes.md
           { echo "## v$VERSION"; cat notes.md; ls -l "FitDash-$VERSION.apk"; } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Publish
