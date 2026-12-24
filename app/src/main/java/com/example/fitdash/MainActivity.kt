@@ -112,11 +112,17 @@ class MainActivity : ComponentActivity() {
                 }
                 val reported = if (live) health.day else samples[mock.mod(samples.size)].let { if (cardio) it else it.copy(activities = emptyList()) }
                 val details by myDetails.collectAsState(emptyList())
-                // What the coach gets to see of today, item by item
+                // What the coach gets to see of today and the week before it, item by item
                 val iso = LocalDate.now().toString()
-                val foods by remember(iso) { database(applicationContext).food().entries(iso) }.collectAsState(emptyList())
+                val eaten by remember(iso) { database(applicationContext).food().entriesBetween("${LocalDate.parse(iso).minusDays(7)}", iso) }.collectAsState(emptyList())
+                val exercises by remember { dao.exercises() }.collectAsState(emptyList())
                 val pending by remember { database(applicationContext).food().draftCount() }.collectAsState(0)
-                val log = remember(foods, pending, sets, details, cardio) { CoachLog(foods, pending, workoutMinutes(workoutParts(sets, details.associateBy { it.date }, java.time.Instant.now(), java.time.ZoneId.systemDefault())), cardio) }
+                val log = remember(eaten, reported, pending, sets, details, exercises, cardio) {
+                    val items = foodItems(eaten, reported.sharedFoods)
+                    val byDate = details.associateBy { it.date }
+                    CoachLog(items.filter { it.date == iso }, pending, workoutMinutes(workoutParts(sets, byDate, java.time.Instant.now(), java.time.ZoneId.systemDefault())), cardio,
+                        items.filter { it.date < iso }, byDate, exercises.associate { it.name to it.notes })
+                }
                 // The food diary comes before Health Connect on every date it has something for
                 val food by myFood.collectAsState(emptyList())
                 val day = remember(reported, food) { reported.withDiary(food.associateBy { it.date }, LocalDate.now()) }
@@ -173,7 +179,7 @@ class MainActivity : ComponentActivity() {
                     "settings" -> SettingsScreen(dao, sets, raw, me, t, resumes, settingsPage, changed, { settingsPage = SettingsPage.MAIN; screen = "import" }, { scope.launch { setup.begin() } }, home)
                     "import" -> ImportScreen { screen = "settings" }
                     else -> DashboardScreen(dao, name, sets, body, me, health.body.takeIf { live }, day, t, shown, cardio, desk,
-                        Sync(live, asked, health.syncedAt, health.trouble) { asked = true; syncs++ }, changed, card, { wantedCard = null }, Go({ screen = "log" }, openBody, settings, { screen = "food" }))
+                        Sync(live, asked, health.syncedAt, health.trouble) { asked = true; syncs++ }, changed, card, { wantedCard = null }, Go({ screen = "log" }, openBody, settings, { screen = "food" }, { screen = "progress" }))
                 } }
             }
         }

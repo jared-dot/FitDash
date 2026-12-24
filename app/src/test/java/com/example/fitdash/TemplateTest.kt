@@ -7,6 +7,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,10 +20,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -96,6 +100,46 @@ class TemplateTest {
         compose.onNodeWithText("Food").performClick()
         compose.waitUntil(5_000) { opened.size == 3 }
         assertEquals("tapping the open tab again says so", Tab.FOOD to true, opened.last())
+    }
+
+    @Test fun `cards fold at their top part in the signature look, and their buttons still work`() {
+        var open by mutableStateOf(true); var flips = 0; var standards = 0; var log = 0; var doubles = 0; var progress = 0
+        runBlocking { lookStore(app).setTemplate(AppTemplate.GTA6) }
+        compose.setContent { AppTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
+            val folds = Look.now.signature
+            StatCard("Strength", "2/4 workouts this week", "Novice • Level 2/5", Pink, 2f, Glyph.Heart, null, {}, if (folds) Fold(open) { flips++; open = !open } else null, { doubles++ }, info = { standards++ }, chip = true, segments = topTier) {
+                MainButton("Open Workout Log") { log++ }
+            }
+            ProgressCard { progress++ }
+        } } }
+        compose.waitUntil(5_000) { Look.now.signature }
+        compose.onNodeWithText("Open Workout Log").performClick(); compose.onNodeWithText("Novice • Level 2/5").performClick()
+        assertEquals("the buttons do their own thing", listOf(1, 1, 0), listOf(log, standards, flips))
+        compose.onNodeWithContentDescription("Collapse Strength", useUnmergedTree = true).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Open Workout Log").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithContentDescription("Expand Strength", useUnmergedTree = true).assertExists()
+        // Long enough after the last tap not to be a double tap
+        Thread.sleep(320); shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400))
+        compose.onNodeWithText("2/4 workouts this week", useUnmergedTree = true).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Open Workout Log").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf(true, 2, 0), listOf(open, flips, doubles))
+        compose.onNodeWithText("Trends & Body Composition", useUnmergedTree = true).performScrollTo().performClick(); assertEquals(1, progress)
+
+        runBlocking { lookStore(app).setTemplate(AppTemplate.SWISS) }
+        compose.waitUntil(5_000) { !Look.now.signature }
+        compose.onNodeWithContentDescription("Collapse Strength", useUnmergedTree = true).assertDoesNotExist(); compose.onNodeWithText("Open Workout Log").assertExists()
+        assertEquals(setOf(1, 3), foldedCards("1,3")); assertEquals(setOf(0), foldedCards(" 0,9,x")); assertTrue(foldedCards(null).isEmpty() && foldedCards("").isEmpty())
+    }
+
+    @Test fun `the setup guide offers every look, and one tap changes the whole app`() {
+        runBlocking { lookStore(app).setTemplate(AppTemplate.GTA6) }
+        compose.setContent { AppTheme { Column(Modifier.verticalScroll(rememberScrollState())) { LookStep() } } }
+        compose.onNodeWithText("Choose Your Look").assertExists(); compose.onNodeWithText("Settings under Appearance", substring = true).assertExists()
+        for (t in AppTemplate.entries) compose.onNodeWithText(t.label, useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Liquid Glass").performScrollTo().performClick(); compose.waitUntil(5_000) { Look.now.glass }
+        compose.onNodeWithText("Dark").performScrollTo().performClick(); compose.waitUntil(5_000) { Look.now.dark }
+        assertEquals(listOf(SetupStep.PROFILE, SetupStep.LOOK, SetupStep.HEALTH), SetupStep.entries.take(3)); assertEquals(6, SETUP_STEPS)
+        runBlocking { lookStore(app).setMode(ThemeMode.SYSTEM); lookStore(app).setTemplate(AppTemplate.GTA6) }
     }
 
     private fun targetsOf(protein: Int, carbs: Int, fat: Int) = Targets(170.0, 4, 6500, 480, 1700, protein, carbs, fat, 5.0, 90)

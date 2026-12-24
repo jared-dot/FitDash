@@ -142,6 +142,7 @@ data class DayFood(val date: String, val kcal: Double, val protein: Double, val 
 @Dao
 interface FoodDao {
     @Query("SELECT * FROM FoodLogEntry WHERE date = :date ORDER BY at, id") fun entries(date: String): Flow<List<FoodLogEntry>>
+    @Query("SELECT * FROM FoodLogEntry WHERE date >= :from AND date <= :to ORDER BY date, at, id") fun entriesBetween(from: String, to: String): Flow<List<FoodLogEntry>>
     @Query("SELECT * FROM FoodLogEntry WHERE date = :date AND meal = :meal ORDER BY at, id") suspend fun entriesOf(date: String, meal: Meal): List<FoodLogEntry>
     @Query("SELECT * FROM FoodLogEntry WHERE date >= :from ORDER BY date DESC, at, id") suspend fun entriesSince(from: String): List<FoodLogEntry>
     @Query(DAY_TOTALS) fun totals(): Flow<List<DayFood>>

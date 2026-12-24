@@ -54,7 +54,7 @@ class StatsTest {
         val text = chatPrompt("Should I train today?", Day(steps = 588), targets.copy(fatMultiplier = 1.6), sets, body, tuesday, true, me = Me())
         assertTrue(text, "MY QUESTION\nShould I train today?" in text)
         assertTrue(text, "daysSinceLastWorkout: 6" in text)
-        assertTrue(text, "2026-12-16: Incline Barbell Bench Press 145x8, 145x7" in text)
+        assertTrue(text, "2026-12-16 (Wed, 6 days ago): 2 sets done, no RPE logged\n- Incline Barbell Bench Press (" in text && "): 145x8, 145x7. Best e1RM" in text)
         assertTrue(text, "scaleBodyFat (ESTIMATE): 29.6% on 2026-12-22 (scale reading 18.5% × 1.6, my own calibration)" in text)
         assertFalse("sample data" in text)
         val without = chatPrompt("", Day(), targets, emptyList(), null, tuesday, false)

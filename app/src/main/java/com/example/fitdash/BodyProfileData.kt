@@ -67,6 +67,8 @@ fun aboutMe(me: Me, t: Targets, body: BodyStats?, today: LocalDate): String = bu
     me.previous?.let { appendLine("previousDexa (GROUND TRUTH): ${line(it)}. Change since: ${scanChange(it, anchor!!)}") }
     if (body?.weight != null) {
         appendLine("scaleWeight: %.1f lbs on ${body.weight.date}".format(body.weight.value) + (t.goalWeight?.let { ", ${signed(it - body.weight.value, "lbs")} to goal" } ?: ""))
+        if (body.weights.size > 1) appendLine("latestWeighIns: " + body.weights.takeLast(7).joinToString { "%.1f on ${it.date}".format(it.value) })
+        body.rate?.takeIf { body.enoughWeighIns }?.let { appendLine("rate: ${signed(it, "lbs")} a week over the last two weeks") }
         body.weekChange?.let { appendLine("weeklyTrend: ${signed(it, "lbs")} against last week's average") }
         body.change?.let { appendLine("changeOver4Weeks: ${signed(it, "lbs")}") }
         val raw = body.rawFat

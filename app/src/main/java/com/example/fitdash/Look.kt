@@ -27,8 +27,8 @@ import org.json.JSONObject
 
 /** `locked` means the template has one faithful look: always dark, with its own accent. */
 enum class AppTemplate(val label: String, val detail: String, val locked: Boolean, val accent: AccentPreset) {
-    GTA6("GTA 6", "The signature phone look", true, AccentPreset.BLUE),
-    LIQUID_GLASS("Liquid Glass", "Clear glass over clean cards", false, AccentPreset.BLUE),
+    GTA6("GTA 6", "Signature dark HUD", true, AccentPreset.BLUE),
+    LIQUID_GLASS("Liquid Glass", "Apple-inspired glass, light or dark", false, AccentPreset.BLUE),
     SWISS("Swiss Editorial", "Big type, flat blocks, one color", false, AccentPreset.SCARLET),
     WARM_PAPER("Warm Paper", "Soft paper tones and a serif", false, AccentPreset.CORAL)
 }

@@ -41,13 +41,14 @@ def expect(ok, what):
     print('ok:', what, flush=True) if ok else fail(what)
 
 
-def shot(name):
+def shot(name, log=False):
+    """With `log`, the picture is also in the job's log as text, for whoever can't open the artifact."""
     time.sleep(0.8)
     raw = subprocess.run(['adb', 'exec-out', 'screencap', '-p'], capture_output=True).stdout
     image = Image.open(io.BytesIO(raw)).convert('RGB')
     os.makedirs('screenshots', exist_ok=True)
     image.resize((540, image.height * 540 // image.width)).save(f'screenshots/{name}.png')
-    if os.environ.get('SHOTS_IN_LOG'):
+    if log or os.environ.get('SHOTS_IN_LOG'):
         small = io.BytesIO()
         image.resize((432, image.height * 432 // image.width)).save(small, 'JPEG', quality=72)
         text = base64.b64encode(small.getvalue()).decode()
@@ -237,9 +238,15 @@ def open_log():
     if not find('Open Workout Log'):
         up()
         if not shows('Open Workout Log'):
-            up()
-            tap('Strength')
+            card('Strength')
     tap('Open Workout Log')
+
+
+def card(name):
+    """Goes to a card with its tile at the top of the dashboard. A tap on the card itself would fold it in the signature look."""
+    up()
+    tap(name, scroll=False)
+    time.sleep(1)
 
 
 def back():

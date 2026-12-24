@@ -7,12 +7,27 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /*
- * The detail behind the coach's averages: what was eaten today and how it was measured, the last week day by day, and every walk and workout with its
- * length. It goes into the copied prompt and into what's sent when you tap Analyze.
+ * The detail behind the coach's averages: every food with its amount and what's left of the day, every set with its effort and notes, and each night's
+ * sleep and day's steps. It goes into the copied prompt and into what's sent when you tap Analyze.
  */
 
-/** What the coach sees beyond the daily numbers. `minutes` is how long each day's workout took, for days that have times. */
-class CoachLog(val foods: List<FoodLogEntry> = emptyList(), val pending: Int = 0, val minutes: Map<String, Int> = emptyMap(), val cardio: Boolean = false)
+/** What the coach is told to do with it. The same words go into the copied prompt. */
+const val BUDGET_RULE = "Respect the user's remaining calorie budget and already-logged foods when suggesting meals or snacks (do not tell the user to add protein without accounting for remaining calories)."
+
+/**
+ * What the coach sees beyond the daily numbers. `foods` is today and `earlier` the seven days before it. `minutes` is how long each day's workout took,
+ * for days that have times. `details` has each workout's effort and note by date, and `exerciseNotes` the note kept with an exercise, by its name.
+ */
+class CoachLog(
+    val foods: List<FoodLogEntry> = emptyList(), val pending: Int = 0, val minutes: Map<String, Int> = emptyMap(), val cardio: Boolean = false,
+    val earlier: List<FoodLogEntry> = emptyList(), val details: Map<String, WorkoutDetail> = emptyMap(), val exerciseNotes: Map<String, String> = emptyMap()
+)
+
+/** Every food by day, chosen the way the day's totals are: from the food diary where it has something, and otherwise from what other apps shared. */
+fun foodItems(diary: List<FoodLogEntry>, shared: List<FoodLogEntry>): List<FoodLogEntry> {
+    val own = diary.map { it.date }.toSet()
+    return diary + shared.filter { it.date !in own }
+}
 
 private val weekday = DateTimeFormatter.ofPattern("EEE MMM d", Locale.US)
 
@@ -21,10 +36,19 @@ private fun Macros.exact() = "%,d kcal, P ${fmt(tenth(protein))} g, C ${fmt(tent
 /** "786 of 1,700, 914 left" or "1,760 of 1,700, 60 over" */
 private fun against(have: Int, goal: Int, unit: String): String = GoalProgress(have, goal).let { "%,d of %,d$unit, ".format(have, goal) + if (it.isOver) "%,d$unit over".format(it.over) else "%,d$unit left".format(it.left) }
 
+/** What's typed in a note can have any length and line breaks. Here it's one line. */
+private fun oneLine(note: String, most: Int = 400) = note.replace(Regex("\\s+"), " ").trim().let { if (it.length > most) it.take(most).trimEnd() + "…" else it }
+
+/** "250 g", "1 cup (240 g)" or "280 g − 70 g bones = 210 g eaten" */
+private fun amountOf(e: FoodLogEntry): String {
+    val served = e.served
+    if (served != null && e.wasteGrams > 0) return wasteSum(served, e.waste)
+    return e.amountText + if (e.grams == null || Regex("""\d ?g\b""") in e.amountText) "" else " (${fmt(tenth(e.grams))} g)"
+}
+
 /** One food as it was logged: how much, what was taken off, its numbers, and how sure they are. */
 fun foodLine(e: FoodLogEntry): String {
-    val served = e.served
-    val size = if (served != null && e.wasteGrams > 0) wasteSum(served, e.waste) else e.amountText
+    val size = amountOf(e)
     val from = listOfNotNull("AI estimate".takeIf { e.source.byAi }, when (e.basis) { WeightBasis.SCALE_GRAMS -> "weighed on a scale"; WeightBasis.REFERENCE_ESTIMATE -> "weight judged from a photo"; null -> null })
     return "- ${e.name}" + (if (e.brand.isBlank() || e.name.contains(e.brand, ignoreCase = true)) "" else " (${e.brand})") + ", $size: ${e.macros.exact()}" + if (from.isEmpty()) "" else " [${from.joinToString(", ")}]"
 }
@@ -44,8 +68,34 @@ fun foodLogText(log: CoachLog, d: Day, t: Targets): String = buildString {
     appendLine("- protein: ${against(d.protein, t.protein, " g")}")
     appendLine("- carbs: ${against(d.carbs, t.carbs, " g")}")
     appendLine("- fat: ${against(d.fat, t.fat, " g")}")
-    append("Protein window: " + proteinGauge(d.protein, t.protein, d.kcal, t.kcal).let { "${it.value}. ${it.note}" })
+    appendLine("Protein window: " + proteinGauge(d.protein, t.protein, d.kcal, t.kcal).let { "${it.value}. ${it.note}" })
+    Meal.entries.filter { m -> log.foods.none { it.meal == m } }.takeIf { it.isNotEmpty() && log.foods.isNotEmpty() }?.let { appendLine("Meals with nothing logged yet: ${it.joinToString()}") }
+    append(budgetText(d, t))
 }
+
+/** What the rest of the day has room for, in one line, so no suggestion needs any adding up. */
+fun budgetText(d: Day, t: Targets): String {
+    fun room(name: String, have: Int, goal: Int, unit: String) = GoalProgress(have, goal).let { "$name " + if (it.isOver) "%,d$unit OVER".format(it.over) else "%,d$unit left".format(it.left) }
+    val kcal = t.kcal - d.kcal; val protein = t.protein - d.protein
+    return "REMAINING TODAY: " + listOf(room("calories", d.kcal, t.kcal, " kcal"), room("protein", d.protein, t.protein, " g"), room("carbs", d.carbs, t.carbs, " g"), room("fat", d.fat, t.fat, " g")).joinToString(", ") + "." +
+        (if (protein <= 0) "" else if (kcal <= 0) " There's no calorie room left for the missing protein." else if (protein * 4 > kcal) " The missing protein alone is %,d kcal, more than what's left, so the protein goal no longer fits today.".format(protein * 4)
+        else " The missing protein alone is %,d of those kcal.".format(protein * 4))
+}
+
+/** Everything eaten on the days before today, newest first and one line per meal. */
+fun earlierFoodsText(foods: List<FoodLogEntry>, today: LocalDate): String = buildString {
+    append(EARLIER_FOODS)
+    foods.filter { it.date < "$today" }.groupBy { it.date }.toList().sortedByDescending { it.first }.forEach { (date, day) ->
+        append("\n${LocalDate.parse(date).format(weekday)}")
+        for (meal in Meal.entries) {
+            val eaten = day.filter { it.meal == meal }
+            if (eaten.isNotEmpty()) append("\n- $meal: " + eaten.joinToString("; ") { e -> "${e.name}, ${amountOf(e)} (${e.macros.exact()})" })
+        }
+    }
+}
+
+private const val EARLIER_FOODS = "WHAT I ATE ON THOSE DAYS"
+private const val WORKOUTS = "WORKOUTS IN DETAIL"
 
 /** The seven full days before today, and where the weight is heading. Without `body`, weight stays out of it. */
 fun weekByDayText(d: Day, t: Targets, body: BodyStats?, today: LocalDate): String = buildString {
@@ -66,7 +116,7 @@ fun weekByDayText(d: Day, t: Targets, body: BodyStats?, today: LocalDate): Strin
     }
 }
 
-fun movementText(d: Day, t: Targets, sets: List<SetEntry>, today: LocalDate, now: Int?, log: CoachLog): String = buildString {
+fun movementText(d: Day, t: Targets, today: LocalDate, now: Int?, log: CoachLog): String = buildString {
     appendLine("ACTIVITY, STEPS AND SLEEP")
     append("Steps today: ${against(d.steps, t.steps, "")}")
     if (now != null) append(". Expected by ${clock(now)}: %,d. Pace: ".format(StepPaceEvaluator.expectedSteps(t.steps, now, t.activeDay)) + when (StepPaceEvaluator.evaluate(d.steps, t.steps, now, t.activeDay)) {
@@ -75,9 +125,67 @@ fun movementText(d: Day, t: Targets, sets: List<SetEntry>, today: LocalDate, now
     appendLine("Step goal streak: ${days(d.stepStreak)}")
     if (d.activities.isEmpty()) appendLine("Walks and workouts from a watch: " + if (log.cardio) "none in the last days" else "not read, because cardio tracking is off in the app")
     else { appendLine("Walks and workouts from a watch:"); d.activities.take(8).forEach { a -> appendLine("- ${a.name}, ${duration(a.minutes)}, ${a.start.toLocalDate().format(weekday)} at ${clock(a.start.hour * 60 + a.start.minute)}" + if (a.app.isBlank()) "" else " (${a.app})") } }
-    appendLine("Strength workouts this week, from Monday: ${workoutsThisWeek(sets, today)} of ${t.gym}")
+    d.stepDays.dropLast(1).takeLast(7).let { l -> if (l.any { it > 0 }) appendLine("Steps on the days before today: " + l.mapIndexed { i, n -> "${today.minusDays((l.size - i).toLong()).format(weekday)} ${if (n > 0) "%,d".format(n) else "no data"}" }.joinToString(", ")) }
     append("Sleep last night: " + if (d.sleepMin > 0) "${hm(d.sleepMin)} of ${hm(t.sleepMin)}" + (d.sleepScore?.let { ", score $it" } ?: "") else "no data")
     append(". Sleep goal streak: ${days(d.sleepStreak)}. Average of the last 7 nights: ${d.avgSleep?.let { hm(it) } ?: "no data"}.")
+    d.sleepDays.takeLast(7).let { l -> if (l.any { it > 0 }) append("\nNights, by the day I woke up: " + l.mapIndexed { i, n -> "${today.minusDays((l.lastIndex - i).toLong()).format(weekday)} ${if (n > 0) hm(n) else "no data"}" }.joinToString(", ")) }
+}
+
+private fun daysAgo(date: LocalDate, today: LocalDate) = when (val n = daysBetween(date, today)) { 0 -> "today"; 1 -> "yesterday"; else -> "$n days ago" }
+
+/** How the training week is going, and what says whether it's time to push or to ease off. */
+fun trainingText(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, now: Int?, log: CoachLog): String = buildString {
+    val done = all.filter { it.done && it.reps > 0 && it.date <= "$today" }
+    val week = weekStrip(done, t.gym, today).gauge
+    appendLine("WORKOUT WEEK AND RECOVERY")
+    appendLine("Workouts this week, from Monday: ${workoutsThisWeek(done, today)} of ${t.gym}. Days left in the week, today included: ${7 - daysBetween(startOfWeek(today), today)}. ${week.value}: ${week.note}")
+    val last = workoutDays(done).lastOrNull()
+    appendLine("Last workout: " + (last?.let { daysAgo(it, today) + (log.details["$it"]?.rpe?.let { r -> ", RPE ${fmt(r)} of 10" } ?: ", no RPE logged") } ?: "never"))
+    log.details.values.filter { it.rpe != null && it.date <= "$today" && it.date > "${today.minusDays(28)}" }.sortedByDescending { it.date }.take(6).let { l ->
+        if (l.isNotEmpty()) appendLine("Effort of the latest rated workouts (RPE, 10 is nothing left): " + l.joinToString { "${it.date} ${fmt(it.rpe!!)}" })
+    }
+    done.filter { it.date > "${today.minusDays(14)}" }.groupBy { categoryOf(it.category, it.exercise) }.mapValues { (_, l) -> LocalDate.parse(l.maxOf { it.date }) }.toList().sortedByDescending { it.second }.let { l ->
+        if (l.isNotEmpty()) appendLine("Muscle groups last trained: " + l.joinToString { "${it.first} ${daysAgo(it.second, today)}" })
+    }
+    if (d.nights.isNotEmpty()) appendLine("Sleep ${if (sleepBalance(d, t.sleepMin) < 0) "debt" else "surplus"} over the last ${d.nights.size} nights: ${hm(sleepBalance(d, t.sleepMin))}")
+    append("Recovery status worked out by the app from today's steps, sleep and food: ${if (now == null) "not known" else status(d, t, now / 60)}")
+}
+
+/**
+ * The latest workouts, newest first. Every set with whether it's done, what was written next to it and whether it was a record, how each lift's best
+ * estimated max compares with the time before, how hard the workout was and the note that goes with it.
+ */
+fun workoutsText(all: List<SetEntry>, today: LocalDate, log: CoachLog, count: Int = 6): String {
+    val sets = all.filter { it.date <= "$today" && !(it.done && it.reps <= 0) }
+    val done = sets.filter { it.done }
+    val records = trophies(done)
+    val best = done.filter { it.weight > 0 }.groupBy { it.exercise to it.sessionRole }.mapValues { (_, l) -> l.groupBy { it.date }.mapValues { (_, day) -> day.maxOf { it.e1rm } } }
+    val told = mutableSetOf<String>()
+    return "$WORKOUTS, newest first. Sets are weight in lbs x reps.\n" + sets.groupBy { it.date }.toList().sortedByDescending { it.first }.take(count).joinToString("\n") { (date, day) ->
+        val detail = log.details[date]
+        val ticked = day.count { it.done }
+        val state = if (ticked == day.size) "${plural(day.size, "set")} done" else if (ticked == 0) "${plural(day.size, "set")} planned, none done" + (if (date == "$today") " yet" else "")
+            else "$ticked of ${day.size} sets done" + (if (date == "$today" && detail?.finished != true) ", still under way" else "")
+        val on = LocalDate.parse(date)
+        val head = "$date (${on.dayOfWeek.name.take(3).lowercase().replaceFirstChar { it.uppercase() }}, ${daysAgo(on, today)}): " +
+            listOfNotNull(state, log.minutes[date]?.let { duration(it) }, detail?.rpe?.let { "RPE ${fmt(it)} of 10" } ?: "no RPE logged").joinToString(", ")
+        val note = detail?.notes?.takeIf { it.isNotBlank() }?.let { "\n  Workout note: ${oneLine(it)}" }.orEmpty()
+        head + note + sessions(day).joinToString("") { s ->
+            val lift = best[s.name to s.role]
+            val now = lift?.get(date)
+            val before = lift?.keys?.filter { it < date }?.maxOrNull()
+            "\n- ${plainName(s.name).ifEmpty { s.name }} (${listOfNotNull(categoryOf(s.sets.first().category, s.name), "secondary".takeIf { s.role == SessionRole.SECONDARY }, "superset".takeIf { s.superset > 0 }).joinToString()}): " +
+                s.sets.joinToString(", ") { x -> (if (x.weight > 0) "${fmt(x.weight)}x${x.reps}" else "bodyweight x ${x.reps}") + (if (x.id in records) " PR" else "") + (if (x.done) "" else " not done") + (if (x.notes.isBlank()) "" else " [note: ${oneLine(x.notes)}]") } +
+                (if (now == null) "" else ". Best e1RM %.1f lbs, ".format(now) + (before?.let { "${signed(now - lift.getValue(it), "lbs")} since $it" } ?: "the first time it's logged")) +
+                (log.exerciseNotes[s.name]?.takeIf { it.isNotBlank() && told.add(s.name) }?.let { ". My note on this exercise: ${oneLine(it)}" } ?: "")
+        }
+    }.ifEmpty { "none" }
+}
+
+/** For an AI that takes less text at once: without the foods of earlier days, and only the two latest workouts. Today stays complete. */
+fun shorter(summary: String): String = summary.split("\n\n").filterNot { it.startsWith(EARLIER_FOODS) }.joinToString("\n\n") { block ->
+    if (!block.startsWith(WORKOUTS)) block
+    else { var seen = 0; block.lines().takeWhile { line -> if (Regex("""^\d{4}-\d\d-\d\d \(""") in line) seen++; seen <= 2 }.joinToString("\n") }
 }
 
 /** How long each day's strength workout took, from its first set to its last. Days without times are left out. */

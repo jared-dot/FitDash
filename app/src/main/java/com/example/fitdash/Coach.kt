@@ -66,7 +66,10 @@ private fun setsLine(day: List<SetEntry>) = sessions(day).joinToString("; ") { s
     plainName(s.name).ifEmpty { s.name } + " " + s.sets.joinToString(", ") { "${fmt(it.weight)}x${it.reps}" }
 }
 
-/** Only today against today's goals, plus tonight's bedtime. Nothing about earlier days goes in, so nothing about them comes back. */
+/**
+ * Today against today's goals, plus tonight's bedtime. With `log` come the foods, the sets and what recovery is judged by, which includes the latest
+ * workouts and nights. The rules tell the coach to use those for today's advice, and not to go over earlier days.
+ */
 fun todaySummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, now: Int, body: BodyStats?, me: Me, log: CoachLog? = null): String = buildString {
     val sets = all.filter { it.date == today.toString() }
     val done = sets.filter { it.done && it.reps > 0 }
@@ -101,7 +104,7 @@ fun todaySummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, now:
     })
     append("loggedToday: ${setsLine(done).ifEmpty { "nothing" }}")
     if (planned.isNotEmpty()) append("\nplannedToday: ${planned.map { plainName(it.exercise) }.distinct().joinToString()}")
-    if (log != null) { append("\n\n" + foodLogText(log, d, t)); append("\n\n" + movementText(d, t, all, today, now, log)) }
+    if (log != null) { append("\n\n" + foodLogText(log, d, t)); append("\n\n" + movementText(d, t, today, now, log)); append("\n\n" + trainingText(d, t, all, today, now, log)); append("\n\n" + workoutsText(all, today, log, 4)) }
     append("\n\n" + pendingCall(d, t, body, me))
 }
 
@@ -190,19 +193,16 @@ fun weekSummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, body:
         appendLine(gap("protein", d.avgProtein, t.protein, d.protein))
         appendLine(gap("carbs", d.avgCarbs, t.carbs, d.carbs))
         append(gap("fat", d.avgFat, t.fat, d.fat))
-        if (log != null) { append("\n\n" + weekByDayText(d, t, body, today)); append("\n\n" + foodLogText(log, d, t)); append("\n\n" + movementText(d, t, sets, today, now, log)) }
+        if (log != null) {
+            append("\n\n" + weekByDayText(d, t, body, today))
+            if (log.earlier.isNotEmpty()) append("\n\n" + earlierFoodsText(log.earlier, today))
+            append("\n\n" + foodLogText(log, d, t))
+            append("\n\n" + movementText(d, t, today, now, log))
+            append("\n\n" + trainingText(d, t, all, today, now, log))
+            append("\n\n" + workoutsText(all, today, log))
+        }
         if (me != null) append("\n\n" + callSummary(d, t, body, me))
     }
-}
-
-/** The last few workouts, set by set, newest first. */
-fun recentWorkouts(all: List<SetEntry>, today: LocalDate, count: Int = 6, minutes: Map<String, Int> = emptyMap()): String {
-    val sets = all.filter { it.done && it.reps > 0 && it.date <= today.toString() }
-    return sets.groupBy { it.date }.toList().sortedByDescending { it.first }.take(count).joinToString("\n") { (date, day) ->
-        "$date" + (minutes[date]?.let { " (${duration(it)})" } ?: "") + ": " + sessions(day).joinToString("; ") { s ->
-            plainName(s.name) + (if (s.role == SessionRole.SECONDARY) " (secondary) " else " ") + s.sets.joinToString(", ") { "${fmt(it.weight)}x${it.reps}" + if (it.notes.isBlank()) "" else " (${it.notes})" }
-        }
-    }.ifEmpty { "none" }
 }
 
 /** A complete question for any AI chat. Copied to the clipboard, never sent by the app. */
@@ -216,6 +216,8 @@ fun chatPrompt(question: String, d: Day, t: Targets, sets: List<SetEntry>, body:
     appendLine("WHAT I WANT BACK")
     appendLine("- Answer my question first. Then give me 2 or 3 things to do today, each tied to something I actually logged, with its number.")
     appendLine("- If I have calories left, say what to eat next: real foods with amounts in grams and roughly what they add, so I reach my protein without going over on calories, carbs or fat.")
+    appendLine("- $BUDGET_RULE")
+    appendLine("- For training, go by my sets, e1RM changes, RPE and notes. They say how it really felt.")
     appendLine("- If I'm over a goal, tell me how to round off the day. Don't tell me to skip meals or make up for it.")
     appendLine("- Keep it short and specific. Skip general advice that would fit anyone.")
     appendLine()
@@ -230,13 +232,15 @@ fun chatPrompt(question: String, d: Day, t: Targets, sets: List<SetEntry>, body:
     appendLine()
     appendLine(weekByDayText(d, t, body, today))
     appendLine()
-    appendLine(movementText(d, t, sets, today, now, log))
+    if (log.earlier.isNotEmpty()) { appendLine(earlierFoodsText(log.earlier, today)); appendLine() }
+    appendLine(movementText(d, t, today, now, log))
+    appendLine()
+    appendLine(trainingText(d, t, sets, today, now, log))
     appendLine()
     appendLine("BACKGROUND AND AVERAGES")
     appendLine(weekSummary(d, t, sets, today, body, now, me, level))
     appendLine()
-    appendLine("RECENT WORKOUTS")
-    append(recentWorkouts(sets, today, minutes = log.minutes))
+    append(workoutsText(sets, today, log))
 }
 
 object Coach {
@@ -248,6 +252,8 @@ Style: short and punchy, under 25 words a bullet, in the voice of a dry, street-
 
 Body data: DEXA values are ground truth. Scale body fat is an estimate even when calibrated, so use it only for direction and never let it overrule the scan. Fit advice to my phase (cut, recomp or lean bulk), sex and lifting experience.
 Use only numbers from the summary. "no data", "not given" and "not set" mean not recorded, not zero, and aren't problems.
+Food: $BUDGET_RULE REMAINING TODAY has what's left, already worked out. Check every food you name against all four numbers in it, and give its rough calories. If the missing protein no longer fits in the calories left, say today's protein will land short, and don't push it.
+Training: WORKOUTS IN DETAIL has every set, the e1RM change of each lift, the RPE and my notes. The RPE and the notes say how it really felt. When one of them changes your advice, say which. An RPE of 9 or more, a short night or a note about something hurting means easing off, not adding weight.
 Never suggest skipping meals, crash dieting, making up for food eaten or eating below the daily calorie target, and give no medical advice."""
 
     private const val TODAY = """
@@ -255,7 +261,8 @@ This is the TODAY check-in. Talk only about today and tonight, and what can stil
 on_track: 1 bullet on something already going well today, with its number.
 fixes: 1 or 2 small wins I can start right now, each with the exact amount left and one concrete way to get it, such as a specific food for the protein left, a walk of a given length, the next exercise, or when to start winding down for the target bedtime.
 The food log lists what I ate, item by item. Use it: build on what's there, and suggest food that fits what's left of calories, protein, carbs and fat together. If I'm over on something, just steer the rest of the day.
-Be encouraging. Never mention missed workouts, earlier days, weekly averages, sleep debt or broken streaks, and never make me feel behind.
+The earlier workouts, nights and step days are there so you can judge how recovered I am and what to lift next. Use them for today's advice only, such as a weight to pick or a muscle to spare.
+Be encouraging. Never go over earlier days, and never mention missed workouts, weekly averages, sleep debt or broken streaks, and never make me feel behind.
 Never suggest changing the daily calorie target, and never react to a single day's weigh-in. Only if pendingCalorieAdjustment isn't "none", you may add half a sentence that the weekly trend points to a change worth checking in Week. Keep the focus on the calories and protein left today.
 Check timeNow: suggest only what fits in the time left. On a rest day, don't push a workout. If calories are over the goal, don't tell me to make up for it.
 If nothing is logged yet, treat it as a fresh start, not a failure."""
@@ -264,7 +271,8 @@ If nothing is logged yet, treat it as a fresh start, not a failure."""
 This is the WEEK check-in. Look at strength, steps, sleep, nutrition and body together, find the trends, and set up the week ahead.
 on_track: 1 or 2 bullets on what's going well, with the number that shows it. Use an empty list if nothing is.
 fixes: 1 or 2 practical adjustments for the coming week, the biggest lever first. Each names the gap with its number, then one concrete change.
-When food is the gap, use the last 7 days and today's food log to name the actual foods or days behind it.
+When food is the gap, use the last 7 days, meal by meal, and today's food log to name the actual foods or days behind it.
+When strength is the gap, use the sets, e1RM changes, RPE and notes to name the lift, and say what to change about it.
 Where two problems feed each other, such as short sleep and a stalled lift, say so in one bullet instead of two.
 - "This week" means startOfWeek..today and nothing else. If workoutsThisWeek is 0, never say or imply there was a workout this week.
 - For anything before startOfWeek, say "last week" or how many days ago it was, using daysSinceLastWorkout. Only mention workouts on the dates listed.
@@ -278,7 +286,10 @@ Where two problems feed each other, such as short sleep and a stalled lift, say 
 
     /** Returns the status label and the insight. Asks the same AI as everything else. Throws IOException with a message that can be shown. */
     suspend fun analyze(c: Context, mode: Mode, summary: String): Pair<String, String> =
-        firstThatWorks(AiSetup.coachChain(c), "Copy prompt still works.") { parse(AiClient.ask(it, prompt(mode, summary)), if (mode == Mode.Week) callFrom(summary) else null) }.second
+        firstThatWorks(AiSetup.coachChain(c), "Copy prompt still works.") { ai ->
+            val answer = try { AiClient.ask(ai, prompt(mode, summary)) } catch (e: AiProblem) { if (e.kind != AiTrouble.TOO_LONG) throw e; AiClient.ask(ai, prompt(mode, shorter(summary))) }
+            parse(answer, if (mode == Mode.Week) callFrom(summary) else null)
+        }.second
 
     /** Sorts exercise names the rules don't know. Only the names are sent. */
     suspend fun classify(c: Context, names: List<String>, known: List<String>): List<NameAnswer> {

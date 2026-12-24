@@ -20,7 +20,9 @@ data class Day(
     /** What each app counted today, and the one whose own count is used when Health Connect's combined total falls short. */
     val stepSources: List<StepSource> = emptyList(), val stepsFrom: String? = null, val stepsCombined: Int = 0, val stepsAllowed: Boolean = true, val stepsFailed: Boolean = false,
     /** How many days ago Health Connect had food logged, 0 being today. Today's numbers are from the food diary when `foodFromFitDash` is set. */
-    val foodDaysAgo: List<Int> = emptyList(), val foodFromFitDash: Boolean = false
+    val foodDaysAgo: List<Int> = emptyList(), val foodFromFitDash: Boolean = false,
+    /** What other apps logged today and on the seven days before, one by one, for the coach. */
+    val sharedFoods: List<FoodLogEntry> = emptyList()
 ) {
     /** Today is still in progress, so these average the 7 days before it and skip days with no data. */
     val avgSteps get() = average(stepDays.dropLast(1))

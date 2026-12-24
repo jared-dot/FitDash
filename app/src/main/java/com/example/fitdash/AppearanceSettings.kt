@@ -42,7 +42,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.isSystemInDarkTheme
 import kotlinx.coroutines.launch
 
-/** Template, light or dark, and accent. Everything on screen follows right away. `short` leaves out the accent, for the setup guide. */
+/** Template, light or dark, and accent. Everything on screen follows right away. `short` leaves out the accent and has bigger pictures, for the setup guide. */
 @Composable
 fun AppearancePicker(short: Boolean = false) {
     val context = LocalContext.current
@@ -58,7 +58,7 @@ fun AppearancePicker(short: Boolean = false) {
                     val on = t == now.template
                     Column(Modifier.weight(1f).clip(SmallShape).semantics { selected = on }.clickable(role = Role.RadioButton) { scope.launch { store.setTemplate(t) } }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Box {
-                            Preview(palette(now.copy(template = t), system), Modifier.fillMaxWidth().height(88.dp).clip(SmallShape).border(if (on) 2.dp else 1.dp, if (on) Focus else Line, SmallShape))
+                            Preview(palette(now.copy(template = t), system), Modifier.fillMaxWidth().height(if (short) 104.dp else 88.dp).clip(SmallShape).border(if (on) 2.dp else 1.dp, if (on) Focus else Line, SmallShape))
                             if (on) Box(Modifier.align(Alignment.TopEnd).padding(7.dp).size(22.dp).background(Focus, CircleShape), contentAlignment = Alignment.Center) { Icon24(Ico.Check, null, textOn(Focus), 15.dp) }
                         }
                         Text(t.label, Modifier.padding(top = 5.dp, start = 2.dp), color = Ink, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)

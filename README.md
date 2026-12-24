@@ -52,7 +52,7 @@ Snap the plate, scan the barcode or the Nutrition Facts label, search millions o
 
 <img src="docs/coach.webp" width="100%" alt="The coach's advice for today in three looks: 65 grams of protein left, and a 13 minute walk to close the ring">
 
-"65 g of protein left with 716 kcal to spend." That's the kind of advice you get, because the coach sees your day before it opens its mouth. Use a free AI key, or copy the prompt into any AI app you already have.
+"65 g of protein left with 716 kcal to spend." That's the kind of advice you get, because the coach sees your day before it opens its mouth: every food, every set, how hard it felt and what you wrote next to it. Use a free AI key, or copy the prompt into any AI app you already have.
 
 ## Everything in one place
 
@@ -106,7 +106,7 @@ The countdown stays in your notification shade with its own buttons. Glass widge
 
 1. **[Download the newest APK](https://github.com/jared-dot/FitDash/releases/latest)** on your phone and open it.
 2. Android asks once whether your browser may install apps. Allow it.
-3. The setup guide works out your calories and connects Health Connect. It takes about a minute.
+3. The setup guide works out your calories, lets you pick a look and connects Health Connect. It takes about a minute.
 
 After that, FitDash tells you when there's a new version and downloads it. You only confirm.
 

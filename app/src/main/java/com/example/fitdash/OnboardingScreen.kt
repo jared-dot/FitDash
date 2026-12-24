@@ -45,6 +45,7 @@ fun OnboardingScreen(dao: SetDao, profile: BodyProfile, lastWeight: Double?, t: 
     }
     val connected = !granted.isNullOrEmpty()
     var cardio by remember { mutableStateOf(prefs(context).getBoolean("cardio", false)) }
+    val at = SetupStep.entries[step.coerceIn(0, SETUP_STEPS - 1)]
     fun move(to: Int) { focus.clearFocus(); goTo(to) }
     BackHandler(enabled = step > 0) { move(step - 1) }
     Page({
@@ -59,21 +60,22 @@ fun OnboardingScreen(dao: SetDao, profile: BodyProfile, lastWeight: Double?, t: 
         // Each step starts at its top
         key(step) {
             Column(Modifier.weight(1f).pageScroll().padding(vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                when (step) {
-                    0 -> ProfileStep(dao, profile, lastWeight, t, changed)
-                    1 -> HealthStep(granted, Health.available(context)) { connect.launch(Health.permissions(context) + HealthSync.permissions.values) }
-                    2 -> WearableStep(connected, cardio) { cardio = it; prefs(context).edit().putBoolean("cardio", it).apply(); changed() }
-                    3 -> CameraStep(changed)
-                    else -> SummaryStep(t, connected, resumes)
+                when (at) {
+                    SetupStep.PROFILE -> ProfileStep(dao, profile, lastWeight, t, changed)
+                    SetupStep.LOOK -> LookStep()
+                    SetupStep.HEALTH -> HealthStep(granted, Health.available(context)) { connect.launch(Health.permissions(context) + HealthSync.permissions.values) }
+                    SetupStep.WEARABLE -> WearableStep(connected, cardio) { cardio = it; prefs(context).edit().putBoolean("cardio", it).apply(); changed() }
+                    SetupStep.EXTRAS -> CameraStep(changed)
+                    SetupStep.SUMMARY -> SummaryStep(t, connected, resumes)
                 }
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (step > 0) QuietButton("Back", Modifier.weight(0.7f)) { move(step - 1) }
             when {
-                step == SETUP_STEPS - 1 -> MainButton("Start Using FitDash", Modifier.weight(1.6f)) { finish() }
-                step == 1 && !connected -> MainButton("Skip for Now", Modifier.weight(1.6f), Ink) { move(step + 1) }
-                step == 2 && !cardio -> MainButton("Skip", Modifier.weight(1.6f), Ink) { move(step + 1) }
+                at == SetupStep.SUMMARY -> MainButton("Start Using FitDash", Modifier.weight(1.6f)) { finish() }
+                at == SetupStep.HEALTH && !connected -> MainButton("Skip for Now", Modifier.weight(1.6f), Ink) { move(step + 1) }
+                at == SetupStep.WEARABLE && !cardio -> MainButton("Skip", Modifier.weight(1.6f), Ink) { move(step + 1) }
                 else -> MainButton("Continue", Modifier.weight(1.6f)) { move(step + 1) }
             }
         }
@@ -177,6 +179,13 @@ private fun ProfileStep(dao: SetDao, profile: BodyProfile, lastWeight: Double?, 
     }
 }
 
+/** The guide itself changes along, so what you see is what you get. */
+@Composable
+fun LookStep() {
+    Heading("Choose Your Look", "Tap one and the whole app follows right away. You can change it anytime in Settings under Appearance.")
+    Glass { AppearancePicker(short = true) }
+}
+
 @Composable
 private fun Choice(label: String, detail: String?, on: Boolean, pick: () -> Unit) = CheckRow(label, on, detail) { pick() }
 
@@ -277,6 +286,7 @@ private fun SummaryStep(t: Targets, connected: Boolean, resumes: Int) {
     val p = prefs(context)
     val camera = remember(resumes) { context.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED }
     val ai = remember { AiSetup.first(context) }
+    val look by remember { lookStore(context) }.appearance.collectAsState(Appearance(template = Look.now.template))
     Heading("You're set", "Here's what FitDash starts with. All of it can be changed in Settings, and this guide can be opened again from there.")
     Glass {
         displayName(context).let { if (it.isNotEmpty()) Fact("Name", it) }
@@ -284,15 +294,12 @@ private fun SummaryStep(t: Targets, connected: Boolean, resumes: Int) {
         Fact("Macros", "P ${t.protein}, C ${t.carbs}, F ${t.fat} g")
         t.goalWeight?.let { Fact("Goal weight", "${fmt(it)} lbs") }
         savedPace(p)?.let { Fact("Pace", it.label) }
+        Fact("Look", look.template.label + if (look.template.locked) "" else ", ${look.usedMode.label}")
         Rule()
         Fact("Health Connect", if (connected) "Connected" else "Not connected", if (connected) Green else Muted)
         Fact("Cardio from a watch", if (p.getBoolean("cardio", false)) "Shown" else "Off", if (p.getBoolean("cardio", false)) Green else Muted)
         Fact("Camera", if (camera) "Allowed" else "Asked when you need it", if (camera) Green else Muted)
         Fact("AI", ai?.preset?.short ?: "Copy & Paste", if (ai != null) Green else Ink)
-    }
-    Glass {
-        Text("Pick a look", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-        AppearancePicker(short = true)
     }
     if (!connected) Text("Steps and sleep show sample numbers until you connect Health Connect in Settings.", color = Muted, fontSize = 13.sp)
 }

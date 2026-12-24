@@ -4,7 +4,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -46,7 +52,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Where the dashboard can take you. */
-class Go(val log: () -> Unit, val body: () -> Unit, val settings: (SettingsPage) -> Unit, val food: () -> Unit)
+class Go(val log: () -> Unit, val body: () -> Unit, val settings: (SettingsPage) -> Unit, val food: () -> Unit, val progress: () -> Unit)
 
 /** `at` is the time of the last successful read, or 0. `trouble` says why the latest one failed, or is null. */
 class Sync(val live: Boolean, val busy: Boolean, val at: Long, val trouble: String?, val now: () -> Unit)
@@ -72,9 +78,17 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
     var bedtime by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
+    // The cards that are folded up, which only the signature look can do. They stay that way until they're opened again.
+    var folded by remember { mutableStateOf(foldedCards(prefs(context).getString("folded", null))) }
+    fun fold(card: Int, shut: Boolean) {
+        folded = if (shut) folded + card else folded - card
+        prefs(context).edit().putString("folded", folded.sorted().joinToString(",")).apply()
+    }
+    fun foldOf(card: Int): Fold? = if (barred) null else Fold(card !in folded) { fold(card, card !in folded) }
     // How far down each card starts, kept up to date as the cards grow and shrink
     val tops = remember { IntArray(5) }
-    suspend fun show(card: Int) = scroll.animateScrollTo(tops[card], tween(520, easing = FastOutSlowInEasing))
+    // Going to a card also opens it
+    suspend fun show(card: Int) { if (!barred && card in folded) fold(card, false); scroll.animateScrollTo(tops[card], tween(520, easing = FastOutSlowInEasing)) }
     LaunchedEffect(jump) {
         if (jump == null || jump !in tops.indices) return@LaunchedEffect
         delay(450)
@@ -127,7 +141,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
         SectionBar("Fitness")
         StatCard("Strength", "${s.weekSessions}/${t.gym} workouts this week",
             if (s.ranked) "${s.rank} • Level ${s.level}/$topTier" else s.rank,
-            Pink, s.progress, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, { tops[0] = it }, go.log, always = { if (resting) WorkoutWindow(Modifier.padding(top = 14.dp)) }, info = { standards = true }, chip = true, segments = topTier) {
+            Pink, s.progress, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, { tops[0] = it }, foldOf(0), go.log, always = { if (resting) WorkoutWindow(if (barred) Modifier.padding(top = 14.dp) else Modifier.padding(top = 2.dp, bottom = 10.dp)) }, info = { standards = true }, chip = true, segments = topTier) {
             if (!resting) WeekWindow(remember(sets, t, today) { weekStrip(sets, t.gym, today) })
             Text(s.pr, color = Ink, fontSize = 14.sp)
             Text(if (s.ranked) s.basis + if (s.unmapped.isEmpty()) "." else ". ${s.unmapped.size} exercise${if (s.unmapped.size == 1) " isn't" else "s aren't"} matched to a lift yet."
@@ -142,7 +156,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
         val hit = d.steps >= t.steps
         val streak = if (d.stepStreak == 0) "No streak" else "${d.stepStreak}-day streak"
         StatCard("Steps", "%,d / %,d".format(d.steps, t.steps), if (hit) "$streak, goal hit today" else "$streak, today in progress",
-            Teal, 4f * d.steps / t.steps, Glyph.Bolt, stepsFlag(d, t, minute), { tops[1] = it }) {
+            Teal, 4f * d.steps / t.steps, Glyph.Bolt, stepsFlag(d, t, minute), { tops[1] = it }, foldOf(1)) {
             WeekDots(d.stepDays.takeLast(7), t.steps)
             if (!hit) Fact("Left today", "%,d".format(t.steps - d.steps) + ", about ${duration(((t.steps - d.steps) / 100).coerceAtLeast(1))} of walking")
             Fact("7-day average", d.avgSteps?.let { "%,d".format(it) } ?: "No data")
@@ -163,7 +177,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
         }
         StatCard("Sleep", (if (d.sleepMin > 0) hm(d.sleepMin) else "No sleep recorded") + (d.sleepScore?.let { " • Score $it" } ?: ""),
             if (d.sleepStreak == 0) "No streak" else "${d.sleepStreak}-day streak",
-            Violet, 4f * d.sleepMin / t.sleepMin, Glyph.Eye, sleepFlag(d, t), { tops[2] = it }) {
+            Violet, 4f * d.sleepMin / t.sleepMin, Glyph.Eye, sleepFlag(d, t), { tops[2] = it }, foldOf(2)) {
             GaugeWindow("Bedtime window", sleepGauge(t.sleepMin, t.bedTarget, t.wakeTarget, minute), Violet)
             QuietButton(if (t.bedTarget == null) "Set bedtime" else "Bedtime and reminder", Modifier.fillMaxWidth(), icon = Ico.Clock) { bedtime = true }
             if (d.nights.isEmpty()) Fact("Last 7 nights", "No data")
@@ -187,7 +201,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
         val ratio = d.kcal / t.kcal.toFloat()
         val room = t.kcal - d.kcal
         StatCard("Nutrition", "%,d / %,d kcal".format(d.kcal, t.kcal), if (d.logStreak == 0) "No logging streak" else "${d.logStreak}-day logging streak",
-            Gold, 4f * ratio, Glyph.Flame, nutritionFlag(d, t, minute), { tops[3] = it }) {
+            Gold, 4f * ratio, Glyph.Flame, nutritionFlag(d, t, minute), { tops[3] = it }, foldOf(3)) {
             val pending by remember { database(context).food().draftCount() }.collectAsState(0)
             GaugeWindow("Protein window", proteinGauge(d.protein, t.protein, d.kcal, t.kcal), Gold, goal = GoalProgress(d.protein, t.protein))
             MacroSection(d.protein.toDouble(), d.carbs.toDouble(), d.fat.toDouble(), t, wide = true)
@@ -211,7 +225,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             "%.1f%% body fat".format(it.value) + if (b.rawFat?.source == DEXA) " (DEXA)" else if (old) " (${dayTitle(it.date)})" else " (estimate)"
         }
         StatCard("Weight", b.weight?.let { "%.1f lbs".format(it.value) + (t.goalWeight?.let { g -> " / ${fmt(g)} lbs" } ?: "") } ?: "No weigh-ins yet",
-            fatLine ?: if (bodySync?.fatAllowed == false) "Body fat isn't allowed yet" else if (bodySync?.weight != null) "No body fat synced" else "No body fat yet", Blue, 4f * b.progress, Glyph.Scale, weightFlag(b, t.goalWeight), { tops[4] = it }, go.body) {
+            fatLine ?: if (bodySync?.fatAllowed == false) "Body fat isn't allowed yet" else if (bodySync?.weight != null) "No body fat synced" else "No body fat yet", Blue, 4f * b.progress, Glyph.Scale, weightFlag(b, t.goalWeight), { tops[4] = it }, foldOf(4), go.body) {
             WeightWindow(remember(b) { weightRange(b.weights, today) }, b.change, goalPace(b.average ?: b.weight?.value, b.change, t.goalWeight))
             Fact("7-day average", b.average?.let { "%.1f lbs".format(it) } ?: "No data")
             if (b.weight != null && t.goalWeight != null) Fact("To goal", signed(t.goalWeight - b.weight.value, "lbs"))
@@ -222,7 +236,12 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             MainButton(if (b.weight == null) "Log weight" else "Open Weight & Body Fat", Modifier.fillMaxWidth(), onClick = go.body)
         }
 
-        if (!barred) { SectionBar("Quick launch"); AppLaunchers() }
+        if (!barred) {
+            SectionBar("Quick launch")
+            AppLaunchers()
+            // The other looks have Progress on their bar
+            ProgressCard(go.progress)
+        }
     }
     }
     }
@@ -394,7 +413,7 @@ private fun CopyPromptPanel(prompt: (String, Boolean) -> String, close: () -> Un
     })) {
         Entry(question, { question = it }, "Your question (optional)", singleLine = false)
         CheckRow("Include weight and body fat", withBody) { withBody = it }
-        Text("Copies your question with today's foods, your last 7 days, walks, workouts, sleep and goals. It works without an API key, and nothing is sent until you paste it somewhere.",
+        Text("Copies your question with every food of today and the last 7 days, your workouts with effort and notes, walks, sleep and goals. It works without an API key, and nothing is sent until you paste it somewhere.",
             color = Muted, fontSize = 13.sp)
     }
 }
@@ -458,21 +477,63 @@ private fun AtAGlance(all: List<Glance>, open: (Int) -> Unit) {
     }
 }
 
-/** A card is always open, and a tap on it does nothing by itself, so only its buttons do something. `placed` is told how far down the page it starts. */
+/** The numbers of the cards that are folded, from how they're saved: "1,3". */
+fun foldedCards(saved: String?): Set<Int> = saved.orEmpty().split(",").mapNotNull { it.trim().toIntOrNull() }.filter { it in 0..4 }.toSet()
+
+private const val FOLD_MS = 280
+
+/** Whether a card is open, and what turns that around. */
+class Fold(val open: Boolean, val flip: () -> Unit)
+
+/** At the end of the signature look's dashboard: one flat row that opens the whole Progress page. */
 @Composable
-private fun StatCard(
+fun ProgressCard(open: () -> Unit) = Row(
+    Modifier.fillMaxWidth().card().clickable(onClickLabel = "Open Progress", role = Role.Button, onClick = open).heightIn(min = 68.dp).padding(start = 18.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    Icon24(Ico.Trend, null, Ink)
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text("Progress", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        Text("Trends & Body Composition", color = Muted, fontSize = 13.sp)
+    }
+    Icon24(Ico.Right, null, Muted, 20.dp)
+}
+
+/**
+ * A card of the dashboard. With a `fold`, a tap on its top part, down to the ring, folds it up or opens it. Everything below only reacts to its own
+ * buttons. Without one it's always open. `placed` is told how far down the page it starts.
+ */
+@Composable
+fun StatCard(
     title: String, line1: String, line2: String, accent: Color, progress: Float, glyph: Glyph, flag: Flag?,
-    placed: (Int) -> Unit, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {}, info: (() -> Unit)? = null, chip: Boolean = false, segments: Int = 4,
+    placed: (Int) -> Unit, fold: Fold? = null, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {}, info: (() -> Unit)? = null, chip: Boolean = false, segments: Int = 4,
     detail: @Composable ColumnScope.() -> Unit
 ) {
     // Twice on the card itself opens the page behind it, in the signature look
     val twice = onDoubleTap?.takeIf { Look.now.signature }
+    val open = fold?.open ?: true
+    val turn by animateFloatAsState(if (open) 180f else 0f, tween(FOLD_MS), label = "chevron")
+    // The top part folds right away. A second tap just after it is a double tap, which takes the fold back and opens the page.
+    val tapped = remember { longArrayOf(-1_000L) }
+    fun tapTop() {
+        val now = android.os.SystemClock.uptimeMillis()
+        val again = twice != null && now - tapped[0] < 300
+        tapped[0] = if (again) -1_000L else now
+        fold?.flip?.invoke()
+        if (again) twice?.invoke()
+    }
     Column(Modifier.onGloballyPositioned { placed(it.positionInParent().y.roundToInt()) }.fillMaxWidth().card()
-        .then(if (twice != null) Modifier.pointerInput(Unit) { detectTapGestures(onDoubleTap = { twice() }) } else Modifier).padding(horizontal = 18.dp, vertical = if (Look.now.signature) 20.dp else 17.dp)) {
+        .then(if (twice != null) Modifier.pointerInput(Unit) { detectTapGestures(onDoubleTap = { twice() }) } else Modifier).padding(vertical = if (Look.now.signature) 8.dp else 17.dp)) {
+        val side = 18.dp
         val color = if (flag == null) accent else levelColor(flag.level, accent)
-        Row(Modifier.heightIn(min = if (Look.now.signature) 96.dp else 60.dp), verticalAlignment = Alignment.CenterVertically) {
+        // The part that can be tapped reaches to the card's edges
+        Row(Modifier.then(if (fold != null) Modifier.clip(CardShape).clickable(onClickLabel = if (open) "Collapse" else "Expand", role = Role.Button) { tapTop() } else Modifier)
+            .padding(horizontal = side, vertical = if (Look.now.signature) 12.dp else 0.dp).heightIn(min = if (Look.now.signature) 96.dp else 60.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                CardTitle(title, accent)
+                if (fold == null) CardTitle(title, accent)
+                else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CardTitle(title, accent)
+                    Box(Modifier.rotate(turn)) { Icon24(Ico.Down, if (open) "Collapse $title" else "Expand $title", Muted, 20.dp) }
+                }
                 if (flag != null) Callout(flag)
                 Lead(line1)
                 if (!chip) Text(line2, color = Muted, fontSize = 14.sp)
@@ -485,11 +546,13 @@ private fun StatCard(
             // The title keeps the card's own color, and the ring carries the warning
             SegmentedRing(progress, color, glyph, title, mark = flag?.mark, segments = segments)
         }
-        if (Look.now.template == AppTemplate.SWISS) Box(Modifier.padding(top = 14.dp).fillMaxWidth().height(6.dp).background(Track)) {
+        if (Look.now.template == AppTemplate.SWISS) Box(Modifier.padding(start = side, end = side, top = 14.dp).fillMaxWidth().height(6.dp).background(Track)) {
             Box(Modifier.fillMaxWidth((progress / segments).coerceIn(0f, 1f)).fillMaxHeight().background(fillOf(color)))
         }
-        always()
-        Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = detail)
+        Column(Modifier.padding(horizontal = side)) { always() }
+        AnimatedVisibility(open, enter = expandVertically(tween(FOLD_MS, easing = FastOutSlowInEasing)) + fadeIn(tween(FOLD_MS)), exit = shrinkVertically(tween(FOLD_MS, easing = FastOutSlowInEasing)) + fadeOut(tween(FOLD_MS / 2))) {
+            Column(Modifier.padding(start = side, end = side, top = if (Look.now.signature) 6.dp else 16.dp, bottom = if (Look.now.signature) 12.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = detail)
+        }
     }
 }
 

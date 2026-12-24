@@ -38,7 +38,7 @@ data class AiConfig(val preset: AiProviderPreset, val url: String, val model: St
 
 enum class AiTrouble(val label: String) {
     BAD_KEY("401 Bad Key"), RATE_LIMITED("429 Rate Limited"), UNREACHABLE("Unreachable"), TIMEOUT("Timed Out"), NO_MODEL("404 Unknown Model"), NO_CREDIT("402 No Credit"),
-    BLIND("Can't Read Photos"), REFUSED("Request Refused"), BUSY("Server Busy"), UNREADABLE("Unreadable Answer"), BAD_URL("Check the Address")
+    BLIND("Can't Read Photos"), REFUSED("Request Refused"), BUSY("Server Busy"), UNREADABLE("Unreadable Answer"), BAD_URL("Check the Address"), TOO_LONG("413 Too Long")
 }
 
 /** What went wrong with one provider, in words that can be shown. */
@@ -112,6 +112,8 @@ fun chatProblem(code: Int, body: String, name: String): AiProblem {
     val said = body.lowercase()
     val kind = when {
         code == 401 || code == 403 || (code == 400 && ("api key" in said || "api_key" in said)) -> AiTrouble.BAD_KEY
+        // Free tiers and small models take only so much text at once. Groq says so with 413, others with 400.
+        code == 413 || (code == 400 && listOf("context length", "context_length", "too many tokens", "too large", "maximum context").any { it in said }) -> AiTrouble.TOO_LONG
         code == 429 -> AiTrouble.RATE_LIMITED
         code == 402 -> AiTrouble.NO_CREDIT
         // Ollama and Groq answer an unknown model with 404. OpenRouter does the same when no free host takes images.
@@ -128,6 +130,7 @@ fun chatProblem(code: Int, body: String, name: String): AiProblem {
         AiTrouble.NO_MODEL -> "$name doesn't know that model. Check the Model ID in Settings."
         AiTrouble.BLIND -> "That model can't read photos. Pick one that can, or describe the meal in the note."
         AiTrouble.TIMEOUT -> "$name took too long to answer."
+        AiTrouble.TOO_LONG -> "That's more than $name takes at once with this model."
         AiTrouble.BUSY -> "$name is having trouble right now (error $code)."
         else -> "$name refused the request (error $code)."
     })

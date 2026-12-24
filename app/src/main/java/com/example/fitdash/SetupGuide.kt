@@ -15,7 +15,9 @@ import kotlinx.coroutines.flow.map
 
 // ---- Whether the guide has been finished, in DataStore ----
 
-const val SETUP_STEPS = 5
+enum class SetupStep { PROFILE, LOOK, HEALTH, WEARABLE, EXTRAS, SUMMARY }
+
+val SETUP_STEPS = SetupStep.entries.size
 
 /** `completed` is null until it's been decided whether this is a new user. */
 data class SetupState(val completed: Boolean?, val step: Int)

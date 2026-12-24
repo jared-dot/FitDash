@@ -14,7 +14,7 @@ def today():
 
 def open_diary():
     fresh()
-    tap('Nutrition')
+    card('Nutrition')
     tap('Open Food Diary')
     time.sleep(1)
 
@@ -61,7 +61,7 @@ def diary():
     shot('24b_raw_clipboard')
     tap('Close', scroll=False)
     fresh()
-    tap('Nutrition')
+    card('Nutrition')
     tap('Open Food Diary')
     tap('Paste AI Log')
     fill_in('Cooked Meat (g)', '150')
@@ -161,14 +161,42 @@ def scanner():
     alive('the scanner')
 
 
+def in_gallery(name):
+    """A pushed file only counts as a photo once Android has looked at it."""
+    path = f'/storage/emulated/0/Pictures/{name}'
+    for _ in range(5):
+        print('SCAN', sh(f'content call --uri content://media --method scan_file --arg {path}; am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{path}')[:300])
+        time.sleep(3)
+        if name in sh('content query --uri content://media/external/images/media --projection _data'):
+            return
+    fail(f'{name} is not in the gallery')
+
+
+def pick_newest():
+    """Takes the newest photo in Android's picker, which can open before it knows about a new one."""
+    for _ in range(4):
+        tap('Choose a Photo', scroll=False)
+        time.sleep(4)
+        photo = find('Photo taken', False) or find('Media item', False)
+        if photo:
+            touch(photo[2], photo[3])
+            return True
+        print('PICKER', texts()[:20])
+        # It has to be gone, because it would lie on top of the app from here on
+        back()
+        time.sleep(4)
+    shot('62_picker', log=True)
+    fail('no photo to pick')
+    return False
+
+
 def labels():
     """A Canadian label from the gallery, read on the phone alone, becomes a food with its numbers."""
     sh('svc wifi disable; svc data disable')
     for name, rows in (('canadian', label.CANADIAN), ('american', label.AMERICAN)):
         label.draw(rows, f'{name}.png', 2)
         adb('push', f'{name}.png', f'/sdcard/Pictures/{name}.png')
-        sh(f'content call --uri content://media --method scan_file --arg /sdcard/Pictures/{name}.png')
-        time.sleep(2)
+        in_gallery(f'{name}.png')
         open_diary()
         tap('Add Food')
         tap('Scan nutrition label')
@@ -178,17 +206,10 @@ def labels():
             touch(allow[2], allow[3])
             time.sleep(4)
         shot(f'62_{name}_scanner')
-        tap('Choose a Photo', scroll=False)
-        time.sleep(4)
-        photo = find('Photo taken', False) or find('Media item', False) or find('Photo', False)
-        if not photo:
-            shot(f'62_{name}_picker')
-            fail(f'no photo to pick, on screen: {texts()[:30]}')
-            back()
+        if not pick_newest():
             continue
-        touch(photo[2], photo[3])
         time.sleep(5)
-        shot(f'63_{name}_review')
+        shot(f'63_{name}_review', log=True)
         expect(find('Review & Save Food'), 'the photo leads to the review')
         fields = [x[0] for x in nodes() if 'EditText' in x[4]]
         want = ['1 cup', '240', '210', '9', '27', '8'] if name == 'canadian' else ['2/3 cup', '55', '230', '3', '37', '8']
@@ -370,7 +391,7 @@ def waste():
     row = "SELECT round(kcal, 1), originalGrams, wasteGrams, wasteNote FROM FoodLogEntry WHERE name='Pork Adobo' ORDER BY id LIMIT 1"
     expect(sql(row) == '352.5|150.0|50.0|Bones', f'the entry keeps what was logged: {sql(row)}')
     fresh()
-    tap('Nutrition')
+    card('Nutrition')
     expect(shows('649', False), 'the dashboard counts what was eaten')
     open_diary()
     tap('Pork Adobo')
@@ -438,7 +459,7 @@ def over():
     fill_setting('Daily calories', '600')
     fill_setting('Protein (g)', '30')
     fresh()
-    tap('Nutrition')
+    card('Nutrition')
     time.sleep(1)
     expect(shows('+16 g over') and shows('Over by'), f'the dashboard says how far over: {texts()}')
     shot('39c_over_dashboard')

@@ -37,7 +37,7 @@ data class Gauge(val value: String, val note: String, val fraction: Float, val l
 
 data class WeekStrip(val days: List<Boolean>, val today: Int, val gauge: Gauge)
 
-private fun plural(n: Int, one: String) = if (n == 1) "1 $one" else "$n ${one}s"
+fun plural(n: Int, one: String) = if (n == 1) "1 $one" else "$n ${one}s"
 
 /** Monday to Sunday: days trained, workouts still to go and days left to fit them in. */
 fun weekStrip(sets: List<SetEntry>, goal: Int, today: LocalDate): WeekStrip {

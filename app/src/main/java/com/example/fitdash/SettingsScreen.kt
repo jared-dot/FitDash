@@ -101,7 +101,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                         Text("One setup for the coach, meals, food estimates and exercise names.", Modifier.padding(horizontal = 4.dp), color = Muted, fontSize = 14.sp)
                         Group { AiProviderSettings(secretEdits, secretsChanged) }
                         Group {
-                            Help("What gets sent", "Analyze sends your workouts, activities, steps, sleep, the foods you logged today, nutrition, body profile and DEXA results. A meal estimate sends its photo without the location, its weights and your note. " +
+                            Help("What gets sent", "Analyze sends your workouts with their effort and notes, activities, steps, sleep, the foods logged today and in the week before, nutrition, body profile and DEXA results. A meal estimate sends its photo without the location, its weights and your note. " +
                                 "When an exercise isn't recognized, its name is sent once with your other exercise names.\n\nYour name, your profile photo and your keys never go along. Keys are encrypted and stay on this phone.")
                         }
                     }

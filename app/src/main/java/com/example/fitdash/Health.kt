@@ -212,7 +212,7 @@ object Health {
             val range = TimeRangeFilter.between(from.atStartOfDay(), today.plusDays(1).atStartOfDay())
             if (foodPerm in have) part("nutrition") { client ->
                 // Meals FitDash wrote are in Health Connect too, and are counted from the diary instead. The totals don't say which apps they're from, but the records do.
-                val sources = foodSources(client, range)
+                val (sources, shared) = foodRecords(c, client, range, today.minusDays(7), zone)
                 val others = otherApps(sources.keys, c.packageName)
                 val food = if (others?.isEmpty() == true) emptyMap() else client.aggregateGroupByPeriod(AggregateGroupByPeriodRequest(setOf(NutritionRecord.ENERGY_TOTAL, NutritionRecord.PROTEIN_TOTAL,
                     NutritionRecord.TOTAL_CARBOHYDRATE_TOTAL, NutritionRecord.TOTAL_FAT_TOTAL), range, Period.ofDays(1), others.orEmpty().map { DataOrigin(it) }.toSet())).associate { it.startTime.toLocalDate() to it.result }
@@ -224,7 +224,7 @@ object Health {
                 read++
                 month = month.copy(food = food.keys.associateWith { kcal(it) to protein(it) })
                 day = day.copy(kcal = kcal(today), logStreak = currentStreak(lastMonth { kcal(it) > 0 }), protein = protein(today), carbs = carbs(today), fat = fat(today),
-                    kcalDays = last(8) { kcal(it) }, proteinDays = last(8) { protein(it) }, carbDays = last(8) { carbs(it) }, fatDays = last(8) { fat(it) }, food = newest,
+                    kcalDays = last(8) { kcal(it) }, proteinDays = last(8) { protein(it) }, carbDays = last(8) { carbs(it) }, fatDays = last(8) { fat(it) }, food = newest, sharedFoods = shared,
                     foodDaysAgo = (0..29).filter { kcal(today.minusDays(it.toLong())) > 0 })
             }
             if (sleepPerm in have) part("sleep") { client ->
@@ -311,16 +311,21 @@ object Health {
         ExerciseSessionRecord.EXERCISE_TYPE_BOXING to "Boxing", ExerciseSessionRecord.EXERCISE_TYPE_MARTIAL_ARTS to "Martial arts"
     )
 
-    /** The apps with food in this range, and when each one last wrote or changed some. */
-    private suspend fun foodSources(client: HealthConnectClient, range: TimeRangeFilter): Map<String, Instant> {
+    /** The apps with food in this range, and when each one last wrote or changed some. Also what other apps than this one logged since `since`, one by one. */
+    private suspend fun foodRecords(c: Context, client: HealthConnectClient, range: TimeRangeFilter, since: LocalDate, zone: ZoneId): Pair<Map<String, Instant>, List<FoodLogEntry>> {
         val last = HashMap<String, Instant>()
+        val foods = mutableListOf<FoodLogEntry>()
         var next: String? = null
         do {
             val page = client.readRecords(ReadRecordsRequest(NutritionRecord::class, range, pageSize = 1000, pageToken = next))
-            page.records.forEach { r -> last.merge(r.metadata.dataOrigin.packageName, r.metadata.lastModifiedTime) { a, b -> maxOf(a, b) } }
+            page.records.forEach { r ->
+                val from = r.metadata.dataOrigin.packageName
+                last.merge(from, r.metadata.lastModifiedTime) { a, b -> maxOf(a, b) }
+                if (from != c.packageName) foodFrom(r, appName(c, from), zone)?.takeIf { it.date >= "$since" }?.let { foods += it }
+            }
             next = page.pageToken
         } while (!next.isNullOrEmpty())
-        return last
+        return last to foods.sortedBy { it.at }
     }
 
     /**

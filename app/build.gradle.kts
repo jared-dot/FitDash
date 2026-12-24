@@ -13,8 +13,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // Above 20, which is the DEXA build 1.0.1, so this installs over either of them
-        versionCode = 21
-        versionName = "1.0.2"
+        versionCode = 22
+        versionName = "1.0.3"
         // Phones have been ARM for years, and x86_64 is for the emulator. Leaving out 32-bit Intel keeps the scanner from adding more than it has to.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }

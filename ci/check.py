@@ -43,25 +43,73 @@ def dashboard():
     up()
     row = [x for x in nodes() if x[0] in ('Strength', 'Steps', 'Sleep', 'Nutrition', 'Weight') and x[3] < 900]
     expect(len(row) >= 5 and max(x[3] for x in row[:5]) - min(x[3] for x in row[:5]) < 60, 'the mini-dashboard has its five tiles in a row')
-    for i, (card, inside) in enumerate([('Steps', '7-day average'), ('Sleep', 'Bedtime window'), ('Nutrition', 'Protein window'), ('Weight', '4-week trend')]):
+    for i, (name, inside) in enumerate([('Steps', '7-day average'), ('Sleep', 'Bedtime window'), ('Nutrition', 'Protein window'), ('Weight', '4-week trend')]):
         up()
-        tap(card, scroll=False)
+        tap(name, scroll=False)
         time.sleep(1)
-        title = find(card)
-        expect(title and title[3] < 1700 and find(inside), f'the {card} tile goes down to its card, which is open')
-        if title:
-            touch(title[2], title[3])
-            expect(find(inside), f'a tap on the {card} card leaves it open')
+        title = find(f'Collapse {name}')
+        expect(title and title[3] < 1700 and find(inside), f'the {name} tile goes down to its card, which is open')
+        body = find(inside)
+        if body:
+            touch(body[2], body[3])
+            expect(find(inside), f'a tap inside the {name} card leaves it open')
         expect(not find('Walk window'), 'no walk window')
         expect(not find('Recent activities'), 'no activities until they are turned on')
-        if card == 'Nutrition':
+        if name == 'Nutrition':
             expect(shows("Today's source") and shows('7-day average', False), 'Nutrition ends with the average and where the numbers are from')
             expect(not find('Open MyFitnessPal'), 'Nutrition has no button to another app')
             shows('Open Food Diary')
             source, button = find("Today's source"), find('Open Food Diary')
             expect(source and button and button[3] > source[3], 'its button is at the bottom, as on the other cards')
-        shot(f'03_card_{i}_{card.lower()}')
-        alive(card)
+        shot(f'03_card_{i}_{name.lower()}')
+        alive(name)
+    folding()
+
+
+def folding():
+    """The signature look's cards fold up at the top part or the chevron, stay that way, and open again. Their buttons don't fold them."""
+    fresh()
+    tap('Strength', scroll=False)
+    time.sleep(1)
+    expect(find('Open Workout Log'), 'the Strength card is open')
+    tap('Strength Standards', scroll=False)
+    time.sleep(0.8)
+    expect(find('Close'), 'the level opens the standards')
+    tap('Close', scroll=False)
+    expect(find('Open Workout Log') and find('Collapse Strength'), 'without folding the card')
+    title = find('Collapse Strength')
+    # Next to the chevron, on the line with this week's workouts
+    line = find('workouts this week', False)
+    touch(line[2], line[3])
+    expect(title and find('Expand Strength') and not find('Open Workout Log'), 'a tap on the top part folds it')
+    shot('03x_folded', log=True)
+    for name in ('Steps', 'Sleep', 'Nutrition', 'Weight'):
+        tap(f'Collapse {name}')
+    up()
+    shot('03x_all_folded', log=True)
+    fresh()
+    expect(shows('Expand Strength') and not find('Open Workout Log'), 'what is folded stays folded after a restart')
+    up()
+    tap('Nutrition', scroll=False)
+    time.sleep(1.2)
+    expect(find('Collapse Nutrition') and find('Protein window'), 'its tile opens a folded card and goes there')
+    for name in ('Strength', 'Steps', 'Sleep', 'Weight'):
+        up()
+        tap(name, scroll=False)
+        time.sleep(1.2)
+        expect(find(f'Collapse {name}'), f'{name} opens as well')
+    shot('03x_open', log=True)
+    # All the way down
+    tap('Trends & Body Composition')
+    time.sleep(1.5)
+    expect(find('7 days') and find('30 days'), 'the last card opens the whole Progress page')
+    shot('03y_progress', log=True)
+    back()
+    expect(find('Settings'), 'and back leads home')
+    shows('Trends & Body Composition')
+    expect(not find('Training'), 'with none of its charts on the dashboard')
+    shot('03z_end', log=True)
+    alive('folding')
 
 
 def strength():
@@ -133,7 +181,7 @@ def history():
     time.sleep(4)
     launch()
     up()
-    tap('Strength')
+    card('Strength')
     tap('Open Workout Log')
     # The last workout is six days back
     for _ in range(6):
@@ -224,9 +272,14 @@ def settings():
     shot('12_cardio_on')
     back()
     up()
-    tap('Steps')
+    card('Steps')
     expect(shows('Recent activities'), 'activities show once turned on')
     shot('13_activities')
+    card('Steps')
+    tap('Collapse Steps', scroll=False)
+    expect(find('Expand Steps') and not find('Recent activities') and find('Sleep'), 'and are put away with their card')
+    tap('Expand Steps', scroll=False)
+    expect(shows('Recent activities'), 'and come back with it')
     alive('settings')
 
 
@@ -246,8 +299,9 @@ def tour(looks):
         up()
         shot(f'51_{name}_home')
         expect(shows('Workout window') and shows('Protein window') and shows('4-week trend'), f'{label}, {mode}: every card is open')
-        expect(find('Log weight') or find('Open Weight & Body Fat'), 'with its buttons')
-        expect(not find('Quick launch') and not find('Analyze'), 'without the coach and the app launchers, which have a tab or an icon of their own')
+        expect(not find('Collapse', False) and not find('Expand', False), 'and none can be folded')
+        expect(shows('Log weight') or shows('Open Weight & Body Fat'), 'with its buttons')
+        expect(not find('Quick launch') and not find('Trends & Body Composition') and not find('Analyze'), 'without the coach and the app launchers, which have a tab or an icon of their own')
         shot(f'52_{name}_home_end')
         for tab, title in (('Food', 'Food Diary'), ('Workouts', 'Workout Log'), ('Progress', '7 days'), ('Coach', 'Week')):
             tap_last(tab)
@@ -355,7 +409,7 @@ def looks():
     expect(shows('Faithful dark palette'), 'the signature look says that it is locked')
     shot('56_signature')
     back()
-    expect(not find('Progress') and shows('Open Workout Log'), 'and has its buttons on the cards instead of a bar')
+    expect(not find('Coach') and shows('Open Workout Log'), 'and has its buttons on the cards instead of a bar')
 
 
 LIFTS = ('Barbell Squat', 'Deadlift', 'Leg Press', 'Hack Squat', 'Barbell Row', 'Lat Pulldown', 'Pull Up', 'Overhead Press', 'Lateral Raise', 'Barbell Curl', 'Hammer Curl', 'Seated Leg Curl', 'Leg Extension Machine', 'Cable Crunch', 'Standing Calf Raise Machine', 'Flat Barbell Bench Press')
@@ -466,7 +520,7 @@ def glass_log():
 def macros():
     """The arrows next to the macros go round three ways to show them, and the choice is kept."""
     fresh()
-    tap('Nutrition')
+    card('Nutrition')
     expect(shows('Consumed / Goal'), 'macros start with what was eaten and the goal')
     shot('57_macros_goal')
     tap('Show Remaining')
@@ -476,7 +530,7 @@ def macros():
     expect(shows('Carbs • '), 'then the shares')
     shot('59_macros_share')
     fresh()
-    tap('Nutrition')
+    card('Nutrition')
     expect(shows('Percent Share'), 'and it stays that way after a restart')
     tap('Open Food Diary')
     expect(shows('Fat • '), 'also in the diary')
@@ -648,7 +702,7 @@ if __name__ == '__main__':
              'food': (seed, check_food.diary, check_food.waste, check_food.over, check_food.quick, check_food.repair),
              'meals': (seed, check_food.diary, check_food.drafts, check_food.references, check_food.again),
              'data': (seed, check_food.diary, check_food.scanner, check_food.sharing, check_food.imports),
-             'scan': (seed, check_food.labels, check_food.usda, dexa_data),
+             'scan': (seed, dexa_data, check_food.labels, check_food.usda),
              'setup': (check_setup.guide,)}
     for part in parts[sys.argv[2]] if len(sys.argv) > 2 else dict.fromkeys(sum((parts[p] for p in ('app', 'looks', 'glass', 'food', 'meals', 'data')), ())):
         try:
