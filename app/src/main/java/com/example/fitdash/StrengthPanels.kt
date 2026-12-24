@@ -27,7 +27,7 @@ fun StandardsPanel(dao: SetDao, sets: List<SetEntry>, s: Strength, me: Me, close
     Panel("Strength Standards", close) {
         Column {
             Text(if (s.ranked) "${s.rank}, level ${s.level} of $topTier" else "No level yet", color = Pink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-            Text(if (s.ranked) "${s.basis} at %.1f lbs bodyweight. The level is their average.${s.way?.let { " $it." }.orEmpty()}".format(s.bodyweight)
+            Text(if (s.ranked) s.standing
                 else "Log a bench, incline bench, squat, deadlift or RDL, pulldown or row, or overhead press to get a level.", color = Muted, fontSize = 13.sp)
         }
         QuietButton(if (toCheck == 0) "Exercise Mapping" else "Exercise Mapping ($toCheck to check)", Modifier.fillMaxWidth(), icon = Ico.Link) { mapping = true }

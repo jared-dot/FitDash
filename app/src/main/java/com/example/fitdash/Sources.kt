@@ -64,7 +64,7 @@ fun isPhone(id: String) = id == "android" || id.startsWith("com.android.healthco
 fun stepsNote(d: Day): String? = when {
     !d.stepsAllowed -> "Health Connect isn't sharing steps with FitDash. Open Settings, Health Connect and tap Allow the rest."
     d.stepsFailed -> "Steps couldn't be read just now, so this may be behind. Sync Diagnostics in Settings says why."
-    d.stepsFrom != null -> "Using ${d.stepsFrom}'s own count. Health Connect's combined total is only %,d, because it ranks another source higher or leaves ${d.stepsFrom} out. ".format(d.stepsCombined) +
+    d.stepsFrom != null -> "Using ${d.stepsFrom}'s own count. Health Connect's combined total is only ${"%,d".format(d.stepsCombined)}, because it ranks another source higher or leaves ${d.stepsFrom} out. " +
         "To fix that for every app, open Health Connect, then Manage data, Data sources and priority."
     d.stepSources.isEmpty() && d.steps == 0 -> "No app has sent any steps to Health Connect today. Open Google Health so it can sync."
     else -> null

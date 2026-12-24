@@ -140,8 +140,8 @@ fun DraftScreen(dao: FoodDao, d: MealDraft, aiReady: Boolean, back: () -> Unit) 
     val entry by produceState<FoodLogEntry?>(null, d.entryId) { value = d.entryId?.let { dao.entry(it) } }
     // Its answer shows up right here, so there's no need to announce it
     DisposableEffect(d.id) { DraftQueue.open = d.id; AiNotes.seen(context, d.id); onDispose { if (DraftQueue.open == d.id) DraftQueue.open = null } }
-    // An estimate that arrives while this is open goes straight to the review
-    var before by remember { mutableStateOf(d.status) }
+    // An estimate that arrives while this is open goes straight to the review. Saved, because Android may have ended the app in the meantime.
+    var before by rememberSaveable { mutableStateOf(d.status) }
     LaunchedEffect(d.status) { if (before == DraftStatus.PENDING && d.status == DraftStatus.PARSED) reviewing = true; before = d.status }
     val reading = remember(d.answer, d.status, reviewing) { d.reading() }
     if (reviewing && reading != null && (d.food == null || entry != null)) {

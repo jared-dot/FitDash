@@ -143,6 +143,8 @@ class StatsTest {
         // The ring starts over at every level and is full when the next one is due
         for ((weight, within, way) in listOf(Triple(50.0, 0.5f, "50% to Beginner"), Triple(100.0, 0f, "0% to Novice"), Triple(150.0, 0f, "0% to Intermediate"), Triple(195.0, 0.45f, "45% to Intermediate"), Triple(249.9, 0.999f, "99% to Intermediate"),
             Triple(250.0, 0f, "0% to Advanced"), Triple(375.0, 0.5f, "50% to Elite"), Triple(400.0, 1f, "The highest level"), Triple(600.0, 1f, "The highest level"))) bench(weight).let { assertEquals("$weight", within, it.within, 1e-5f); assertEquals("$weight", way, it.way) }
+        // The % in "45% to" is just a %, next to a number that does get formatted
+        assertEquals("Based on 1 of ${Core.entries.size} lifts at 200.0 lbs bodyweight. The level is their average. 45% to Intermediate.", bench(195.0).standing)
         // No primary lift, no tier
         val none = strength(listOf(set("2026-12-16", 400.0, 1).copy(sessionRole = SessionRole.SECONDARY)), 200.0, tuesday)
         assertFalse(none.ranked); assertEquals("No level yet" to 0, none.rank to none.level); assertEquals(0f, none.within, 0f); assertNull(none.way)
@@ -465,7 +467,7 @@ class StatsTest {
         assertTrue(isPhone("com.android.healthconnect.phone.jd5bdd") && isPhone("android") && !isPhone("com.fitbit.FitbitMobile"))
         val d = Day(steps = 5204, stepSources = listOf(StepSource("Google Health", 5204, 600), StepSource("This phone", 1, 541)), stepsFrom = "Google Health", stepsCombined = 1)
         assertTrue(stepsNote(d)!!, "Using Google Health's own count. Health Connect's combined total is only 1," in stepsNote(d)!!)
-        assertNull(stepsNote(d.copy(stepsFrom = null))); assertTrue("Allow the rest" in stepsNote(Day(stepsAllowed = false))!!); assertTrue("No app has sent" in stepsNote(Day())!!); assertTrue("couldn't be read" in stepsNote(Day(steps = 900, stepsFailed = true))!!)
+        assertNull(stepsNote(d.copy(stepsFrom = null))); assertTrue("Using 100% Fit's own count" in stepsNote(d.copy(stepsFrom = "100% Fit"))!!); assertTrue("Allow the rest" in stepsNote(Day(stepsAllowed = false))!!); assertTrue("No app has sent" in stepsNote(Day())!!); assertTrue("couldn't be read" in stepsNote(Day(steps = 900, stepsFailed = true))!!)
     }
 
     @Test fun `sync attempts survive a round trip`() {

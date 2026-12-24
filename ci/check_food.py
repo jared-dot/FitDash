@@ -236,7 +236,10 @@ def usda():
     tap('Add Food')
     type_in('Search for a food', 'cheddar cheese')
     time.sleep(12)
-    shot('64_search')
+    # The keyboard covers half the list, and takes the swipes meant for it
+    if 'mInputShown=true' in sh('dumpsys input_method'):
+        back()
+    shot('64_search', log=True)
     seen = ' | '.join(texts())
     print('SEARCH', seen[:900])
     expect('USDA: Done' in seen or 'demo key' in seen or 'USDA couldn' in seen or 'USDA took' in seen or shows('USDA', False), 'USDA answers, or the app says why not')
@@ -333,7 +336,7 @@ def references():
     tap('Pending Queue')
     expect(shows('Ref Est.', False), 'the queue marks it')
     shot('30c_reference_draft')
-    tap('Today, ', exact=False)
+    tap('Meat: ', exact=False)
     shows('Paste AI Response')
     type_in('Paste AI Response', json.dumps(ANSWER, separators=(',', ':')))
     tap('Review')

@@ -111,6 +111,8 @@ data class Strength(val rank: String, val progress: Float, val level: Int, val w
     /** "38% to Intermediate", which is what the ring shows. Rounded down, so it never says 100% before you're there. */
     val way get() = nextRank?.let { "${(within * 100).toInt()}% to $it" } ?: if (ranked) "The highest level" else null
     val basis get() = "Based on ${lifts.size} of ${Core.entries.size} lifts"
+    /** The line under the level. Only the bodyweight goes through `format`, because the % in `way` would be read as the start of another number. */
+    val standing get() = "$basis at " + "%.1f".format(bodyweight) + " lbs bodyweight. The level is their average." + way?.let { " $it." }.orEmpty()
 }
 
 /** Each core lift's sets from the last 90 days it was trained in that way, best first by barbell equivalent. */
