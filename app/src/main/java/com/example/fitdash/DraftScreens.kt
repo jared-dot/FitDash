@@ -1,7 +1,11 @@
 package com.example.fitdash
 
 import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -84,7 +89,10 @@ fun QueueScreen(dao: FoodDao, date: LocalDate, drafts: List<MealDraft>, aiReady:
     val pending = drafts.filter { it.status == DraftStatus.PENDING }
     // One prompt for several is about whole meals. Another estimate for a single food asks something else.
     val meals = pending.filter { it.food == null && it.asked == null }
-    val some = meals.take(MOST_AT_ONCE)
+    // More angles of a meal count too, because AI apps limit the pictures in a message
+    val angles = remember(meals.map { it.id }) { meals.associate { it.id to DraftPhotos.angles(context, it.photo).size } }
+    fun more(d: MealDraft) = angles[d.id] ?: 0
+    val some = atOnce(meals) { if (it.photo == null) 0 else 1 + more(it) }
     var answer by rememberSaveable { mutableStateOf("") }
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
     var result by rememberSaveable { mutableStateOf<String?>(null) }
@@ -109,9 +117,9 @@ fun QueueScreen(dao: FoodDao, date: LocalDate, drafts: List<MealDraft>, aiReady:
                 }
             }
             if (meals.size > 1) Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                Text("Estimate ${if (some.size < meals.size) "$MOST_AT_ONCE of ${meals.size}" else "all ${meals.size}"} together", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                MainButton("Copy Prompt for ${some.size} Meals", Modifier.fillMaxWidth()) { copyText(context, "FitDash meal prompt", batchPrompt(some)); toast(context, "Copied. Send it to your AI app with the photos, in the same order.") }
-                if (some.any { it.photo != null }) QuietButton("Share Photos and Prompt", Modifier.fillMaxWidth(), icon = Ico.Launch) { batchPrompt(some).let { copyText(context, "FitDash meal prompt", it); shareDrafts(context, some, it) } }
+                Text("Estimate ${if (some.size < meals.size) "${some.size} of ${meals.size}" else "all ${meals.size}"} together", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                MainButton("Copy Prompt for ${some.size} Meals", Modifier.fillMaxWidth()) { copyText(context, "FitDash meal prompt", batchPrompt(some, ::more)); toast(context, "Copied. Send it to your AI app with the photos, in the same order.") }
+                if (some.any { it.photo != null }) QuietButton("Share Photos and Prompt", Modifier.fillMaxWidth(), icon = Ico.Launch) { batchPrompt(some, ::more).let { copyText(context, "FitDash meal prompt", it); shareDrafts(context, some, it) } }
                 AnswerBox(answer, { answer = it }, problem, { problem = it }, { batchRepair(it, some) }) { read(it) }
                 if (answer.isNotBlank()) MainButton("Read Answers", Modifier.fillMaxWidth()) { read(answer) }
             }
@@ -162,7 +170,14 @@ fun DraftScreen(dao: FoodDao, d: MealDraft, aiReady: Boolean, back: () -> Unit) 
         scope.launch { dao.changeDraft(d.id) { it.parsed(r, FoodSource.PASTE) }; answer = ""; reviewing = true }
     }
     BackHandler(onBack = back)
-    val prompt = { d.prompt() }
+    var version by remember { mutableIntStateOf(0) }
+    var shooting by rememberSaveable { mutableStateOf(false) }
+    val angles = remember(d.photo, version) { DraftPhotos.angles(context, d.photo) }
+    fun add(uris: List<Uri>) { d.photo?.let { name -> scope.launch { try { DraftPhotos.addAngles(context, name, uris) } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(context, "That photo couldn't be used") } finally { version++ } } } }
+    val gallery = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> if (uri != null) add(listOf(uri)) }
+    if (shooting) { MealCameraScreen({ shooting = false }, { shooting = false; gallery.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, have = 1 + angles.size) { files -> shooting = false; add(files.map { Uri.fromFile(it) }) }; return }
+    val prompt = { d.prompt(angles.size) }
+    val several = angles.isNotEmpty() || d.photo != null && d.afterPhoto != null
     val image = draftImage(d.photo, 2)
     Page({
         TopBar(if (d.food != null) "New Estimate" else "Pending Meal", back, subtitle = "${dayTitle(LocalDate.parse(d.date))}, ${d.food ?: d.meal}") {
@@ -172,6 +187,8 @@ fun DraftScreen(dao: FoodDao, d: MealDraft, aiReady: Boolean, back: () -> Unit) 
         Column(Modifier.weight(1f).pageScroll().padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (image != null) Image(image, "Your meal", Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
+                // A food that's in the diary shares its pictures with that entry, so they're only changed there
+                if (image != null) AngleRow(angles, version, !asking, add = { shooting = true }.takeIf { d.food == null && !asking })
                 Row(verticalAlignment = Alignment.CenterVertically) { Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) { DraftPill(d); BasisBadge(d.basis) }; if (d.food == null && !asking) QuietButton("Edit Details") { editing = true } }
                 describe(d).let { if (it.isNotEmpty()) Text(it, color = Ink, fontSize = 15.sp) }
             }
@@ -184,14 +201,15 @@ fun DraftScreen(dao: FoodDao, d: MealDraft, aiReady: Boolean, back: () -> Unit) 
             } else if (d.status == DraftStatus.PARSED) Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 d.reading()?.let { r -> Text(r.items.joinToString(", ") { it.name }, color = Ink, fontSize = 15.sp); Text(mealTotal(r.items).short(), color = Gold, fontSize = 14.sp) }
                 MainButton("Review and Confirm", Modifier.fillMaxWidth()) { reviewing = true }
+                if (d.food == null && image != null && angles.size < MOST_PHOTOS - 1) Text("Portion looks off? Add an angle above, then get a new estimate.", color = Muted, fontSize = 13.sp)
                 QuietButton("Get a New Estimate", Modifier.fillMaxWidth()) { scope.launch { dao.changeDraft(d.id) { it.again() } } }
             } else {
                 Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                     Text("Use any AI app, no key needed", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    MainButton("Copy Prompt", Modifier.fillMaxWidth()) { copyText(context, "FitDash meal prompt", prompt()); toast(context, if (d.photo != null) "Copied. Send it to your AI app with the photo." else "Copied. Send it to your AI app.") }
+                    MainButton("Copy Prompt", Modifier.fillMaxWidth()) { copyText(context, "FitDash meal prompt", prompt()); toast(context, if (several) "Copied. Send it to your AI app with the photos, in the same order." else if (d.photo != null) "Copied. Send it to your AI app with the photo." else "Copied. Send it to your AI app.") }
                     if (d.photo != null) {
-                        QuietButton("Share Photo and Prompt", Modifier.fillMaxWidth(), icon = Ico.Launch) { prompt().let { copyText(context, "FitDash meal prompt", it); shareDrafts(context, listOf(d), it) } }
-                        Text("Sharing sends the photo along. If the app you pick only takes the photo, paste the prompt in too. It's copied already.", color = Muted, fontSize = 13.sp)
+                        QuietButton(if (several) "Share Photos and Prompt" else "Share Photo and Prompt", Modifier.fillMaxWidth(), icon = Ico.Launch) { prompt().let { copyText(context, "FitDash meal prompt", it); shareDrafts(context, listOf(d), it) } }
+                        Text("Sharing sends the ${if (several) "photos" else "photo"} along. If the app you pick only takes ${if (several) "those" else "the photo"}, paste the prompt in too. It's copied already.", color = Muted, fontSize = 13.sp)
                     }
                     AnswerBox(answer, { answer = it }, problem, { problem = it }, MealPromptBuilder::repair) { read(it) }
                     if (answer.isNotBlank()) MainButton("Review", Modifier.fillMaxWidth()) { read(answer) }
@@ -200,7 +218,7 @@ fun DraftScreen(dao: FoodDao, d: MealDraft, aiReady: Boolean, back: () -> Unit) 
                     Text("Or estimate it right here", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     d.error?.let { Text(it, color = Orange, fontSize = 14.sp) }
                     QuietButton(if (d.error != null) "Try Again" else "Estimate with AI", Modifier.fillMaxWidth(), Violet, enabled = aiReady) { DraftQueue.ask(context, listOf(d.id)) }
-                    Text(if (aiReady) "Sends the photo, weights and note to ${remember { AiSetup.first(context)?.preset?.short }}. It goes on in the background." else "Optional. Set up a free AI in Settings under AI Provider.", color = Muted, fontSize = 13.sp)
+                    Text(if (aiReady) "Sends the ${if (several) "photos" else "photo"}, weights and note to ${remember { AiSetup.first(context)?.preset?.short }}. It goes on in the background." else "Optional. Set up a free AI in Settings under AI Provider.", color = Muted, fontSize = 13.sp)
                 }
             }
         }

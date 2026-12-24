@@ -90,8 +90,9 @@ fun ReEstimateScreen(dao: FoodDao, e: FoodLogEntry, aiReady: Boolean, left: Wast
     var started by rememberSaveable { mutableStateOf(false) }
     var changed by rememberSaveable { mutableStateOf(false) }
     var shooting by rememberSaveable { mutableStateOf(false) }
-    // Whether the camera and gallery are for what was left, and not for the meal itself
+    // Whether the camera and gallery are for what was left, or for another angle, and not for the meal itself
     var forRest by rememberSaveable { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
     var answer by rememberSaveable { mutableStateOf("") }
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
     var pasted by remember { mutableStateOf<MealReading?>(null) }
@@ -100,29 +101,34 @@ fun ReEstimateScreen(dao: FoodDao, e: FoodLogEntry, aiReady: Boolean, left: Wast
         withContext(Dispatchers.IO) {
             MealPhoto.clear(context)
             e.localImageUri?.let { DraftPhotos.file(context, it) }?.takeIf { it.exists() }?.copyTo(MealPhoto.file(context), overwrite = true)
+            DraftPhotos.angles(context, e.localImageUri).forEachIndexed { i, f -> f.copyTo(MealPhoto.angle(context, i + 2), overwrite = true) }
         }
         started = true
         version++
     }
     fun picture(f: File) = if (!started) null else f.takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap()
     val image = remember(version, started) { picture(MealPhoto.file(context)) }
+    val angles = remember(version, started) { if (started && image != null) MealPhoto.angles(context) else emptyList() }
     val after = remember(version, started) { picture(MealPhoto.after(context)) }
     val withAfter = after != null && rest.grams > 0
     var saving by remember { mutableStateOf(false) }
     val leave = { MealPhoto.clear(context); back() }
-    fun use(uri: Uri) = scope.launch {
-        val rest = forRest
-        try { MealPhoto.save(context, uri, if (rest) MealPhoto.after(context) else MealPhoto.file(context)); if (!rest) changed = true; version++ } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(context, "That photo couldn't be used") }
+    fun use(uris: List<Uri>) {
+        saving = true
+        scope.launch {
+            try { if (forRest) MealPhoto.save(context, uris.first(), MealPhoto.after(context)) else { MealPhoto.take(context, uris, adding); changed = true } }
+            catch (e: CancellationException) { throw e } catch (e: Exception) { toast(context, "That photo couldn't be used") } finally { version++; saving = false }
+        }
     }
-    val gallery = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> if (uri != null) use(uri) }
+    val gallery = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> if (uri != null) use(listOf(uri)) }
     val choose = { gallery.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
-    if (shooting) { MealCameraScreen({ shooting = false }, { shooting = false; choose() }) { file -> shooting = false; use(Uri.fromFile(file)) }; return }
+    if (shooting) { MealCameraScreen({ shooting = false }, { shooting = false; choose() }, several = !forRest, have = if (adding && !forRest) 1 + angles.size else 0) { files -> shooting = false; use(files.map { Uri.fromFile(it) }) }; return }
 
     val weights = fields.weights
     val finish = { r: MealReading -> asOne(r, e.name, weights, rest) }
     pasted?.let { r ->
         ReviewMeal(r, FoodSource.PASTE, e.meal, "Update", weights.reference, { pasted = null }, replacing = e, said = weights.note) { items, into, _ ->
-            val photo = if (!changed) e.localImageUri else if (keepsPhotos(context)) DraftPhotos.keep(context) else null
+            val photo = if (!changed) e.localImageUri else if (keepsPhotos(context)) DraftPhotos.keep(context, angles = MealPhoto.angles(context)) else null
             if (saved("the new estimate for ${e.name}") { dao.updateEntry(e.reestimated(items.first(), FoodSource.PASTE, into, photo, weights.note)) == 1 }) {
                 if (photo != e.localImageUri) DraftPhotos.drop(context, e.localImageUri)
                 leave()
@@ -132,7 +138,8 @@ fun ReEstimateScreen(dao: FoodDao, e: FoodLogEntry, aiReady: Boolean, left: Wast
         return
     }
     BackHandler(onBack = leave)
-    val prompt = { MealPromptBuilder.one(e.name, weights, image != null, rest, withAfter) }
+    val photos = (if (image != null) 1 + angles.size else 0) + if (withAfter) 1 else 0
+    val prompt = { MealPromptBuilder.one(e.name, weights, image != null, rest, withAfter, angles.size) }
     val wrong = fields.wrong || badRest
     fun read(text: String) { problem = null; try { pasted = finish(readMeal(text)) } catch (x: MealProblem) { problem = x.message } }
     Page({ TopBar("Re-estimate", leave, subtitle = e.name) }) {
@@ -141,9 +148,10 @@ fun ReEstimateScreen(dao: FoodDao, e: FoodLogEntry, aiReady: Boolean, left: Wast
                 Text("In your diary now: ${e.amountText}, ${e.macros.short()}", color = Muted, fontSize = 13.sp)
                 if (image != null) Image(image, "Your meal", Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QuietButton(if (image == null) "Take Photo" else "Retake", Modifier.weight(1f), icon = Ico.Camera, enabled = !saving) { forRest = false; shooting = true }
-                    QuietButton(if (image == null) "From Gallery" else "Change", Modifier.weight(1f), enabled = !saving) { forRest = false; choose() }
+                    QuietButton(if (image == null) "Take Photo" else "Retake", Modifier.weight(1f), icon = Ico.Camera, enabled = !saving) { forRest = false; adding = false; shooting = true }
+                    QuietButton(if (image == null) "From Gallery" else "Change", Modifier.weight(1f), enabled = !saving) { forRest = false; adding = false; choose() }
                 }
+                if (image != null) AngleRow(angles, version, !saving, { MealPhoto.dropAngle(context, it); changed = true; version++ }) { forRest = false; adding = true; shooting = true }
                 if (image == null) Text("There's no photo with this entry. You can add one, or go by the weight and note.", color = Muted, fontSize = 13.sp)
             }
             Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) { Weights(fields, one = true) }
@@ -169,7 +177,7 @@ fun ReEstimateScreen(dao: FoodDao, e: FoodLogEntry, aiReady: Boolean, left: Wast
                     saving = true
                     scope.launch {
                         val now = System.currentTimeMillis()
-                        val photo = if (image == null) null else if (!changed) e.localImageUri else DraftPhotos.keep(context)
+                        val photo = if (image == null) null else if (!changed) e.localImageUri else DraftPhotos.keep(context, angles = MealPhoto.angles(context))
                         val id = dao.askAgain(draftOf(e.date, e.meal, photo, weights, now).copy(asked = now, entryId = e.id, food = e.name, leftover = rest.takeIf { it.grams > 0 }?.json(),
                             afterPhoto = if (withAfter) DraftPhotos.keep(context, MealPhoto.after(context)) else null))
                         MealPhoto.clear(context)
@@ -177,12 +185,12 @@ fun ReEstimateScreen(dao: FoodDao, e: FoodLogEntry, aiReady: Boolean, left: Wast
                         asked(id)
                     }
                 }
-                Text("Sends ${if (image != null && withAfter) "both photos, " else if (image != null || withAfter) "the photo, " else ""}the food's name, your weights and notes to ${remember { AiSetup.first(context)?.preset?.short }}. It goes on in the background, and nothing changes until you've checked the answer.", color = Muted, fontSize = 13.sp)
+                Text("Sends ${if (photos > 1) "the $photos photos, " else if (photos == 1) "the photo, " else ""}the food's name, your weights and notes to ${remember { AiSetup.first(context)?.preset?.short }}. It goes on in the background, and nothing changes until you've checked the answer.", color = Muted, fontSize = 13.sp)
             }
             Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                 Text(if (aiReady) "Or use any AI app" else "Use any AI app, no key needed", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                MainButton("Copy Prompt", Modifier.fillMaxWidth(), enabled = !wrong) { copyText(context, "FitDash meal prompt", prompt()); toast(context, if (image != null && withAfter) "Copied. Send it to your AI app with both photos, the meal first." else if (image != null || withAfter) "Copied. Send it to your AI app with the photo." else "Copied. Send it to your AI app.") }
-                if (image != null || withAfter) QuietButton(if (image != null && withAfter) "Share Photos and Prompt" else "Share Photo and Prompt", Modifier.fillMaxWidth(), icon = Ico.Launch) { prompt().let { copyText(context, "FitDash meal prompt", it); sharePhotos(context, listOfNotNull(MealPhoto.file(context), MealPhoto.after(context).takeIf { withAfter }), it) } }
+                MainButton("Copy Prompt", Modifier.fillMaxWidth(), enabled = !wrong) { copyText(context, "FitDash meal prompt", prompt()); toast(context, if (photos > 1) "Copied. Send it to your AI app with the $photos photos, the meal first." else if (photos == 1) "Copied. Send it to your AI app with the photo." else "Copied. Send it to your AI app.") }
+                if (photos > 0) QuietButton(if (photos > 1) "Share Photos and Prompt" else "Share Photo and Prompt", Modifier.fillMaxWidth(), icon = Ico.Launch) { prompt().let { copyText(context, "FitDash meal prompt", it); sharePhotos(context, listOf(MealPhoto.file(context)) + angles + listOfNotNull(MealPhoto.after(context).takeIf { withAfter }), it) } }
                 AnswerBox(answer, { answer = it }, problem, { problem = it }, MealPromptBuilder::repair) { read(it) }
                 if (answer.isNotBlank()) MainButton("Review", Modifier.fillMaxWidth()) { read(answer) }
             }

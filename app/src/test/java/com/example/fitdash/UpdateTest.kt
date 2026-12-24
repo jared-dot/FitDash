@@ -40,6 +40,20 @@ class UpdateTest {
         try { readRelease("{}"); fail() } catch (e: java.io.IOException) { }
     }
 
+    @Test fun `what was found is still known the next time the app starts`() {
+        val r = readRelease(JSONObject().put("tag_name", "v0.9.0").put("name", "FitDash 0.9.0").put("body", "## New\n- **Faster** scans\n\n- 5 * 3 and a_b").put("html_url", "https://github.com/jared-dot/FitDash/releases/tag/v0.9.0").put("assets", JSONArray().put(asset("FitDash.apk"))).toString())
+        assertEquals("https://github.com/jared-dot/FitDash/releases/tag/v0.9.0", r.page); assertEquals(r, readRelease(r.json())); assertEquals(r.copy(apk = null), readRelease(r.copy(apk = null).json()))
+        // Only a page on GitHub is ever opened
+        for (page in listOf("https://evil.example/x", "http://github.com/x", "https://github.com@evil.example/", "")) assertEquals(page, RELEASE_PAGE, readRelease(JSONObject().put("tag_name", "v1").put("html_url", page).toString()).page)
+        assertEquals(RELEASE_PAGE, readRelease("""{"tag_name":"v1"}""").page)
+    }
+
+    @Test fun `any answer counts for an hour, and no connection only for ten minutes`() {
+        val now = 1_800_000_000_000; val minute = 60_000L
+        assertFalse(checksNow(true, checkedAt(true, now), now + 59 * minute)); assertTrue(checksNow(true, checkedAt(true, now), now + 60 * minute))
+        assertFalse(checksNow(true, checkedAt(false, now), now + 9 * minute)); assertTrue(checksNow(true, checkedAt(false, now), now + 10 * minute))
+    }
+
     @Test fun `it asks once an hour, and Later keeps one version quiet for a day`() {
         val hour = 3_600_000L; val now = 1_800_000_000_000
         assertTrue(checksNow(true, 0, now)); assertFalse(checksNow(false, 0, now)); assertFalse(checksNow(true, now - hour + 1, now)); assertTrue(checksNow(true, now - hour, now))

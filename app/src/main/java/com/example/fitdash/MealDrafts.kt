@@ -62,7 +62,7 @@ fun MealDraft.stopped(): MealDraft = copy(asked = null)
 fun MealDraft.parsed(reading: MealReading, from: FoodSource): MealDraft {
     check(status != DraftStatus.LOGGED) { "This meal is already in the diary" }
     val held = if (food != null) asOne(reading, food, weights, left) else holdToScale(reading, weights)
-    return copy(status = DraftStatus.PARSED, answer = mealJson(held.items, held.assumptions, held.cutOff), source = from, error = null, asked = null)
+    return copy(status = DraftStatus.PARSED, answer = mealJson(held.items, held.assumptions, held.cutOff, held.notice), source = from, error = null, asked = null)
 }
 
 /** The estimate to check, or null while there's none. */
@@ -73,7 +73,7 @@ fun MealDraft.reading(): MealReading? = if (status != DraftStatus.PARSED || answ
 fun MealDraft.edited(items: List<MealItem>): MealDraft {
     if (status != DraftStatus.PARSED) return this
     val old = reading()
-    val text = mealJson(items, old?.assumptions.orEmpty(), old?.cutOff == true)
+    val text = mealJson(items, old?.assumptions.orEmpty(), old?.cutOff == true, old?.notice)
     return if (runCatching { readMeal(text) }.isSuccess) copy(answer = text) else this
 }
 
@@ -83,7 +83,7 @@ fun MealDraft.described(date: String, meal: Meal, w: MealWeights): MealDraft {
     val old = reading() ?: return next
     // The same weights leave your corrections alone
     val items = if (w.known == weights.known) withBasis(old.items, w) else holdToScale(old, w).items
-    return next.copy(answer = mealJson(items, old.assumptions, old.cutOff))
+    return next.copy(answer = mealJson(items, old.assumptions, old.cutOff, old.notice))
 }
 
 fun MealDraft.failed(why: String): MealDraft = if (status == DraftStatus.PENDING) copy(error = why, asked = null) else this
@@ -112,22 +112,30 @@ fun MealDraft.measured(): String {
 /** Most AI apps take up to 10 pictures in one message. */
 const val MOST_AT_ONCE = 10
 
-/** The question for one draft on its own. */
-fun MealDraft.prompt(): String = if (food != null) MealPromptBuilder.one(food, weights, photo != null, left, afterPhoto != null) else MealPromptBuilder.build(weights, meal, photo = photo != null)
+/** As many meals from the top as fit in one message with all their pictures, and always at least one. */
+fun atOnce(meals: List<MealDraft>, pictures: (MealDraft) -> Int): List<MealDraft> {
+    var sum = 0
+    return meals.take(MOST_AT_ONCE).takeWhile { sum += pictures(it); sum <= MOST_AT_ONCE || it === meals.first() }
+}
+
+/** The question for one draft on its own. `angles` is how many more pictures there are of the meal. */
+fun MealDraft.prompt(angles: Int = 0): String = if (food != null) MealPromptBuilder.one(food, weights, photo != null, left, afterPhoto != null, angles) else MealPromptBuilder.build(weights, meal, photo = photo != null, angles = angles)
 
 /** One prompt for several drafts. Every meal carries its draft's id, so an answer can't end up on the wrong one. */
-fun batchPrompt(drafts: List<MealDraft>): String = buildString {
+fun batchPrompt(drafts: List<MealDraft>, angles: (MealDraft) -> Int = { 0 }): String = buildString {
     appendLine("I have ${drafts.size} separate meals. Estimate the nutrition of each one on its own.")
     if (drafts.any { it.photo != null }) appendLine("The photos are attached in the same order as the meals below.")
     var photo = 0
     for (d in drafts) {
         appendLine()
-        appendLine("Meal with id ${d.id}, ${d.meal.name.lowercase()}, " + if (d.photo != null) "photo ${++photo}:" else "no photo, so go by the note:")
+        val more = if (d.photo == null) 0 else angles(d)
+        appendLine("Meal with id ${d.id}, ${d.meal.name.lowercase()}, " + if (d.photo == null) "no photo, so go by the note:" else if (more == 0) "photo ${photo + 1}:" else "photos ${photo + 1} to ${photo + 1 + more}, all of this one meal, from above and then from lower down:")
+        if (d.photo != null) photo += 1 + more
         append(MealPromptBuilder.weighed(d.weights, d.photo != null))
     }
     appendLine()
     val assumes = drafts.any { it.reference != null }
-    append(MealPromptBuilder.rules(photo = true, eachAssumes = assumes))
+    append(MealPromptBuilder.rules(photo = true, eachAssumes = assumes, angles = drafts.maxOf { if (it.photo == null) 0 else angles(it) }))
     appendLine()
     appendLine("Return ONLY valid JSON in exactly this form, with one entry per meal, each with the id I gave it, and no other text:")
     append("""{"meals":[{"id":${drafts.first().id},"assumptions":"...","items":[${MealPromptBuilder.item(assumes)}]}]}""")
@@ -167,18 +175,29 @@ fun keepsPhotos(c: Context) = prefs(c).getBoolean("keep_photos", true)
 /** The first day that still keeps its photos: a week ago, or none at all when they aren't kept. */
 fun photosFrom(today: LocalDate, keep: Boolean): String = if (keep) today.minusDays(PHOTO_DAYS).toString() else "9999-12-31"
 
+/**
+ * A meal is known by its main picture. More angles of it carry the same name with a number, such as x_2.jpg next to x.jpg, so whatever keeps or deletes
+ * the main picture does the same to them, and there's nothing else to look after.
+ */
+fun angleName(photo: String, n: Int) = photo.removeSuffix(".jpg") + "_$n.jpg"
+fun mainPhoto(name: String) = name.replace(Regex("_\\d+\\.jpg$"), ".jpg")
+
 /** Files no draft or logged food points to any more. New ones are left alone, because a draft being saved right now may not be listed yet. */
-fun orphanPhotos(files: Map<String, Long>, used: Collection<String>, now: Long): List<String> = files.filter { (name, at) -> name !in used && now - at > 10 * 60_000 }.keys.toList()
+fun orphanPhotos(files: Map<String, Long>, used: Collection<String>, now: Long): List<String> = files.filter { (name, at) -> mainPhoto(name) !in used && now - at > 10 * 60_000 }.keys.toList()
 
 object DraftPhotos {
     private fun folder(c: Context) = File(c.filesDir, "drafts").apply { mkdirs() }
     fun file(c: Context, name: String) = File(folder(c), name)
-    /** Moves the picture being scanned to where it stays until the draft is done. */
-    suspend fun keep(c: Context, from: File = MealPhoto.file(c)): String? = withContext(Dispatchers.IO) {
-        if (!from.exists()) null else "${UUID.randomUUID()}.jpg".also { from.copyTo(file(c, it)) }
+    /** The other angles of a kept picture. */
+    fun angles(c: Context, photo: String?): List<File> = if (photo == null) emptyList() else (2..MOST_PHOTOS).map { file(c, angleName(photo, it)) }.filter { it.exists() }
+    /** Copies the picture being scanned, with its other angles, to where it stays until the draft is done. */
+    suspend fun keep(c: Context, from: File = MealPhoto.file(c), angles: List<File> = emptyList()): String? = withContext(Dispatchers.IO) {
+        if (!from.exists()) null else "${UUID.randomUUID()}.jpg".also { name -> from.copyTo(file(c, name)); angles.forEachIndexed { i, f -> f.copyTo(file(c, angleName(name, i + 2))) } }
     }
-    /** Deletes a picture once no other draft or logged food uses it. */
-    suspend fun drop(c: Context, name: String?) = withContext(Dispatchers.IO) { if (name != null) database(c).food().let { if (name !in it.draftPhotos() && name !in it.loggedPhotos()) file(c, name).delete() } }
+    /** More angles for a meal that's waiting already. */
+    suspend fun addAngles(c: Context, photo: String, uris: List<Uri>) { for (uri in uris) (angles(c, photo).size + 2).let { n -> if (n <= MOST_PHOTOS) MealPhoto.saveAngle(c, uri, file(c, angleName(photo, n))) } }
+    /** Deletes a picture and its angles once no other draft or logged food uses it. */
+    suspend fun drop(c: Context, name: String?) = withContext(Dispatchers.IO) { if (name != null) database(c).food().let { if (name !in it.draftPhotos() && name !in it.loggedPhotos()) { angles(c, name).forEach { f -> f.delete() }; file(c, name).delete() } } }
     /** Clears up after anything that went wrong halfway, and forgets drafts that were logged over a week ago and the photos of meals from before that. */
     suspend fun tidy(c: Context, today: LocalDate = LocalDate.now()) = withContext(Dispatchers.IO) {
         val dao = database(c).food()
@@ -190,7 +209,7 @@ object DraftPhotos {
 }
 
 /** Opens Android's share sheet with the drafts' photos and the prompt, because a photo taken in this app isn't in your gallery. */
-fun shareDrafts(c: Context, drafts: List<MealDraft>, prompt: String) = sharePhotos(c, drafts.flatMap { listOfNotNull(it.photo, it.afterPhoto) }.map { DraftPhotos.file(c, it) }, prompt)
+fun shareDrafts(c: Context, drafts: List<MealDraft>, prompt: String) = sharePhotos(c, drafts.flatMap { d -> listOfNotNull(d.photo?.let { DraftPhotos.file(c, it) }) + DraftPhotos.angles(c, d.photo) + listOfNotNull(d.afterPhoto?.let { DraftPhotos.file(c, it) }) }, prompt)
 fun sharePhotos(c: Context, files: List<File>, prompt: String) {
     val photos = files.filter { it.exists() }.map { FileProvider.getUriForFile(c, "${c.packageName}.files", it) }
     if (photos.isEmpty()) { toast(c, "There's no photo to share"); return }
@@ -263,14 +282,19 @@ object DraftQueue {
     }
 
     private suspend fun estimate(app: Context, d: MealDraft): Pair<AiConfig, MealReading> {
-        val images = withContext(Dispatchers.IO) { listOfNotNull(d.photo, d.afterPhoto).map { DraftPhotos.file(app, it) }.filter { it.exists() }.map { Base64.encodeToString(it.readBytes(), Base64.NO_WRAP) } }
-        if (images.isEmpty() && d.photo != null && d.note.isBlank()) throw MealProblem("The photo isn't on this phone any more. Add a note about the meal, then try again.")
-        val asked = d.food?.let { d.copy(photo = d.photo?.takeIf { p -> DraftPhotos.file(app, p).exists() }).prompt() }
+        fun read(f: File): String? = if (f.exists()) Base64.encodeToString(f.readBytes(), Base64.NO_WRAP) else null
+        val shots = withContext(Dispatchers.IO) {
+            val meal = d.photo?.let { read(DraftPhotos.file(app, it)) }
+            Shots(meal, if (meal == null) emptyList() else DraftPhotos.angles(app, d.photo).mapNotNull { read(it) }, d.afterPhoto?.let { read(DraftPhotos.file(app, it)) })
+        }
+        if (shots.all.isEmpty() && d.photo != null && d.note.isBlank()) throw MealProblem("The photo isn't on this phone any more. Add a note about the meal, then try again.")
+        val question = { s: Shots -> if (d.food != null) MealPromptBuilder.one(d.food, d.weights, s.meal != null, d.left, s.after != null, s.angles.size)
+            else MealPromptBuilder.build(d.weights, null, eachAssumes = true, photo = s.meal != null, angles = s.angles.size) }
         // Leaving the app can cut a connection that was open at that moment
-        return try { AiSetup.estimate(app, images.firstOrNull(), d.weights, asked, images.getOrNull(1)) } catch (e: AiProblem) {
+        return try { AiSetup.estimate(app, shots, question) } catch (e: AiProblem) {
             if (e.kind != AiTrouble.UNREACHABLE) throw e
             delay(3_000)
-            AiSetup.estimate(app, images.firstOrNull(), d.weights, asked, images.getOrNull(1))
+            AiSetup.estimate(app, shots, question)
         }
     }
 }

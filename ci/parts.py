@@ -1,7 +1,7 @@
 """Prints which parts of the app to try on emulators, from [emulator] or [emulator: ai scan] in the commit message, as the build's matrix."""
 import json, os, re
 
-PARTS = ['app', 'looks', 'glass', 'food', 'meals', 'data', 'scan', 'ai', 'setup', 'timer']
+PARTS = ['app', 'looks', 'glass', 'food', 'meals', 'data', 'scan', 'ai', 'setup', 'update', 'timer']
 # The timer lives by Android's rules for background work, and those change with every version
 VERSIONS = {'timer': [33, 34, 35, 36]}
 

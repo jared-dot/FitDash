@@ -200,9 +200,9 @@ private fun MainSettings(sets: List<SetEntry>, me: Me, t: Targets, resumes: Int,
     val s = AppUpdater.state
     Rows(
         { SettingRow(if (s.release != null) "Install Update" else "Check for Updates", s.release?.version ?: if (s is UpdateState.Checking) "Checking…" else null, detail = updateLine(s), detailColor = if (s is UpdateState.Failed) Orange else Muted) {
-            if (s.release != null) AppUpdater.open = true else if (s !is UpdateState.Checking) AppUpdater.check(context, asked = true)
+            if (s.release != null) AppUpdater.show() else if (s !is UpdateState.Checking) AppUpdater.check(context, asked = true)
         } },
-        { var auto by remember { mutableStateOf(AppUpdater.onStartup(context)) }; SettingSwitch("Check on Startup", "At most once an hour", auto) { auto = it; AppUpdater.setOnStartup(context, it) } },
+        { var auto by remember { mutableStateOf(AppUpdater.onStartup(context)) }; SettingSwitch("Check on Startup", "When you open FitDash, at most once an hour", auto) { auto = it; AppUpdater.setOnStartup(context, it) } },
         { SettingRow("Version", "${AppUpdater.installed} (${BuildConfig.VERSION_CODE})") },
         { SettingRow("Re-run Setup Guide", onClick = openSetup) },
         { SettingRow("Import Data", "Health Connect or a file", onClick = openImport) },

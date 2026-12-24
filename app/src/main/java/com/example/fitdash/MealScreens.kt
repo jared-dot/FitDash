@@ -126,14 +126,19 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, aiReady: Boolean, pas
     var version by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
     val image = remember(version) { MealPhoto.file(context).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap() }
+    val angles = remember(version) { MealPhoto.angles(context) }
     val leave = { MealPhoto.clear(context); back() }
-    fun use(uri: Uri) = scope.launch {
-        try { MealPhoto.save(context, uri); version++ } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(context, "That photo couldn't be used") }
+    // Whether the camera and gallery are for another angle, and not for the main picture
+    var adding by rememberSaveable { mutableStateOf(false) }
+    fun use(uris: List<Uri>) {
+        // Until the pictures are in place, the meal can't be sent without them
+        saving = true
+        scope.launch { try { MealPhoto.take(context, uris, adding) } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(context, "That photo couldn't be used") } finally { version++; saving = false } }
     }
     var shooting by rememberSaveable { mutableStateOf(false) }
-    val gallery = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> if (uri != null) use(uri) }
+    val gallery = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> if (uri != null) use(listOf(uri)) }
     val choose = { gallery.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
-    if (shooting) { MealCameraScreen({ shooting = false }, { shooting = false; choose() }) { file -> shooting = false; use(Uri.fromFile(file)) }; return }
+    if (shooting) { MealCameraScreen({ shooting = false }, { shooting = false; choose() }, several = true, have = if (adding) 1 + angles.size else 0) { files -> shooting = false; use(files.map { Uri.fromFile(it) }) }; return }
 
     BackHandler(onBack = leave)
     Page({ TopBar("Scan Meal (AI)", leave, subtitle = dayTitle(LocalDate.parse(date))) }) {
@@ -145,13 +150,14 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, aiReady: Boolean, pas
             Column(Modifier.fillMaxWidth().card().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (image != null) Image(image, "Your meal", Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QuietButton(if (image == null) "Take Photo" else "Retake", Modifier.weight(1f), icon = Ico.Camera, enabled = !saving) { shooting = true }
-                    QuietButton(if (image == null) "From Gallery" else "Change", Modifier.weight(1f), enabled = !saving, onClick = choose)
+                    QuietButton(if (image == null) "Take Photo" else "Retake", Modifier.weight(1f), icon = Ico.Camera, enabled = !saving) { adding = false; shooting = true }
+                    QuietButton(if (image == null) "From Gallery" else "Change", Modifier.weight(1f), enabled = !saving) { adding = false; choose() }
                 }
+                if (image != null) AngleRow(angles, version, !saving, { MealPhoto.dropAngle(context, it); version++ }) { adding = true; shooting = true }
             }
             Picker(Meal.entries.map { it.name }, slot.ordinal) { slot = Meal.entries[it] }
             Weights(fields)
-            if (aiReady) Text("The photo, sizes and note go to ${remember { AiSetup.first(context)?.preset?.short }} when you tap Estimate. The photo's location and other details are removed first, and FitDash ${if (keepsPhotos(context)) "keeps a small copy on this phone for $PHOTO_DAYS days" else "deletes its copy once you're done"}.", color = Muted, fontSize = 13.sp)
+            if (aiReady) Text("The ${if (angles.isEmpty()) "photo" else "photos"}, sizes and note go to ${remember { AiSetup.first(context)?.preset?.short }} when you tap Estimate. The location and other details in them are removed first, and FitDash ${if (keepsPhotos(context)) "keeps a small copy on this phone for $PHOTO_DAYS days" else "deletes its copy once you're done"}.", color = Muted, fontSize = 13.sp)
         }
         // Stays above the keyboard, outside the part that scrolls
         Column(Modifier.padding(top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -160,7 +166,7 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, aiReady: Boolean, pas
                 saving = true
                 scope.launch {
                     val now = System.currentTimeMillis()
-                    val id = dao.addDraft(draftOf(date, slot, DraftPhotos.keep(context), fields.weights, now).copy(asked = now.takeIf { ask }))
+                    val id = dao.addDraft(draftOf(date, slot, DraftPhotos.keep(context, angles = MealPhoto.angles(context)), fields.weights, now).copy(asked = now.takeIf { ask }))
                     MealPhoto.clear(context)
                     if (ask) { DraftQueue.go(context); asked(id) } else { toast(context, "Saved to the Pending Queue"); drafted() }
                 }

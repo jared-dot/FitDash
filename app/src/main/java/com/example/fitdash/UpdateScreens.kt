@@ -8,6 +8,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -42,7 +43,7 @@ fun UpdateBanner() {
     val s = AppUpdater.state
     val r = s.release
     if (!AppUpdater.shown || r == null) return
-    Column(Modifier.fillMaxWidth().card().clickable(onClickLabel = "Show what's new") { AppUpdater.open = true }.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().card().clickable(onClickLabel = "Show what's new") { AppUpdater.show() }.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("FitDash ${r.version} is out", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -53,12 +54,15 @@ fun UpdateBanner() {
         if (s is UpdateState.Downloading) Bar((s.percent ?: 0) / 100f, Violet)
         else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             QuietButton("Later", Modifier.weight(1f)) { AppUpdater.later(context) }
-            MainButton("See What's New", Modifier.weight(1.4f)) { AppUpdater.open = true }
+            MainButton("See What's New", Modifier.weight(1.4f)) { AppUpdater.show() }
         }
     }
 }
 
-/** The release notes, and the way from there to an installed update. */
+/**
+ * The release notes, and the way from there to an installed update. It opens by itself once when a newer version is found, and only with the start of the
+ * notes then. Closing that one in any way means later.
+ */
 @Composable
 fun UpdatePanel() {
     val context = LocalContext.current
@@ -67,12 +71,14 @@ fun UpdatePanel() {
     if (!AppUpdater.open || r == null) return
     // Android's setting may have been changed while this was in the background
     val allowed = AppUpdater.mayInstall(context)
-    val close = { AppUpdater.open = false }
-    Panel("FitDash ${r.version}", close, when (s) {
+    val brief = AppUpdater.brief
+    val later = { AppUpdater.later(context) }
+    val close: () -> Unit = { if (brief) later() else { AppUpdater.open = false } }
+    Panel(if (brief) "Update Available" else "FitDash ${r.version}", close, when (s) {
         is UpdateState.Downloading -> listOf("Cancel" to AppUpdater::cancel, "Hide" to close)
-        else -> listOf("Later" to { AppUpdater.later(context) })
+        else -> listOf("Later" to later, "View Release" to { openLink(context, r.page) })
     }) {
-        Text("You have ${AppUpdater.installed}." + (r.apk?.size?.takeIf { it > 0 }?.let { " The download is ${"%.0f".format(it / 1_000_000.0)} MB." } ?: ""), color = Muted, fontSize = 14.sp)
+        Text((if (brief) "FitDash ${r.version} is out. " else "") + "You have ${AppUpdater.installed}." + (r.apk?.size?.takeIf { it > 0 }?.let { " The download is ${"%.0f".format(it / 1_000_000.0)} MB." } ?: ""), color = Muted, fontSize = 14.sp)
         when (s) {
             is UpdateState.Downloading -> {
                 Text(s.percent?.let { "Downloading, $it%" } ?: "Downloading…", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -85,11 +91,11 @@ fun UpdatePanel() {
             }
             else -> {
                 if (s is UpdateState.Failed) Text(s.message, color = Orange, fontSize = 14.sp)
-                MainButton(if (s is UpdateState.Failed) "Try Again" else "Download & Install", Modifier.fillMaxWidth()) { AppUpdater.download(context) }
+                MainButton(if (s is UpdateState.Failed) "Try Again" else "Update", Modifier.fillMaxWidth()) { AppUpdater.download(context) }
             }
         }
         Rule()
         Text(r.title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-        Text(r.notes.ifEmpty { "This release has no notes." }, color = Muted, fontSize = 14.sp)
+        Text(r.notes.ifEmpty { "This release has no notes." }, color = Muted, fontSize = 14.sp, maxLines = if (brief) 7 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
     }
 }

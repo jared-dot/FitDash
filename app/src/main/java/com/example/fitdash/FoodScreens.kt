@@ -505,6 +505,7 @@ private fun SourceStates(states: Map<FoodSource, SourceState>) {
  * The sheet only closes once `done` says it's saved. */
 @Composable
 fun FoodSheet(food: FoodItem, start: Pair<Double, FoodUnit>, meal: Meal?, action: String, close: () -> Unit, delete: (() -> Unit)? = null, edit: (() -> Unit)? = null, logged: FoodLogEntry? = null, again: ((Waste) -> Unit)? = null, done: suspend (Double, FoodUnit, Meal?, Waste, Boolean?) -> Boolean) {
+    val context = LocalContext.current
     var unit by remember { mutableStateOf(start.second.takeIf { it in food.units } ?: food.units.first()) }
     var text by remember { mutableStateOf(fmt(start.first)) }
     var into by remember { mutableStateOf(meal) }
@@ -545,6 +546,7 @@ fun FoodSheet(food: FoodItem, start: Pair<Double, FoodUnit>, meal: Meal?, action
         }
         logged?.localImageUri?.let { name -> draftImage(name, 2)?.let {
             Image(it, "Your meal", Modifier.fillMaxWidth().height(150.dp).clip(SmallShape), contentScale = ContentScale.Crop)
+            AngleRow(remember(name) { DraftPhotos.angles(context, name) })
             Text("Kept until ${LocalDate.parse(logged.date).plusDays(PHOTO_DAYS).format(DateTimeFormatter.ofPattern("MMM d", Locale.US))}, to look back or estimate again", color = Muted, fontSize = 13.sp)
         } }
         if (logged != null) Text("Update Weight / Size", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)

@@ -33,6 +33,7 @@ import org.json.JSONObject
  */
 
 private const val RELEASES = "https://api.github.com/repos/jared-dot/FitDash/releases/latest"
+const val RELEASE_PAGE = "https://github.com/jared-dot/FitDash/releases/latest"
 
 // ---- Versions and releases ----
 
@@ -63,7 +64,12 @@ fun isNewer(tag: String, installed: String): Boolean {
 }
 
 data class ApkFile(val name: String, val url: String, val size: Long, val sha256: String?)
-data class AppRelease(val tag: String, val title: String, val notes: String, val apk: ApkFile?) { val version get() = tag.trim().removePrefix("v").removePrefix("V") }
+/** `page` is where it can be read on GitHub. */
+data class AppRelease(val tag: String, val title: String, val notes: String, val apk: ApkFile?, val page: String = RELEASE_PAGE) { val version get() = tag.trim().removePrefix("v").removePrefix("V") }
+
+/** In GitHub's own form, so what was found can be put aside and read again with `readRelease`. */
+fun AppRelease.json(): String = JSONObject().put("tag_name", tag).put("name", title).put("body", notes).put("html_url", page).put("assets", JSONArray().apply {
+    apk?.let { put(JSONObject().put("name", it.name).put("browser_download_url", it.url).put("size", it.size).put("digest", it.sha256?.let { s -> "sha256:$s" })) } }).toString()
 
 /** Only from GitHub, over https. */
 fun trustedDownload(url: String): Boolean = runCatching { URI(url).let { it.scheme == "https" && it.userInfo == null && (it.host == "github.com" || it.host.endsWith(".githubusercontent.com")) } }.getOrDefault(false)
@@ -79,7 +85,7 @@ fun readRelease(json: String): AppRelease {
     val tag = o.optString("tag_name")
     if (tag.isBlank()) throw IOException("GitHub's answer couldn't be read.")
     fun text(key: String) = if (o.isNull(key)) "" else o.optString(key).trim()
-    return AppRelease(tag, text("name").ifEmpty { tag }, plainNotes(text("body")), pickApk(o.optJSONArray("assets")))
+    return AppRelease(tag, text("name").ifEmpty { tag }, plainNotes(text("body")), pickApk(o.optJSONArray("assets")), text("html_url").takeIf { it.startsWith("https://github.com/") && trustedDownload(it) } ?: RELEASE_PAGE)
 }
 
 /** Release notes are Markdown. This keeps the words and the bullets. */
@@ -117,6 +123,8 @@ private const val HOUR = 3_600_000L
 
 /** Whether opening the app should ask GitHub: when it's allowed, and not more than once an hour. */
 fun checksNow(on: Boolean, last: Long, now: Long): Boolean = on && (now - last >= HOUR || now < last)
+/** What to note as the last check. Any answer counts, also that GitHub is limiting requests. Without a connection nothing was asked, so ten minutes later is soon enough. */
+fun checkedAt(answered: Boolean, now: Long): Long = if (answered) now else now - HOUR + 10 * 60_000
 /** "Later" keeps one version quiet for a day. A newer one speaks up right away. */
 fun isPutOff(laterTag: String?, laterAt: Long, tag: String, now: Long): Boolean = laterTag == tag && now - laterAt in 0 until 24 * HOUR
 
@@ -128,6 +136,12 @@ object AppUpdater {
     /** Whether the dashboard mentions it. */
     var shown by mutableStateOf(false)
         private set
+    /** A newer version was found without anyone asking, and wants to say so once the dashboard is on screen. */
+    var news by mutableStateOf(false)
+        private set
+    /** The window opened by itself, so it's kept short. */
+    var brief by mutableStateOf(false)
+        private set
     private val scope = backgroundScope(Dispatchers.Main)
     private var job: Job? = null
     private var started = false
@@ -138,15 +152,20 @@ object AppUpdater {
     fun onStartup(c: Context) = prefs(c).getBoolean("update_check", true)
     fun setOnStartup(c: Context, on: Boolean) = prefs(c).edit().putBoolean("update_check", on).apply()
 
-    /** Once per start of the app. Coming back from allowing the install carries on where it was, even if Android closed the app for it. */
+    /**
+     * On every return to the app, because Android can keep it running for days. What was found earlier is there at once, without the internet, and GitHub is
+     * asked again after an hour. Coming back from allowing the install carries on where it was, even if Android closed the app for it.
+     */
     fun onOpen(c: Context) {
+        val app = c.applicationContext
         val p = prefs(c)
         inFront = true
-        if (!started) {
-            started = true
-            tidy(c.applicationContext)
-            if (p.contains("update_waiting") || checksNow(onStartup(c), p.getLong("update_checked_at", 0), System.currentTimeMillis())) check(c, asked = false)
-        } else if (p.contains("update_waiting") && state is UpdateState.Ready && c.packageManager.canRequestPackageInstalls()) install(c)
+        val first = !started
+        started = true
+        if (first) tidy(app)
+        else if (p.contains("update_waiting") && state is UpdateState.Ready && c.packageManager.canRequestPackageInstalls()) { install(c); return }
+        if (first && p.contains("update_waiting") || checksNow(onStartup(c), p.getLong("update_checked_at", 0), System.currentTimeMillis())) check(c, asked = false)
+        else if (first && onStartup(c)) scope.launch { recall(app) }
     }
 
     fun onLeave() { inFront = false }
@@ -156,36 +175,58 @@ object AppUpdater {
         folder(app).listFiles().orEmpty().filterNot { isNewer(it.name.removePrefix("FitDash-").removeSuffix(".apk"), installed) }.forEach { it.delete() }
     }
 
+    /** Shows what an earlier check found. It's forgotten once that version, or a later one, is installed. */
+    private suspend fun recall(app: Context) {
+        val r = prefs(app).getString("update_found", null)?.let { runCatching { readRelease(it) }.getOrNull() } ?: return
+        if (isNewer(r.tag, installed)) found(app, r, asked = false) else prefs(app).edit().remove("update_found").apply()
+    }
+
+    private suspend fun found(app: Context, r: AppRelease, asked: Boolean) {
+        val p = prefs(app)
+        val apk = r.apk ?: return
+        val done = withContext(Dispatchers.IO) { saved(app, r).takeIf { it.exists() && trouble(app, it, apk, digest(it)) == null } }
+        // A download may have been started while that file was read
+        if (state is UpdateState.Downloading) return
+        state = if (done != null) UpdateState.Ready(r, done) else UpdateState.Available(r)
+        val quiet = isPutOff(p.getString("update_later", null), p.getLong("update_later_at", 0), r.tag, System.currentTimeMillis())
+        shown = asked || !quiet
+        val waiting = p.getString("update_waiting", null) == r.tag
+        if (!waiting) p.edit().remove("update_waiting").apply()
+        if (asked || waiting) { brief = false; open = true } else news = !quiet && !open
+    }
+
+    /** Nothing on the screen waits for this. When nobody asked, a check that fails is only noted, and whatever was known before stays. */
     fun check(c: Context, asked: Boolean) {
         val app = c.applicationContext
-        if (state is UpdateState.Checking || state is UpdateState.Downloading) return
-        state = UpdateState.Checking
+        if (state is UpdateState.Checking || state is UpdateState.Downloading || !asked && job?.isActive == true) return
+        if (asked) { job?.cancel(); state = UpdateState.Checking }
         job = scope.launch {
+            val p = prefs(app)
             try {
+                if (!asked && state.release == null) recall(app)
                 val r = withContext(Dispatchers.IO) { latest() }
-                val p = prefs(app)
-                val now = System.currentTimeMillis()
-                p.edit().putLong("update_checked_at", now).apply()
+                p.edit().putLong("update_checked_at", checkedAt(true, System.currentTimeMillis())).apply()
                 if (r == null) { state = UpdateState.UpToDate("No release has been published on GitHub yet."); return@launch }
                 if (!isNewer(r.tag, installed)) {
-                    p.edit().remove("update_waiting").apply()
+                    p.edit().remove("update_waiting").remove("update_found").apply()
                     withContext(Dispatchers.IO) { folder(app).deleteRecursively() }
                     state = UpdateState.UpToDate("You have the latest version, $installed.")
                     return@launch
                 }
                 if (r.apk == null) { state = UpdateState.UpToDate("Version ${r.version} is out, but its release has no APK to install."); return@launch }
-                val done = withContext(Dispatchers.IO) { saved(app, r).takeIf { it.exists() && trouble(app, it, r.apk, digest(it)) == null } }
-                state = if (done != null) UpdateState.Ready(r, done) else UpdateState.Available(r)
-                shown = asked || !isPutOff(p.getString("update_later", null), p.getLong("update_later_at", 0), r.tag, now)
-                val waiting = p.getString("update_waiting", null) == r.tag
-                if (!waiting) p.edit().remove("update_waiting").apply()
-                if (asked || waiting) open = true
+                p.edit().putString("update_found", r.json()).apply()
+                found(app, r, asked)
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                // Nobody asked, so there's nothing to report
-                state = if (asked) UpdateState.Failed(if (e is IOException && e.message.orEmpty().startsWith("GitHub")) e.message!! else "Couldn't reach GitHub. Check your connection.", null) else UpdateState.Idle
+                val answered = e is IOException && e.message.orEmpty().startsWith("GitHub")
+                p.edit().putLong("update_checked_at", checkedAt(answered, System.currentTimeMillis())).apply()
+                if (asked) state = UpdateState.Failed(if (answered) e.message!! else "Couldn't reach GitHub. Check your connection.", null)
             }
         }
     }
+
+    /** Called when the dashboard is on screen, with nothing else going on. */
+    fun introduce() { if (news && state.release != null) { brief = true; open = true }; news = false }
+    fun show() { brief = false; open = true; news = false }
 
     fun download(c: Context) {
         val app = c.applicationContext
@@ -193,6 +234,7 @@ object AppUpdater {
         val apk = r.apk ?: return
         if (state is UpdateState.Downloading || state is UpdateState.Ready) return
         state = UpdateState.Downloading(r, 0)
+        brief = false
         job = scope.launch {
             val part = File(folder(app), "download.part")
             try {
@@ -227,6 +269,7 @@ object AppUpdater {
     fun later(c: Context) {
         open = false
         shown = false
+        news = false
         state.release?.let { prefs(c).edit().putString("update_later", it.tag).putLong("update_later_at", System.currentTimeMillis()).remove("update_waiting").apply() }
     }
 

@@ -641,11 +641,19 @@ def imports():
 
 class SlowAi(http.server.BaseHTTPRequestHandler):
     """Speaks Chat Completions like Ollama, and takes its time. The app only sees an address you could type in Settings."""
-    wait, asked = 8, []
+    wait, asked, photos, most = 8, [], [], 99
 
     def do_POST(self):
         prompt = self.rfile.read(int(self.headers['Content-Length'])).decode()
         self.asked.append(prompt)
+        self.photos.append(prompt.count('"type":"image_url"'))
+        if self.photos[-1] > self.most:
+            body = b'{"error":{"message":"At most 1 image(s) may be provided in one request."}}'
+            self.send_response(400)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         time.sleep(self.wait)
         ate = 'After I ate' in prompt
         meal = {'assumptions': 'Fried, with bone.', 'items': [{'name': 'Chicken Wings', 'category': 'meat', 'grams': 200 if ate else 280, 'inedible': 80, 'calories': 460 if ate else 450, 'protein': 50, 'carbs': 5, 'fat': 26, 'confidence': 'high', 'assumptions': 'Skin eaten'}]}
@@ -675,17 +683,98 @@ def notes():
     return sh('dumpsys notification --noredact')
 
 
-def background():
-    """Asks a slow AI, leaves the app, and finds the answer on the right day. Then the bones of that meal are weighed."""
+def slow_ai():
+    """Starts the stand-in AI and points the app at it."""
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 11434), SlowAi)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     adb('reverse', 'tcp:11434', 'tcp:11434')
     sh(f'pm grant {PKG} android.permission.POST_NOTIFICATIONS')
     sh(f'am force-stop {PKG}')
     settings = f'{DATA}/shared_prefs/settings.xml'
-    sh(f"sed -i 's#</map>#<string name=\"ai_provider\">OLLAMA</string><string name=\"ai_url_OLLAMA\">http://localhost:11434/v1/</string></map>#' {settings}")
+    if 'ai_url_OLLAMA' not in sh(f'cat {settings}'):
+        sh(f"sed -i 's#</map>#<string name=\"ai_provider\">OLLAMA</string><string name=\"ai_url_OLLAMA\">http://localhost:11434/v1/</string></map>#' {settings}")
     sh(f'chown $(stat -c %u:%g {DATA}/databases) {settings}; chmod 660 {settings}; restorecon {settings}')
     expect('ai_url_OLLAMA' in sh(f'cat {settings}'), 'the stand-in AI is set up')
+    return server
+
+
+def review(seconds=40):
+    """Waits for the answer to open by itself."""
+    for _ in range(seconds // 2):
+        time.sleep(2)
+        if find('Review Meal'):
+            return True
+    return False
+
+
+def angles():
+    """A quick photo, then a meal from three angles: all of them in one question, one photo for an AI that won't take more, and gone together after a week."""
+    server = slow_ai()
+    SlowAi.wait = 3
+    SlowAi.photos.clear()
+    sh(f'pm grant {PKG} android.permission.CAMERA')
+    open_diary()
+    tap('Scan Meal')
+    time.sleep(1)
+    tap('Take Photo', scroll=False)
+    time.sleep(5)
+    expect(find('1 Photo') and find('Multi-Angle') and find('From above', False), 'the camera opens for one photo')
+    shot('75_camera', log=True)
+    tap('Take the picture', scroll=False)
+    time.sleep(4)
+    expect(find('Retake') and shows('Add an Angle for Depth'), 'one tap is all a quick scan takes')
+    up()
+    tap('Retake')
+    time.sleep(4)
+    tap('Multi-Angle', scroll=False)
+    tap('Take the picture', scroll=False)
+    time.sleep(3)
+    expect(find('✓ Above') and find('45°', False) and find('Photo 2 of up to 3'), 'the camera stays open and says where to stand')
+    shot('76_angles', log=True)
+    tap('Take the picture', scroll=False)
+    time.sleep(3)
+    tap('Done (2)', scroll=False)
+    time.sleep(3)
+    expect(shows('Angle 2 of your meal') and shows('Add One More Angle'), 'two photos can be enough')
+    tap('Add One More Angle')
+    time.sleep(4)
+    tap('Take the picture', scroll=False)
+    time.sleep(4)
+    expect(shows('Angle 3 of your meal'), 'and a third can still be added')
+    shot('77_scan_angles', log=True)
+    tap('Estimate with AI', scroll=False)
+    expect(review(), 'the estimate arrives')
+    expect(SlowAi.photos == [3] and 'Count each food once' in SlowAi.asked[-1], f'all angles are in one question: {SlowAi.photos}')
+    photo = sql('SELECT photo FROM MealDraft ORDER BY id DESC LIMIT 1')
+    kept = lambda: sh(f'ls {DATA}/files/drafts').count(photo.removesuffix('.jpg'))
+    expect(photo and kept() == 3, f'the angles are kept next to the photo: {kept()}')
+
+    back()
+    SlowAi.most = 1
+    tap('Get a New Estimate')
+    time.sleep(1)
+    tap('Estimate with AI')
+    expect(review(), 'an AI that only takes one photo still gives an estimate')
+    expect(SlowAi.photos == [3, 3, 1], f'it was asked again with one photo: {SlowAi.photos}')
+    expect(shows("didn't take 3 photos at once", False), 'and the review says so')
+    shot('78_one_photo', log=True)
+    SlowAi.most = 99
+    tap('Confirm & Log to', exact=False, scroll=False)
+    time.sleep(2)
+    expect(sql(f"SELECT count(*) FROM FoodLogEntry WHERE localImageUri='{photo}'") == '1' and kept() == 3, 'the diary keeps all of them')
+    sql(f"UPDATE FoodLogEntry SET date='{today(-8)}' WHERE localImageUri='{photo}'")
+    sh(f'touch -t 202601010000 {DATA}/files/drafts/*')
+    fresh()
+    time.sleep(3)
+    expect(kept() == 0, f'after a week they are deleted together: {kept()}')
+    alive('several angles')
+    server.shutdown()
+    server.server_close()
+
+
+def background():
+    """Asks a slow AI, leaves the app, and finds the answer on the right day. Then the bones of that meal are weighed."""
+    server = slow_ai()
 
     def draft(note):
         open_diary()
@@ -780,3 +869,4 @@ def background():
     shot('74_done')
     alive('estimating in the background')
     server.shutdown()
+    server.server_close()

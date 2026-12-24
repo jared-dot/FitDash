@@ -84,10 +84,10 @@ fun chatSchema(schema: JSONObject): JSONObject {
     return o
 }
 
-/** One question, with the photo as a data URL if there is one, or two. Without a photo it's sent as plain text, which every server takes. */
-fun chatRequest(model: String, prompt: String, jpeg: String?, schema: JSONObject?, second: String? = null): JSONObject {
-    val content: Any = if (jpeg == null) prompt else JSONArray().put(JSONObject().put("type", "text").put("text", prompt)).apply {
-        listOfNotNull(jpeg, second).forEach { put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$it"))) } }
+/** One question, with each photo as a data URL after it. Without photos it's sent as plain text, which every server takes. */
+fun chatRequest(model: String, prompt: String, photos: List<String>, schema: JSONObject?): JSONObject {
+    val content: Any = if (photos.isEmpty()) prompt else JSONArray().put(JSONObject().put("type", "text").put("text", prompt)).apply {
+        photos.forEach { put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$it"))) } }
     return JSONObject().put("model", model).put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content))).apply {
         if (schema != null) put("response_format", JSONObject().put("type", "json_schema").put("json_schema", JSONObject().put("name", "meal").put("schema", chatSchema(schema)))) }
 }
@@ -120,6 +120,8 @@ fun chatProblem(code: Int, body: String, name: String): AiProblem {
         code == 404 && "image" !in said -> AiTrouble.NO_MODEL
         code in setOf(400, 404, 415, 422) && listOf("image", "vision", "multimodal", "content must be a string").any { it in said } -> AiTrouble.BLIND
         code == 408 || code == 504 -> AiTrouble.TIMEOUT
+        // Ollama says this with 500 for a model that takes one picture at a time, or none
+        code == 500 && listOf("single image", "one image", "multiple images", "too many images", "image input", "vision").any { it in said } -> AiTrouble.BLIND
         code >= 500 -> AiTrouble.BUSY
         else -> AiTrouble.REFUSED
     }
@@ -136,16 +138,19 @@ fun chatProblem(code: Int, body: String, name: String): AiProblem {
     })
 }
 
+/** OpenRouter can pass on another server's refusal inside an answer that itself went fine. */
+fun hiddenProblem(body: String): Int? = runCatching { JSONObject(body) }.getOrNull()?.takeIf { !it.has("choices") }?.optJSONObject("error")?.let { e -> e.optInt("code", 502).takeIf { it in 400..599 } ?: 502 }
+
 object AiClient {
     /** Asks once, and once more without the schema if the server doesn't take one. The prompt asks for the same JSON anyway. */
-    suspend fun ask(c: AiConfig, prompt: String, jpeg: String? = null, schema: JSONObject? = null, second: String? = null): String = withContext(Dispatchers.IO) {
+    suspend fun ask(c: AiConfig, prompt: String, photos: List<String> = emptyList(), schema: JSONObject? = null): String = withContext(Dispatchers.IO) {
         val url = chatUrl(c.url)
         val name = c.preset.short
         // Nobody has to wait on the screen for it. A model on your own computer may have to be loaded first.
         val patience = if (c.preset == AiProviderPreset.OLLAMA) 240_000 else 120_000
-        var (code, body) = post(url, c.key, chatRequest(c.model.trim(), prompt, jpeg, schema, second).toString(), name, patience)
+        var (code, body) = post(url, c.key, chatRequest(c.model.trim(), prompt, photos, schema).toString(), name, patience)
         if (schema != null && code in setOf(400, 404, 422) && chatProblem(code, body, name).kind in setOf(AiTrouble.REFUSED, AiTrouble.NO_MODEL))
-            post(url, c.key, chatRequest(c.model.trim(), prompt, jpeg, null, second).toString(), name, patience).let { code = it.first; body = it.second }
+            post(url, c.key, chatRequest(c.model.trim(), prompt, photos, null).toString(), name, patience).let { code = it.first; body = it.second }
         if (code !in 200..299) throw chatProblem(code, body, name)
         chatAnswer(body)
     }
@@ -162,7 +167,8 @@ object AiClient {
             chatHeaders(key).forEach { (k, v) -> c.setRequestProperty(k, v) }
             c.outputStream.use { it.write(body.toByteArray()) }
             val code = c.responseCode
-            return code to (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            return (if (code in 200..299) hiddenProblem(text) ?: code else code) to text
         } catch (e: SocketTimeoutException) {
             throw AiProblem(AiTrouble.TIMEOUT, "$name took too long to answer.")
         } catch (e: IllegalArgumentException) {
@@ -174,6 +180,28 @@ object AiClient {
             c.disconnect()
         }
     }
+}
+
+// ---- Several photos ----
+
+/** The pictures that go along with a question, as base64: the meal, the same meal from other angles, and what was left of it. */
+class Shots(val meal: String?, val angles: List<String> = emptyList(), val after: String? = null) {
+    val all get() = listOfNotNull(meal) + angles + listOfNotNull(after)
+    /** Only the first of them, for a model that doesn't take more. */
+    val first get() = if (meal != null) Shots(meal) else Shots(null, after = after)
+}
+
+/** The ways a server can turn down the number or the size of the pictures. */
+private val PHOTO_TROUBLE = setOf(AiTrouble.BLIND, AiTrouble.REFUSED, AiTrouble.TOO_LONG)
+
+/**
+ * Asks with every photo. A model that won't have that many is asked again with the first one alone, and the answer then says so, because its portions are
+ * judged from less than you gave it. When that fails too, the reason given is the one for a single photo.
+ */
+suspend fun withFewer(who: String, shots: Shots, ask: suspend (Shots) -> MealReading): MealReading = try { ask(shots) } catch (e: AiProblem) {
+    if (shots.all.size < 2 || e.kind !in PHOTO_TROUBLE) throw e
+    val notice = "$who's model didn't take ${shots.all.size} photos at once, so this estimate only used the first one. Check the grams, or pick another model in Settings for more angles."
+    ask(shots.first).let { it.copy(notice = notice, warnings = it.warnings + notice) }
 }
 
 // ---- Which one, and what if it fails ----
@@ -222,10 +250,9 @@ object AiSetup {
     /** The one that's asked first, or null when nothing is set up. */
     fun first(c: Context): AiConfig? = chain(c).firstOrNull()
 
-    suspend fun estimate(c: Context, image: String?, weights: MealWeights, prompt: String? = null, second: String? = null): Pair<AiConfig, MealReading> {
-        val asked = prompt ?: MealPromptBuilder.build(weights, null, eachAssumes = true, photo = image != null)
-        return firstThatWorks(chain(c)) { readMeal(AiClient.ask(it, asked, image, mealSchema(), second)) }
-    }
+    /** `question` is written for the pictures that really go along. */
+    suspend fun estimate(c: Context, shots: Shots, question: (Shots) -> String): Pair<AiConfig, MealReading> =
+        firstThatWorks(chain(c)) { ai -> withFewer(ai.preset.short, shots) { s -> readMeal(AiClient.ask(ai, question(s), s.all, mealSchema())) } }
 }
 
 /** Gemini's own second model is part of its preset, for when the usual one is over its limit or can't be read. */

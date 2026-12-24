@@ -30,18 +30,22 @@ data class MealWeights(val meat: Double? = null, val veg: Double? = null, val sa
 
 object MealPromptBuilder {
     /** The rules, and the exact JSON to answer with. `meal` is null when the app already knows it. `eachAssumes` asks for assumptions per item. */
-    fun build(weights: MealWeights, meal: Meal?, eachAssumes: Boolean = false, photo: Boolean = true): String = buildString {
+    fun build(weights: MealWeights, meal: Meal?, eachAssumes: Boolean = false, photo: Boolean = true, angles: Int = 0): String = buildString {
         // Each food says how its size was read when there was no scale to settle it
         val assumes = eachAssumes || weights.reference != null
-        appendLine(if (photo) "Look at the attached photo of my meal and estimate its nutrition." else "I have no photo of this meal. Estimate its nutrition from what I weighed and my note.")
+        appendLine(if (photo && angles > 0) "Look at the ${angles + 1} attached photos of my meal and estimate its nutrition." else if (photo) "Look at the attached photo of my meal and estimate its nutrition." else "I have no photo of this meal. Estimate its nutrition from what I weighed and my note.")
+        if (photo && angles > 0) appendLine(sameMeal(angles + 1))
         appendLine()
         append(weighed(weights, photo))
         appendLine()
-        append(rules(photo, assumes))
+        append(rules(photo, assumes, angles = angles))
         appendLine()
         appendLine("Return ONLY valid JSON in exactly this form, with no other text:")
         append("{" + (if (meal != null) """"meal":"${meal.name}",""" else "") + """"assumptions":"...","items":[${item(assumes)}]}""")
     }
+
+    /** Several pictures of one meal, taken for its depth. */
+    fun sameMeal(photos: Int) = "They show the same meal at the same time. The first one is the main view, usually from above, and the other${if (photos > 2) "s are" else " is"} from lower down, to show how deep and how high it is."
 
     /** What went on the scale and what didn't, and the note. */
     fun weighed(weights: MealWeights, photo: Boolean): String = buildString {
@@ -61,9 +65,12 @@ object MealPromptBuilder {
      * For one food that's in the diary already, out of whatever else was on the plate. Its weight, if there is one, is in `meat`. With something in `left`
      * the question is about what was eaten, so the answer needs nothing taken off. `after` says there's a photo of what was left as well.
      */
-    fun one(name: String, w: MealWeights, photo: Boolean, left: Waste = Waste(), after: Boolean = false): String = buildString {
-        appendLine(if (photo) "Look at the attached photo of my meal and estimate the nutrition of only this food in it: $name." else "I have no photo${if (after) " of it before I ate" else ""}. Estimate the nutrition of this food: $name.")
-        if (after) appendLine(if (photo) "The first photo is from before I ate, and the second one shows what was left." else "The attached photo shows what was left after I ate.")
+    fun one(name: String, w: MealWeights, photo: Boolean, left: Waste = Waste(), after: Boolean = false, angles: Int = 0): String = buildString {
+        val several = photo && angles > 0
+        appendLine(if (several) "Look at the attached photos of my meal and estimate the nutrition of only this food in them: $name." else if (photo) "Look at the attached photo of my meal and estimate the nutrition of only this food in it: $name." else "I have no photo${if (after) " of it before I ate" else ""}. Estimate the nutrition of this food: $name.")
+        if (several && after) appendLine("The first ${angles + 1} photos are from before I ate, and the last one shows what was left.")
+        if (several) appendLine(sameMeal(angles + 1).let { if (after) it.replaceFirst("They", "The ones from before I ate") else it })
+        else if (after) appendLine(if (photo) "The first photo is from before I ate, and the second one shows what was left." else "The attached photo shows what was left after I ate.")
         appendLine()
         val grams = w.meat?.takeIf { it > 0 }
         if (grams != null) appendLine("I weighed it on a kitchen scale, cooked${if (left.grams > 0) " and before I ate, with any bones in it" else ""}: ${fmt(grams)} g. That weight is exact, so use it instead of judging by eye.")
@@ -79,13 +86,13 @@ object MealPromptBuilder {
             left.note?.takeIf { it.isNotBlank() }?.let { appendLine("What was left, in my words: ${it.trim().replace(Regex("\\s+"), " ")}") }
         }
         appendLine()
-        append(rules(photo, true, only = true, left = left, served = grams))
+        append(rules(photo, true, only = true, left = left, served = grams, angles = angles))
         appendLine()
         appendLine("Return ONLY valid JSON in exactly this form, with no other text:")
         append("""{"assumptions":"...","items":[${item(true)}]}""")
     }
 
-    fun rules(photo: Boolean, eachAssumes: Boolean, only: Boolean = false, left: Waste = Waste(), served: Double? = null): String = buildString {
+    fun rules(photo: Boolean, eachAssumes: Boolean, only: Boolean = false, left: Waste = Waste(), served: Double? = null, angles: Int = 0): String = buildString {
         appendLine("Rules:")
         if (only) {
             appendLine("- Answer with exactly one item, for this food. Leave out everything else on the plate.")
@@ -94,6 +101,9 @@ object MealPromptBuilder {
             appendLine("- List each separate food in the photo as its own item. Don't add food you can't see, unless my note says it's there.")
             appendLine("- Look for visible fat, skin, breading, frying oil, and how thick or oily the sauce or broth is, and count them.")
         } else appendLine("- List each separate food in my note as its own item, and add nothing that isn't in it.")
+        // From straight above, a deep bowl and a flat plate look the same
+        if (photo && served == null) appendLine(if (angles > 0) "- For what I didn't weigh, work out the volume before the weight: use the photos from lower down to see how deep the bowl or plate is, how full it is and how high the food is piled. Count each food once, even if it's in every photo."
+            else "- For what I didn't weigh, think about how deep the bowl or plate is and how high the food is piled before you judge the weight. If the photo doesn't show that, use what's usual for that kind of dish and set the confidence to low.")
         // The bones get a number of their own, so weighing them later can't take them off a second time
         if (left.grams > 0) {
             val exactly = if (served == null || left.kind == WasteKind.FOOD) "" else ", exactly ${fmt(tenth((served - left.grams).coerceAtLeast(0.0)))}"
@@ -154,7 +164,9 @@ data class MealItem(val key: Int, val name: String, val part: MealPart, val gram
 /** Whether a weight from the scale is what the AI said plus the bones, and not what it said. */
 private fun bonesBeside(grams: Double, bones: Double, weighed: Double) = bones > 0 && abs(grams + bones - weighed) <= weighed * 0.03 && abs(grams - weighed) > weighed * 0.03
 
-data class MealReading(val items: List<MealItem>, val meal: Meal? = null, val assumptions: String = "", val warnings: List<String> = emptyList(), val cutOff: Boolean = false)
+data class MealReading(val items: List<MealItem>, val meal: Meal? = null, val assumptions: String = "", val warnings: List<String> = emptyList(), val cutOff: Boolean = false,
+    /** Something this app has to say about how the answer came about, such as that only one of the photos could be used. */
+    val notice: String? = null)
 
 /** Reads an answer in the agreed form. Throws MealProblem rather than filling in anything that's missing. */
 fun readMeal(text: String): MealReading = mealObject(text).let { o -> readMealObject(o.optJSONArray("meals")?.takeIf { !o.has("items") && it.length() == 1 }?.optJSONObject(0) ?: o) }
@@ -186,7 +198,9 @@ fun readMealObject(o: JSONObject): MealReading {
             // Answers to older prompts don't have it. That isn't the same as no bones.
             inedible = if (!x.has("inedible") || x.isNull("inedible")) null else try { number("inedible") } catch (e: MealProblem) { null })
     }
-    return MealReading(items, Meal.entries.firstOrNull { it.name.equals(o.optString("meal").trim(), ignoreCase = true) || it.name.dropLast(1).equals(o.optString("meal").trim(), ignoreCase = true) }, said, if (o.optBoolean("cutOff")) listOf(CUT_OFF) else emptyList(), o.optBoolean("cutOff"))
+    val notice = if (o.isNull("appNotice")) null else o.optString("appNotice").trim().take(300).ifEmpty { null }
+    return MealReading(items, Meal.entries.firstOrNull { it.name.equals(o.optString("meal").trim(), ignoreCase = true) || it.name.dropLast(1).equals(o.optString("meal").trim(), ignoreCase = true) }, said,
+        listOfNotNull(CUT_OFF.takeIf { o.optBoolean("cutOff") }, notice), o.optBoolean("cutOff"), notice)
 }
 
 const val CUT_OFF = "The answer stopped partway, so only the foods before that are here. Add what's missing."
@@ -223,7 +237,7 @@ fun missingParts(items: List<MealItem>, weights: MealWeights): List<String> =
     weights.known.filter { (part, _) -> items.none { it.part == part } }.map { (part, g) -> "Your ${fmt(g)} g of ${part.said} isn't in the answer. Add it by hand, or try again." }
 
 /** The items in the same form an answer comes in, so a meal can be put aside and read again. */
-fun mealJson(items: List<MealItem>, assumptions: String, cutOff: Boolean = false): String = JSONObject().put("assumptions", assumptions).put("cutOff", cutOff).put("items", JSONArray(items.map { x ->
+fun mealJson(items: List<MealItem>, assumptions: String, cutOff: Boolean = false, notice: String? = null): String = JSONObject().put("assumptions", assumptions).put("cutOff", cutOff).put("appNotice", notice).put("items", JSONArray(items.map { x ->
     JSONObject().put("name", x.name).put("category", x.part.key).put("grams", x.grams).put("calories", x.macros.kcal).put("protein", x.macros.protein).put("carbs", x.macros.carbs).put("fat", x.macros.fat)
         .put("confidence", x.confidence.name.lowercase()).put("assumptions", x.assumptions).put("basis", x.basis?.name).put("typed", x.typed).put("waste", x.waste).put("wasteNote", x.wasteNote)
         .put("wasteKind", x.wasteKind?.name).put("inedible", x.inedible) })).toString()
@@ -251,28 +265,45 @@ fun mealName(items: List<MealItem>): String = items.sortedByDescending { it.eate
  */
 fun upright(orientation: Int): Pair<Int, Boolean> = when (orientation) { 2 -> 0 to true; 3 -> 180 to false; 4 -> 180 to true; 5 -> 90 to true; 6 -> 90 to false; 7 -> 270 to true; 8 -> 270 to false; else -> 0 to false }
 
+/** The main picture and up to two more angles. More hardly help, and every one makes the answer slower. */
+const val MOST_PHOTOS = 3
+private const val ANGLE_SIZE = 1024
+
 /** The picture being scanned, kept small and without its location or other details. Gone once the meal is logged. */
 object MealPhoto {
-    fun camera(c: Context) = File(c.cacheDir, "meal").apply { mkdirs() }.resolve("camera.jpg")
+    /** Where the camera puts a picture, by which one of the meal it is. */
+    fun camera(c: Context, n: Int = 1) = File(c.cacheDir, "meal").apply { mkdirs() }.resolve(if (n == 1) "camera.jpg" else "camera_$n.jpg")
     fun file(c: Context) = File(c.cacheDir, "meal").apply { mkdirs() }.resolve("meal.jpg")
+    /** The meal from another angle, for its depth: 2 and 3, after the main picture. */
+    fun angle(c: Context, n: Int) = File(c.cacheDir, "meal").apply { mkdirs() }.resolve("meal_$n.jpg")
+    fun angles(c: Context): List<File> = (2..MOST_PHOTOS).map { angle(c, it) }.filter { it.exists() }
+    /** Leaves no gap, so the next picture always goes after the last one. */
+    fun dropAngle(c: Context, f: File) { f.delete(); angles(c).forEachIndexed { i, x -> angle(c, i + 2).let { if (it != x) x.renameTo(it) } } }
     /** What was left on the plate, for a second estimate. */
     fun after(c: Context) = File(c.cacheDir, "meal").apply { mkdirs() }.resolve("after.jpg")
 
     /** At most 1,280 px on the long side, the right way up. That's plenty to recognize food, and usually under 300 KB. */
-    suspend fun save(c: Context, uri: Uri, into: File = file(c)) = withContext(Dispatchers.IO) {
+    suspend fun save(c: Context, uri: Uri, into: File = file(c), most: Int = 1280) = withContext(Dispatchers.IO) {
         fun open() = c.contentResolver.openInputStream(uri) ?: throw IOException("no picture")
         val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         open().use { BitmapFactory.decodeStream(it, null, size) }
         var sample = 1
-        while (maxOf(size.outWidth, size.outHeight) / (sample * 2) >= 1280) sample *= 2
+        while (maxOf(size.outWidth, size.outHeight) / (sample * 2) >= most) sample *= 2
         val image = open().use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) } ?: throw IOException("not a picture")
         val (turn, mirror) = open().use { upright(ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) }
-        val scale = minOf(1f, 1280f / maxOf(image.width, image.height))
+        val scale = minOf(1f, most.toFloat() / maxOf(image.width, image.height))
         val ready = Bitmap.createBitmap(image, 0, 0, image.width, image.height, Matrix().apply { postRotate(turn.toFloat()); postScale(if (mirror) -scale else scale, scale) }, true)
         into.outputStream().use { ready.compress(Bitmap.CompressFormat.JPEG, 82, it) }
-        camera(c).delete()
+        if (uri.scheme == "file") uri.path?.let { p -> (1..MOST_PHOTOS).map { camera(c, it) }.firstOrNull { it.path == p }?.delete() }
     }
-    fun clear(c: Context) { file(c).delete(); after(c).delete(); camera(c).delete() }
+    /** Another angle only has to show the depth, so it's kept smaller. Three pictures together stay well under what the strictest free tier takes. */
+    suspend fun saveAngle(c: Context, uri: Uri, into: File) = save(c, uri, into, ANGLE_SIZE)
+    /** What came from the camera or the gallery: a new main picture with any other angles after it, or with `more` only further angles. A new main picture may be of something else, so the old angles go with the old one. */
+    suspend fun take(c: Context, uris: List<Uri>, more: Boolean) {
+        if (!more) { save(c, uris.first()); angles(c).forEach { it.delete() } }
+        for (uri in if (more) uris else uris.drop(1)) (angles(c).size + 2).let { n -> if (n <= MOST_PHOTOS) saveAngle(c, uri, angle(c, n)) }
+    }
+    fun clear(c: Context) { file(c).delete(); after(c).delete(); for (n in 1..MOST_PHOTOS) { camera(c, n).delete(); if (n > 1) angle(c, n).delete() } }
 }
 
 fun Macros.short() = "${kcal.roundToInt()} kcal, P ${protein.roundToInt()} g, C ${carbs.roundToInt()} g, F ${fat.roundToInt()} g"

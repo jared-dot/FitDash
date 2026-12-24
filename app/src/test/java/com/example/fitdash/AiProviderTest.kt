@@ -59,7 +59,7 @@ class AiProviderTest {
     }
 
     @Test fun `the photo goes along as a data url and the answer has to fit the schema`() {
-        val r = chatRequest("qwen/qwen3.8-27b", "Estimate this", "QUJD", mealSchema())
+        val r = chatRequest("qwen/qwen3.8-27b", "Estimate this", listOf("QUJD"), mealSchema())
         assertEquals("qwen/qwen3.8-27b", r.getString("model"))
         val m = r.getJSONArray("messages").getJSONObject(0)
         assertEquals("user", m.getString("role"))
@@ -72,8 +72,8 @@ class AiProviderTest {
         assertTrue(schema.getJSONObject("properties").has("items"))
         assertFalse("not every server knows limits", schema.toString().contains("minimum"))
         // Without a photo it's plain text, which text-only models take
-        assertEquals("the meal and what was left of it, in that order", listOf("data:image/jpeg;base64,QUJD", "data:image/jpeg;base64,WFla"), chatRequest("m", "p", "QUJD", null, "WFla").getJSONArray("messages").getJSONObject(0).getJSONArray("content").let { c -> (1 until c.length()).map { c.getJSONObject(it).getJSONObject("image_url").getString("url") } })
-        val plain = chatRequest("openai/gpt-oss-120b", "Estimate this", null, null)
+        assertEquals("the meal, its other angles and what was left of it, in that order", listOf("data:image/jpeg;base64,QUJD", "data:image/jpeg;base64,MjI=", "data:image/jpeg;base64,WFla"), chatRequest("m", "p", Shots("QUJD", listOf("MjI="), "WFla").all, null).getJSONArray("messages").getJSONObject(0).getJSONArray("content").let { c -> (1 until c.length()).map { c.getJSONObject(it).getJSONObject("image_url").getString("url") } })
+        val plain = chatRequest("openai/gpt-oss-120b", "Estimate this", emptyList(), null)
         assertEquals("Estimate this", plain.getJSONArray("messages").getJSONObject(0).get("content")); assertFalse(plain.has("response_format"))
     }
 
@@ -81,7 +81,7 @@ class AiProviderTest {
         val scale = MealPromptBuilder.build(MealWeights(meat = 150.0, note = "adobo"), null, eachAssumes = true, photo = true)
         assertTrue(scale, "150" in scale && "adobo" in scale)
         Server(200 to says(meal)).use { s ->
-            runBlocking { AiClient.ask(config(AiProviderPreset.GROQ, s.url, "secret-key"), scale, "QUJD", mealSchema()) }
+            runBlocking { AiClient.ask(config(AiProviderPreset.GROQ, s.url, "secret-key"), scale, listOf("QUJD"), mealSchema()) }
             val (head, body) = s.asked.single()
             assertTrue(head, head.startsWith("POST /v1/chat/completions ")); assertTrue(head, "Authorization: Bearer secret-key" in head)
             assertFalse("the key is only in its header", "secret-key" in body)
@@ -102,11 +102,44 @@ class AiProviderTest {
 
     @Test fun `a server that knows no schemas is asked again without one`() {
         Server(400 to """{"error":{"message":"response_format is not supported"}}""", 200 to says(meal)).use { s ->
-            assertEquals(1, readMeal(runBlocking { AiClient.ask(config(AiProviderPreset.OPENROUTER, s.url), "p", "QUJD", mealSchema()) }).items.size)
+            assertEquals(1, readMeal(runBlocking { AiClient.ask(config(AiProviderPreset.OPENROUTER, s.url), "p", listOf("QUJD"), mealSchema()) }).items.size)
             assertEquals(listOf(true, false), s.asked.map { JSONObject(it.second).has("response_format") })
         }
         // A wrong key isn't tried twice
-        Server(401 to "{}", 200 to says(meal)).use { s -> assertEquals(AiTrouble.BAD_KEY, trouble { AiClient.ask(config(AiProviderPreset.OPENROUTER, s.url), "p", null, mealSchema()) }.kind); assertEquals(1, s.asked.size) }
+        Server(401 to "{}", 200 to says(meal)).use { s -> assertEquals(AiTrouble.BAD_KEY, trouble { AiClient.ask(config(AiProviderPreset.OPENROUTER, s.url), "p", emptyList(), mealSchema()) }.kind); assertEquals(1, s.asked.size) }
+    }
+
+    private fun photosIn(body: String): Int = JSONObject(body).getJSONArray("messages").getJSONObject(0).get("content").let { c -> if (c is org.json.JSONArray) c.length() - 1 else 0 }
+    private fun question(s: Shots) = MealPromptBuilder.build(MealWeights(), null, eachAssumes = true, photo = s.meal != null, angles = s.angles.size)
+    private fun estimate(s: Server, shots: Shots, preset: AiProviderPreset = AiProviderPreset.OPENROUTER) = runBlocking { withFewer(preset.short, shots) { x -> readMeal(AiClient.ask(config(preset, s.url), question(x), x.all, mealSchema())) } }
+
+    @Test fun `a model that won't take several photos is asked again with the first, and the answer says so`() {
+        val three = Shots("QUJD", listOf("MjI=", "MzM="))
+        // As vLLM and Groq put it, as Ollama does, wrapped in a good answer by OpenRouter, and as too much at once
+        for (refusal in listOf(400 to """{"error":{"message":"At most 1 image(s) may be provided in one request."}}""", 500 to """{"error":"vision model only supports a single image per message"}""",
+            200 to """{"error":{"code":400,"message":"Provider returned error: too many images"}}""", 413 to "Request too large")) Server(refusal, 200 to says(meal)).use { s ->
+            val r = estimate(s, three)
+            assertEquals(refusal.second, listOf(3, 1), s.asked.map { photosIn(it.second) })
+            // The question fits the pictures that are really there
+            assertTrue("3 attached photos" in s.asked[0].second); assertTrue("Look at the attached photo of my meal" in s.asked[1].second && "same meal at the same time" !in s.asked[1].second)
+            assertTrue(r.warnings.single(), "didn't take 3 photos at once" in r.warnings.single() && "OpenRouter" in r.warnings.single())
+            // It's still said when the meal is checked later, and after changes
+            val kept = MealDraft(1, "2026-12-24", Meal.Lunch, "a.jpg", createdAt = 1).parsed(r, FoodSource.OPENROUTER)
+            assertEquals(r.warnings, kept.reading()!!.warnings); assertEquals(r.warnings, kept.edited(kept.reading()!!.items).reading()!!.warnings)
+        }
+        // When all goes well there's one question and nothing to say
+        Server(200 to says(meal)).use { s -> val r = estimate(s, three); assertEquals(listOf(3), s.asked.map { photosIn(it.second) }); assertTrue(r.warnings.isEmpty()); assertNull(r.notice) }
+    }
+
+    @Test fun `fewer photos are only tried when the photos were the trouble`() {
+        val two = Shots("QUJD", listOf("MjI="))
+        Server(401 to "{}", 200 to says(meal)).use { s -> assertEquals(AiTrouble.BAD_KEY, trouble { estimate(s, two) }.kind); assertEquals(1, s.asked.size) }
+        Server(429 to "{}", 200 to says(meal)).use { s -> assertEquals(AiTrouble.RATE_LIMITED, trouble { estimate(s, two) }.kind); assertEquals(1, s.asked.size) }
+        val blind = 400 to """{"error":{"message":"this model does not support image input"}}"""
+        Server(blind, blind).use { s -> val e = trouble { estimate(s, two) }; assertEquals(AiTrouble.BLIND, e.kind); assertTrue("can't read photos" in e.message!!); assertEquals(2, s.asked.size) }
+        Server(blind, 200 to says(meal)).use { s -> assertEquals("one photo is never sent twice", AiTrouble.BLIND, trouble { estimate(s, Shots("QUJD")) }.kind); assertEquals(1, s.asked.size) }
+        assertEquals(listOf("QUJD"), Shots("QUJD", listOf("MjI="), "WFla").first.all); assertEquals(listOf("WFla"), Shots(null, after = "WFla").first.all)
+        assertEquals(400, hiddenProblem("""{"error":{"code":400}}""")); assertEquals(502, hiddenProblem("""{"error":{"code":"x"}}""")); assertNull(hiddenProblem(says(meal))); assertNull(hiddenProblem("oops"))
     }
 
     @Test fun `each status has its own label`() {
@@ -134,7 +167,7 @@ class AiProviderTest {
         Server(429 to "{}").use { limited ->
             Server(200 to says(meal)).use { fine ->
                 val chain = listOf(config(AiProviderPreset.GEMINI, limited.url), config(AiProviderPreset.OPENROUTER, closed), config(AiProviderPreset.GROQ, fine.url))
-                val (who, reading) = runBlocking { firstThatWorks(chain) { readMeal(AiClient.ask(it, "p", "QUJD", mealSchema())) } }
+                val (who, reading) = runBlocking { firstThatWorks(chain) { readMeal(AiClient.ask(it, "p", listOf("QUJD"), mealSchema())) } }
                 assertEquals(FoodSource.GROQ, who.preset.source); assertEquals("Groq", who.preset.source.label); assertEquals("Pork Adobo", reading.items.single().name)
                 assertEquals(1, limited.asked.size)
             }

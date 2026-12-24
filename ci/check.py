@@ -1,5 +1,6 @@
 """Installs the built APK on an emulator, adds sample workouts and walks through the app."""
-import datetime, random, sys, time, traceback
+import datetime, json, random, sys, time, traceback
+from xml.etree import ElementTree
 from phone import *
 import check_food, check_setup
 
@@ -294,8 +295,84 @@ def credits():
     shot('07b_credits', log=True)
     tap('Support on Ko-fi')
     time.sleep(3)
-    expect('ko-fi.com/jarednazarethalasaas' in sh('dumpsys activity activities'), 'the link opens in the browser')
+    # Android leaves out what comes after the host
+    expect('ko-fi.com/' in sh('dumpsys activity activities'), 'the link opens in the browser')
     alive('credits')
+
+
+def remember_setting(**changes):
+    """Writes the app's settings while it's closed. None takes one out, a number is a long, and anything else a text."""
+    path = f'{DATA}/shared_prefs/settings.xml'
+    sh(f'am force-stop {PKG}')
+    time.sleep(1)
+    tree = ElementTree.fromstring(sh(f'cat {path}'))
+    for name, value in changes.items():
+        for old in [x for x in tree if x.get('name') == name]:
+            tree.remove(old)
+        if isinstance(value, int):
+            ElementTree.SubElement(tree, 'long', name=name, value=str(value))
+        elif value is not None:
+            ElementTree.SubElement(tree, 'string', name=name).text = value
+    with open('settings.xml', 'w', encoding='utf-8') as f:
+        f.write(ElementTree.tostring(tree, encoding='unicode'))
+    adb('push', 'settings.xml', '/data/local/tmp/settings.xml')
+    sh(f'cat /data/local/tmp/settings.xml > {path}')
+
+
+def setting(name):
+    return next((x.get('value') or x.text for x in ElementTree.fromstring(sh(f'cat {DATA}/shared_prefs/settings.xml')) if x.get('name') == name), None)
+
+
+def update():
+    """A newer version introduces itself when the app opens, can wait, and trouble with the connection stays out of sight."""
+    now = lambda: int(sh('date +%s').strip()) * 1000
+    page = 'https://github.com/jared-dot/FitDash/releases/tag/v99.0.0'
+    found = json.dumps({'tag_name': 'v99.0.0', 'name': 'FitDash 99.0.0', 'body': '**New**\n' + '\n'.join(f'- Something new, number {i}' for i in range(1, 15)), 'html_url': page,
+                        'assets': [{'name': 'FitDash-99.0.0.apk', 'browser_download_url': page.replace('tag', 'download') + '/FitDash-99.0.0.apk', 'size': 62000000}]})
+    # As an earlier check would have left it, so nothing depends on what's released today
+    remember_setting(update_found=found, update_checked_at=now())
+    launch()
+    expect(find('Update Available') and find('FitDash 99.0.0 is out', False), 'a newer version is announced on opening')
+    expect(find('Update') and find('View Release') and find('Later'), 'with a way to get it, to read about it, and to wait')
+    shot('90_update', log=True)
+    tap('View Release', scroll=False)
+    time.sleep(3)
+    expect('github.com/' in sh('dumpsys activity activities'), 'View Release opens GitHub')
+    launch()
+    tap('Later', scroll=False)
+    time.sleep(1)
+    expect(not find('Update Available') and find('Settings'), 'Later puts it away')
+    fresh()
+    expect(not find('Update Available') and not find('FitDash 99.0.0 is out', False), 'and it stays away the next time')
+    tap('Settings')
+    expect(shows('Install Update'), 'Settings still has it')
+    remember_setting(update_later_at=now() - 25 * 3600 * 1000, update_checked_at=now())
+    launch()
+    expect(find('Update Available'), 'a day later it asks again')
+    back()
+    time.sleep(1)
+    expect(not find('Update Available') and setting('update_later') == 'v99.0.0', 'going back means later too')
+
+    # Without a connection
+    sh('svc wifi disable; svc data disable')
+    time.sleep(4)
+    remember_setting(update_found=None, update_later=None, update_checked_at=0)
+    launch()
+    time.sleep(6)
+    expect(find('Settings') and not find('GitHub', False), 'no connection is no news')
+    left = now() - int(setting('update_checked_at') or 0)
+    expect(45 * 60000 < left < 55 * 60000, f'and it tries again soon: {left // 60000} minutes')
+    sh('svc wifi enable; svc data enable')
+    time.sleep(12)
+    # The real thing: coming back to the app is enough, without starting it anew
+    sh('input keyevent 3')
+    sh(f'am force-stop {PKG}')
+    remember_setting(update_checked_at=0)
+    launch()
+    time.sleep(8)
+    print('CHECKED', now() - int(setting('update_checked_at') or 0), 'ms ago, found', setting('update_found'))
+    expect(find('Settings'), 'the check never holds up the dashboard')
+    alive('the update prompt')
 
 
 def tour(looks):
@@ -710,7 +787,7 @@ if __name__ == '__main__':
     if sys.argv[2:] != ['setup']:
         skip_setup()
     # Split up, so each part is done within a quarter of an hour
-    parts = {'credits': (credits,), 'app': (seed, dashboard, strength, history, profile, settings, widgets, reminder),
+    parts = {'credits': (credits,), 'update': (update, credits), 'app': (seed, dashboard, strength, history, profile, settings, widgets, reminder),
              'looks': (seed, macros, looks, exercises),
              'glass': (seed, glass, glass_log),
              'timer': (seed, timer),
@@ -718,7 +795,7 @@ if __name__ == '__main__':
              'meals': (seed, check_food.diary, check_food.drafts, check_food.references, check_food.again),
              'data': (seed, check_food.diary, check_food.scanner, check_food.sharing, check_food.imports),
              'scan': (seed, dexa_data, check_food.labels, check_food.usda),
-             'ai': (seed, check_food.background),
+             'ai': (seed, check_food.angles, check_food.background),
              'setup': (check_setup.guide,)}
     for part in parts[sys.argv[2]] if len(sys.argv) > 2 else dict.fromkeys(sum((parts[p] for p in ('app', 'looks', 'glass', 'food', 'meals', 'data')), ())):
         try:

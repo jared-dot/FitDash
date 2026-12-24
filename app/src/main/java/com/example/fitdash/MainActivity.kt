@@ -160,6 +160,9 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(draft) { if (draft != null) screen = "food" }
                 // The signature look has the coach on the dashboard
                 LaunchedEffect(wantedCoach) { if (wantedCoach) { screen = if (Look.now.signature) "home" else "coach"; wantedCoach = false } }
+                // A newer version introduces itself on the dashboard, so it never covers a set or a meal you're in the middle of
+                val resting = RestTimer.running || RestTimer.paused
+                LaunchedEffect(AppUpdater.news, screen, resting, card, draft, guide?.completed) { if (AppUpdater.news && screen == "home" && !resting && card == null && draft == null && guide?.completed == true) AppUpdater.introduce() }
                 val home = { screen = "home" }
                 val g = guide
                 if (g?.completed != true) {

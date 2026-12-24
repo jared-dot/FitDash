@@ -102,6 +102,28 @@ class DraftTest {
         for (part in listOf("3 separate meals", "Meal with id 5, lunch, photo 1:", "Meal with id 9, dinner, no photo", "- Soup or sauce: 240 g", "Meal with id 12, snacks, photo 2:", "{\"meals\":[{\"id\":5,")) assertTrue(part, part in all)
     }
 
+    @Test fun `more angles are explained and never counted as more food`() {
+        val p = draft.prompt(2)
+        for (s in listOf("Look at the 3 attached photos of my meal", "same meal at the same time", "the others are from lower down", "work out the volume before the weight", "Count each food once")) assertTrue(s, s in p)
+        assertTrue("the other is from lower down" in draft.prompt(1) && "2 attached photos" in draft.prompt(1))
+        // The quick way still asks to think about depth, and to be honest when it can't be seen
+        val quick = draft.prompt(); assertTrue("Look at the attached photo of my meal" in quick && "how deep the bowl or plate is" in quick && "set the confidence to low" in quick); assertFalse("Count each food once" in quick)
+        assertFalse("nothing to look at", "how deep" in MealPromptBuilder.build(MealWeights(note = "Two eggs"), Meal.Lunch, photo = false))
+        // One food out of the meal, with a photo of what was left
+        val again = draftOf("2026-12-22", Meal.Dinner, "a.jpg", MealWeights(note = "deep bowl"), 7).copy(food = "Ramen", leftover = Waste(80.0, kind = WasteKind.FOOD).json(), afterPhoto = "after.jpg").prompt(2)
+        for (s in listOf("only this food in them: Ramen", "The first 3 photos are from before I ate, and the last one shows what was left", "Count each food once")) assertTrue(s, s in again)
+        assertFalse("a weight from the scale settles it", "how deep" in MealPromptBuilder.one("Ramen", MealWeights(meat = 400.0), true))
+        // Several meals: the pictures are numbered through
+        val second = MealDraft(9, "2026-12-22", Meal.Dinner, null, note = "Sinigang", createdAt = 2); val third = MealDraft(12, "2026-12-22", Meal.Snacks, "c.jpg", createdAt = 3); val fourth = MealDraft(13, "2026-12-22", Meal.Lunch, "d.jpg", createdAt = 4)
+        val all = batchPrompt(listOf(draft, second, third, fourth)) { if (it.id == 5L) 2 else if (it.id == 13L) 1 else 0 }
+        for (s in listOf("id 5, lunch, photos 1 to 3, all of this one meal", "id 9, dinner, no photo", "id 12, snacks, photo 4:", "id 13, lunch, photos 5 to 6, all")) assertTrue(s + all, s in all)
+    }
+
+    @Test fun `one message holds ten pictures, whatever meals they belong to`() {
+        fun meals(n: Int) = (1L..n).map { MealDraft(it, "2026-12-22", Meal.Lunch, "$it.jpg", createdAt = it) }
+        assertEquals(10, atOnce(meals(12)) { 1 }.size); assertEquals(3, atOnce(meals(12)) { 3 }.size); assertEquals(10, atOnce(meals(12)) { 0 }.size); assertEquals(1, atOnce(meals(2)) { 40 }.size); assertTrue(atOnce(emptyList()) { 1 }.isEmpty())
+    }
+
     @Test fun `answers for several meals find their drafts`() {
         val other = MealDraft(9, "2026-12-22", Meal.Dinner, createdAt = 2)
         fun one(id: Int, body: String = answer) = body.replaceFirst("{", "{\"id\":$id,")
@@ -150,6 +172,10 @@ class DraftTest {
     @Test fun `only photos nobody needs are deleted`() {
         val now = 10_000_000_000L; val old = now - 3_600_000
         assertEquals(listOf("lost.jpg"), orphanPhotos(mapOf("a.jpg" to old, "lost.jpg" to old, "just-saved.jpg" to now - 1000), listOf("a.jpg"), now))
+        // Another angle stays exactly as long as the main picture it belongs to
+        assertEquals("a_2.jpg", angleName("a.jpg", 2)); assertEquals("a.jpg", mainPhoto("a_2.jpg")); assertEquals("a.jpg", mainPhoto("a.jpg")); assertEquals(3, MOST_PHOTOS)
+        val id = "0b1f7c1e-2222-4a4a-9c9c-123456789012.jpg"; assertEquals(id, mainPhoto(id)); assertEquals(id, mainPhoto(angleName(id, 3)))
+        assertEquals(listOf("b.jpg", "b_2.jpg", "b_3.jpg"), orphanPhotos(listOf("a.jpg", "a_2.jpg", "a_3.jpg", "b.jpg", "b_2.jpg", "b_3.jpg").associateWith { old }, listOf("a.jpg"), now))
     }
 }
 
