@@ -7,7 +7,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -88,7 +87,7 @@ fun DexaCard(dao: SetDao, me: Me, body: List<BodyEntry>) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("DEXA anchor", color = Muted, fontSize = 14.sp)
-                    Text("%.1f%% body fat".format(anchor.fat), color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
+                    Text("%.1f%% body fat".format(anchor.fat), color = Ink, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
                     Text("${LocalDate.parse(anchor.date).format(scanDate)}, ${scanAge(anchor, today)}", color = Violet, fontSize = 14.sp)
                 }
                 IconBtn(Ico.Pencil, "Edit this scan") { editing = anchor }
@@ -104,7 +103,7 @@ fun DexaCard(dao: SetDao, me: Me, body: List<BodyEntry>) {
         val older = me.scans.sortedByDescending { it.date }.drop(1)
         older.forEach { s ->
             Row(Modifier.fillMaxWidth().clip(SmallShape).clickable(onClickLabel = "Edit this scan") { editing = s }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(LocalDate.parse(s.date).format(scanDate), Modifier.weight(1f), color = Color.White, fontSize = 15.sp)
+                Text(LocalDate.parse(s.date).format(scanDate), Modifier.weight(1f), color = Ink, fontSize = 15.sp)
                 Text("%.1f%%".format(s.fat) + (s.leanMass?.let { ", %.1f lbs lean".format(it) } ?: ""), color = Muted, fontSize = 14.sp)
             }
         }
@@ -165,7 +164,7 @@ fun Calibration(me: Me, body: List<BodyEntry>, t: Targets, changed: () -> Unit) 
     val raw = body.lastOrNull { it.fat != null }
     val gap = me.anchor?.let { scaleGap(it, body) }
     Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Scale calibration, an estimate", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        Text("Scale calibration, an estimate", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
         Segments(listOf("Off", "Offset", "Multiplier"), mode) {
             mode = it
             if (it == 0) set("1.0", "")

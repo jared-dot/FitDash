@@ -216,7 +216,7 @@ def drafts():
 def references():
     """A meal measured against a hand and a bank card, because there was no scale."""
     fresh()
-    tap('Settings')
+    settings_page('Portion References')
     fill_in_below('Palm', '9 cm wide')
     shot('30a_portion_settings')
     open_diary()
@@ -324,10 +324,59 @@ def waste():
     alive('adjusting waste')
 
 
+def hold(text):
+    row = find(text)
+    sh(f'input swipe {row[2]} {row[3]} {row[2]} {row[3]} 1100')
+    time.sleep(1)
+
+
+def quick():
+    """Quick Add, and holding a food to take it out of the diary or off the Recent list."""
+    open_diary()
+    up()
+    before = sql('SELECT count(*) FROM FoodLogEntry')
+    tap('Quick Add')
+    fill_in('Protein (g)', '30')
+    fill_in('Carbs (g)', '40')
+    expect(shows('Your macros come to 280 kcal.'), 'the calories follow from the macros')
+    fill_in('Calories', '450')
+    shot('28a_quick_add')
+    tap('Add', scroll=False)
+    time.sleep(1)
+    expect(sql("SELECT kcal,protein,carbs,fat FROM FoodLogEntry WHERE amountText='Quick Add'") == '450.0|30.0|40.0|0.0', 'numbers alone can be logged')
+    expect(shows('P 30 g, C 40 g'), 'and show in the diary')
+    shot('28b_quick_logged')
+    tap('P 30 g, C 40 g')
+    expect(find('Edit Quick Add'), 'a tap opens the same numbers')
+    fill_in('Calories', '500')
+    tap('Save', scroll=False)
+    time.sleep(1)
+    expect(sql("SELECT kcal FROM FoodLogEntry WHERE amountText='Quick Add'") == '500.0', 'they can be changed')
+    shows('P 30 g, C 40 g')
+    hold('P 30 g, C 40 g')
+    expect(find('Delete Quick Add?'), 'holding it asks whether to delete it')
+    tap('Delete', scroll=False)
+    time.sleep(1)
+    expect(sql('SELECT count(*) FROM FoodLogEntry') == before, 'and it is gone')
+    up()
+    tap('Add Food')
+    tap('Recent', scroll=False)
+    time.sleep(1)
+    name = sql('SELECT name FROM FoodItem WHERE lastUsed>0 ORDER BY lastUsed DESC LIMIT 1')
+    hold(name)
+    shot('28c_hold')
+    expect(find(f'Remove {name} from Recent?'), 'holding a recent food offers to remove it')
+    tap('Remove', scroll=False)
+    time.sleep(1)
+    expect(not find(name), 'it leaves the list')
+    expect(sql('SELECT count(*) FROM FoodLogEntry') == before, 'and the diary keeps what was logged')
+    alive('quick add')
+
+
 def over():
     """Smaller goals than what's been eaten, so every bar runs over."""
     fresh()
-    tap('Settings')
+    settings_page('Calories & Macros')
     fill_setting('Daily calories', '600')
     fill_setting('Protein (g)', '30')
     fresh()
@@ -340,7 +389,7 @@ def over():
     expect(find('+16 g over'), 'and so does a macro')
     shot('39d_over_diary')
     fresh()
-    tap('Settings')
+    settings_page('Calories & Macros')
     fill_setting('Daily calories', '1700')
     fill_setting('Protein (g)', '')
     alive('over the goal')
@@ -357,6 +406,8 @@ def sharing():
     count = sql('SELECT count(*) FROM FoodLogEntry WHERE run=0')
     expect(store(FOODS) == count, f'all {count} foods are in Health Connect, found {store(FOODS)}')
     # A set logged now has a time, and finishing sends the workout right away
+    # The set starts the rest timer, which would ask about notifications. The timer check in check.py answers that question.
+    sh(f'pm grant {PKG} android.permission.POST_NOTIFICATIONS')
     fresh()
     open_log()
     tap('Add exercise')
@@ -380,7 +431,7 @@ def sharing():
     expect(store(LIFTS) == f'fitdash-workout-{today()}|Chest', f'the finished workout is in Health Connect: {store(LIFTS)}')
     shot('32_finished')
     fresh()
-    tap('Settings')
+    settings_page('Health Connect')
     expect(shows('Up to date'), 'the settings say it is up to date')
     shot('33_sync_settings')
     tap('Sync Now')

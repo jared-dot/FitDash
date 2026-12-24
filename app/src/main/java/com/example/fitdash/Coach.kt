@@ -9,12 +9,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.time.LocalDate
 
 /** Kept in its own file, which the backup rules exclude, so the key never leaves the phone in a backup. */
@@ -34,7 +30,7 @@ data class Insight(val status: String, val text: String, val date: String, val l
 fun bullets(good: List<String>, fixes: List<String>): String =
     (good.map { "+ $it" } + fixes.map { "! $it" }).joinToString("\n") { it.replace("\n", " ") }
 
-/** Adds the app's call to an answer. Gemini's reason is used when there is one, and the call and the numbers never change. */
+/** Adds the app's call to an answer. The AI's reason is used when there is one, and the call and the numbers never change. */
 fun withCall(text: String, call: CalorieCall?, why: String): String =
     if (call == null) text else listOf(call.call, call.delta, why.ifBlank { call.why }, call.note).joinToString(" | ", "= ") { it.replace("\n", " ").replace("|", ",") } + "\n" + text
 
@@ -245,9 +241,6 @@ fun chatPrompt(question: String, d: Day, t: Targets, sets: List<SetEntry>, body:
 }
 
 object Coach {
-    // All three had a free tier or free default when this was written. Later ones are tried if one is busy or retired.
-    private val models = listOf("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-flash-latest")
-
     private const val VOICE = """You are the coach inside a personal fitness app styled like an open-world crime game.
 Reply with JSON only: {"status": "...", "on_track": ["..."], "fixes": ["..."]}
 status: exactly one of Healthy, Recovering, Fatigued, judged mainly on sleep, then training load and food.
@@ -282,14 +275,16 @@ Where two problems feed each other, such as short sleep and a stalled lift, say 
 - Exercises marked (secondary) are done tired, later in the session. Judge them by volume and their own records, and never call one a drop in strength against the primary lift.
 - If exercisesNotMatchedToALift isn't "none", you may use one bullet to say which core lift one of them belongs to, to be set under Exercise Mapping."""
 
-    /** Returns the status label and the insight. Throws IOException with a message that can be shown. */
-    suspend fun analyze(key: String, mode: Mode, summary: String): Pair<String, String> =
-        parse(ask(key, "$VOICE\n${if (mode == Mode.Today) TODAY else WEEK}\n\nSummary:\n$summary"), if (mode == Mode.Week) callFrom(summary) else null)
+    fun prompt(mode: Mode, summary: String): String = "$VOICE\n${if (mode == Mode.Today) TODAY else WEEK}\n\nSummary:\n$summary"
+
+    /** Returns the status label and the insight. Asks the same AI as everything else. Throws IOException with a message that can be shown. */
+    suspend fun analyze(c: Context, mode: Mode, summary: String): Pair<String, String> =
+        firstThatWorks(AiSetup.coachChain(c), "Copy prompt still works.") { parse(AiClient.ask(it, prompt(mode, summary)), if (mode == Mode.Week) callFrom(summary) else null) }.second
 
     /** Sorts exercise names the rules don't know. Only the names are sent. */
-    suspend fun classify(key: String, names: List<String>, known: List<String>): List<NameAnswer> {
+    suspend fun classify(c: Context, names: List<String>, known: List<String>): List<NameAnswer> {
         val options = Core.entries.joinToString("\n") { c -> "${c.name}: " + c.variants.joinToString { "${it.id} (${it.label})" } }
-        return readNames(ask(key, """Clean up these exercise names from a gym log and sort them by the main lift they train the same way.
+        val prompt = """Clean up these exercise names from a gym log and sort them by the main lift they train the same way.
 Reply with JSON only: {"results": [{"n": 1, "name": "Flat Barbell Bench Press", "lift": "BENCH", "variant": "barbell", "movement": "HORIZONTAL_PUSH", "role": "NONE"}]}
 name: the usual full English name, without role words, colors or notes. If it's the same exercise as one in this list, copy that name exactly: ${known.joinToString("; ")}
 Use one of these lifts and one of the variants listed for it:
@@ -298,58 +293,11 @@ Use lift $OTHER with an empty variant for anything else, such as isolation, body
 movement: one of ${Movement.entries.joinToString()}, or empty with $OTHER.
 role: SECONDARY if the name itself says back-off, light, volume or accessory, PRIMARY if it says main or top set, otherwise NONE.
 
-""" + names.mapIndexed { i, n -> "${i + 1}. $n" }.joinToString("\n")), names)
+""" + names.mapIndexed { i, n -> "${i + 1}. $n" }.joinToString("\n")
+        return firstThatWorks(AiSetup.coachChain(c), "You can also set these yourself.") { readNames(AiClient.ask(it, prompt), names) }.second
     }
 
-    /** Sends one prompt and returns the text of the answer. */
-    private suspend fun ask(key: String, prompt: String): String = withContext(Dispatchers.IO) {
-        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt))))).toString()
-        var problem = "Gemini didn't answer. Try again in a minute."
-        for (model in models) {
-            val (code, text) = post(model, key, body)
-            when (code) {
-                200 -> return@withContext answer(text)
-                400, 401, 403 -> throw IOException(
-                    if (code == 400 && "API key" !in text) "Gemini rejected the request."
-                    else "Gemini didn't accept that API key. Check it in Settings.")
-                429 -> problem = "Free-tier limit reached. Try again later."
-                else -> problem = "Gemini is unavailable (error $code). Try again later."
-            }
-        }
-        throw IOException(problem)
-    }
-
-    private fun post(model: String, key: String, body: String): Pair<Int, String> {
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
-        val c = url.openConnection() as HttpURLConnection
-        try {
-            c.requestMethod = "POST"
-            c.connectTimeout = 15_000
-            c.readTimeout = 60_000
-            c.doOutput = true
-            c.setRequestProperty("Content-Type", "application/json")
-            c.setRequestProperty("x-goog-api-key", key)
-            c.outputStream.use { it.write(body.toByteArray()) }
-            val code = c.responseCode
-            val stream = if (code == 200) c.inputStream else c.errorStream
-            return code to stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        } catch (e: IOException) {
-            throw IOException("Couldn't reach Gemini. Check your connection.")
-        } finally {
-            c.disconnect()
-        }
-    }
-
-    private fun answer(response: String): String = try {
-        val parts = JSONObject(response).getJSONArray("candidates").getJSONObject(0)
-            .getJSONObject("content").getJSONArray("parts")
-        (0 until parts.length()).map { parts.getJSONObject(it) }
-            .filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") }
-    } catch (e: Exception) {
-        throw IOException("Gemini sent an answer the app couldn't read. Try again.")
-    }
-
-    private fun parse(text: String, call: CalorieCall?): Pair<String, String> = try {
+    fun parse(text: String, call: CalorieCall?): Pair<String, String> = try {
         val json = JSONObject(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1))
         val status = listOf("Healthy", "Recovering", "Fatigued")
             .first { it.equals(json.getString("status").trim(), ignoreCase = true) }
@@ -357,7 +305,7 @@ role: SECONDARY if the name itself says back-off, light, volume or accessory, PR
         val advice = bullets(list("on_track"), list("fixes")).ifEmpty { json.getString("insight").trim() }
         status to withCall(advice, call, json.optString("calorie_call").trim())
     } catch (e: Exception) {
-        throw IOException("Gemini sent an answer the app couldn't read. Try again.")
+        throw IOException("The AI sent an answer the app couldn't read. Try again.")
     }
 }
 
@@ -406,7 +354,7 @@ object CoachJob {
             while (true) {
                 interrupted = !visible
                 try {
-                    val (status, text) = Coach.analyze(apiKey(c, "gemini"), mode, summary)
+                    val (status, text) = Coach.analyze(c, mode, summary)
                     val fresh = Insight(status, text, LocalDate.now().toString(), live, System.currentTimeMillis())
                     saveInsight(p, mode, fresh)
                     insights = insights + (mode to fresh)

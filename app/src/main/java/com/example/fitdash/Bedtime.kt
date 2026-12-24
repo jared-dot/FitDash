@@ -180,8 +180,8 @@ fun ColumnScope.BedtimeSettings(t: Targets, changed: () -> Unit) {
 @Composable
 fun TimeRow(label: String, minutes: Int?, empty: String, open: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(SmallShape).clickable(onClick = open).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), color = Color.White, fontSize = 16.sp)
-        Text(minutes?.let { clock(it) } ?: empty, color = if (minutes == null) Pink else Violet, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, Modifier.weight(1f), color = Ink, fontSize = 16.sp)
+        Text(minutes?.let { clock(it) } ?: empty, color = if (minutes == null) Accent else Violet, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.width(8.dp))
         Icon24(Ico.Right, null, Muted, 18.dp)
     }
@@ -193,10 +193,10 @@ fun TimePanel(title: String, start: Int, canClear: Boolean, close: () -> Unit, s
     val state = rememberTimePickerState(start / 60, start % 60, false)
     Panel(title, close, listOfNotNull("Cancel" to close, if (canClear) "Clear" to { save(null) } else null, "Save" to { save(state.hour * 60 + state.minute) })) {
         TimePicker(state, Modifier.align(Alignment.CenterHorizontally), colors = TimePickerDefaults.colors(
-            clockDialColor = CardBg, clockDialSelectedContentColor = Bg, clockDialUnselectedContentColor = Color.White, selectorColor = Color.White,
-            periodSelectorBorderColor = Track, periodSelectorSelectedContainerColor = Color.White, periodSelectorSelectedContentColor = Bg,
+            clockDialColor = FieldBg, clockDialSelectedContentColor = textOn(Toggle), clockDialUnselectedContentColor = Ink, selectorColor = Toggle,
+            periodSelectorBorderColor = Track, periodSelectorSelectedContainerColor = Toggle, periodSelectorSelectedContentColor = textOn(Toggle),
             periodSelectorUnselectedContainerColor = Color.Transparent, periodSelectorUnselectedContentColor = Muted,
-            timeSelectorSelectedContainerColor = Color.White, timeSelectorSelectedContentColor = Bg,
-            timeSelectorUnselectedContainerColor = CardBg, timeSelectorUnselectedContentColor = Color.White))
+            timeSelectorSelectedContainerColor = Toggle, timeSelectorSelectedContentColor = textOn(Toggle),
+            timeSelectorUnselectedContainerColor = FieldBg, timeSelectorUnselectedContentColor = Ink))
     }
 }

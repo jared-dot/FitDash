@@ -71,7 +71,7 @@ fun cameraAccess(granted: Boolean, asked: Boolean, wantsReason: Boolean): Camera
 /** What to say when no database could be asked. */
 fun lookupTrouble(state: SourceState): String = when (state) {
     SourceState.RateLimited -> "Too many lookups in a minute. Wait a little, then try again."
-    SourceState.Off -> "Every food source that knows barcodes is off. Turn one on in Settings under API Keys & Food Sources."
+    SourceState.Off -> "Every food source that knows barcodes is off. Turn one on in Settings under Food Databases."
     SourceState.Slow -> "The food database is taking too long. Try again."
     else -> "Couldn't reach the food databases. Check your connection. Products you've logged before still scan offline."
 }

@@ -82,8 +82,8 @@ fun Avatar(name: String, size: Dp, modifier: Modifier = Modifier) {
     val image = remember(Photo.version) { Photo.file(context).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap() }
     Box(modifier.size(size).clip(CircleShape).background(Color(0xFFE8E4DC)).border(androidx.compose.ui.unit.Dp(1f), Line, CircleShape), contentAlignment = Alignment.Center) {
         if (image != null) Image(image, "Profile photo", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else if (name.isBlank()) Icon24(Ico.Person, null, Bg, size * 0.56f)
-        else Text(name.trim().take(1).uppercase(), color = Bg, fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.Bold)
+        else if (name.isBlank()) Icon24(Ico.Person, null, Night.bg, size * 0.56f)
+        else Text(name.trim().take(1).uppercase(), color = Night.bg, fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.Bold)
     }
 }
 

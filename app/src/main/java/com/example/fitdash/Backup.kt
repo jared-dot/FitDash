@@ -5,7 +5,7 @@ import androidx.room.withTransaction
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val skipped = setOf("rest_ends", "rest_paused", "rest_used", "coach_waiting", "coach_waiting_live", "coach_waiting_at", "coach_waiting_mode", "camera_asked",
+private val skipped = setOf("rest_ends", "rest_paused", "rest_used", "coach_waiting", "coach_waiting_live", "coach_waiting_at", "coach_waiting_mode", "camera_asked", "notify_asked",
     "update_checked_at", "update_waiting", "update_later", "update_later_at")
 
 /** Added in version 0.6 and later, so older backups don't have them. */
@@ -35,7 +35,7 @@ suspend fun writeBackup(c: Context): String {
     }
     val settings = JSONObject()
     prefs(c).all.filterKeys { it !in skipped }.forEach { (k, v) -> settings.put(k, v) }
-    return JSONObject().put("app", "FitDash").put("version", 3).put("tables", tables).put("settings", settings).put("portions", Portions.now(c).json()).toString()
+    return JSONObject().put("app", "FitDash").put("version", 3).put("tables", tables).put("settings", settings).put("portions", Portions.now(c).json()).put("look", lookStore(c).json()).toString()
 }
 
 /** Replaces everything in the app with the backup. Either all of it is restored or none of it. */
@@ -73,5 +73,6 @@ suspend fun restoreBackup(c: Context, text: String): String {
     }
     edit.apply()
     file.optJSONObject("portions")?.let { Portions.save(c, portionReferences(it)) }
+    file.optJSONObject("look")?.let { lookStore(c).restore(it) }
     return "Restored $sets sets, your routines and your settings"
 }

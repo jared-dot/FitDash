@@ -84,7 +84,7 @@ def strength():
 def profile():
     sh(f'am force-stop {PKG}')
     launch()
-    tap('Settings')
+    settings_page('Body Profile & DEXA')
     for _ in range(6):
         if find('Feet') and find('Male'):
             break
@@ -190,8 +190,16 @@ def settings():
     sh(f'am force-stop {PKG}')
     launch()
     tap('Settings')
-    expect(shows('Active day starts') and shows('7:00 am') and shows('Smart Pace Warnings'), 'the active day can be set')
+    for group in ('PROFILE & GOALS', 'APPEARANCE', 'TRACKING & PACING', 'AI & COACH', 'CONNECTIONS & SYNC', 'APP & UPDATES'):
+        expect(shows(group), f'Settings has {group}')
+        shot('07_settings_' + group.split()[0].lower())
+    up()
+    expect(shows('7:00 am to 10:00 pm') and shows('Smart Pace Warnings'), 'the list shows what is set')
+    tap('Active Day')
+    expect(shows('Active day starts'), 'the active day can be set')
     shot('08_pace_settings')
+    back()
+    tap('Sleep & Bedtime')
     tap('Target bedtime')
     shot('09_time_picker')
     tap('Save', scroll=False)
@@ -203,6 +211,7 @@ def settings():
         tap('Allow', scroll=False)
     shot('11_bedtime_settings')
     expect('BEDTIME' in sh(f'dumpsys alarm | grep {PKG}.BEDTIME'), 'the reminder is scheduled')
+    back()
     tap('Show Cardio Tracking')
     shot('12_cardio_on')
     back()
@@ -213,10 +222,205 @@ def settings():
     alive('settings')
 
 
+def tour(looks):
+    """The main screens in each of these looks."""
+    fresh()
+    for label, mode in looks:
+        name = label.split()[0].lower() + '_' + mode.lower()
+        tap('Settings')
+        up()
+        tap(label)
+        tap(mode)
+        time.sleep(1)
+        shot(f'50_{name}_settings')
+        tap('Home', scroll=False)
+        time.sleep(1)
+        up()
+        shot(f'51_{name}_home')
+        expect(shows('Workout window') and shows('Protein window') and shows('4-week trend'), f'{label}, {mode}: every card is open')
+        expect(not find('Open Workout Log') and not find('Analyze'), 'without any buttons')
+        shot(f'52_{name}_home_end')
+        for tab, title in (('Food', 'Food Diary'), ('Workouts', 'Workout Log'), ('Progress', '7 days'), ('Coach', 'Week')):
+            tap_last(tab)
+            time.sleep(1)
+            expect(find(title), f'{label}, {mode}: {tab} opens')
+            shot(f'53_{name}_{tab.lower()}')
+        tap('Home', scroll=False)
+        up()
+        alive(name)
+
+
+def glass():
+    """On its own, because an emulator draws glass without a graphics chip and takes its time."""
+    small()
+    tour((('Liquid Glass', 'Light'), ('Liquid Glass', 'Dark')))
+
+
+def looks():
+    """The other templates, light and dark, and back to the first one."""
+    tour((('Swiss Editorial', 'Light'), ('Swiss Editorial', 'Dark'), ('Warm Paper', 'Light'), ('Warm Paper', 'Dark')))
+    # Tapping a tab again goes one step further
+    tap_last('Food')
+    time.sleep(0.8)
+    tap_last('Food')
+    expect(shows('Search for a food', False), 'Food again adds a food')
+    back()
+    tap_last('Workouts')
+    time.sleep(0.8)
+    tap_last('Workouts')
+    expect(shows('Search exercises', False), 'Workouts again starts a workout')
+    back()
+    tap_last('Progress')
+    tap('Log Weight')
+    fill(0, '171.2')
+    tap('Save', scroll=False)
+    time.sleep(1)
+    expect(sql("SELECT count(*) FROM BodyEntry WHERE weight=171.2") == '1' and shows('171.2 lbs'), 'a weigh-in can be logged from Progress')
+    tap('Weight & Body Fat')
+    expect(find('Log weight'), 'the weight page opens')
+    shot('55_body')
+    back()
+    expect(find('30 days'), 'and leads back to Progress')
+    tap('Home', scroll=False)
+    tap('Settings')
+    up()
+    tap('GTA 6')
+    expect(shows('Faithful dark palette'), 'the signature look says that it is locked')
+    shot('56_signature')
+    back()
+    expect(not find('Progress') and shows('Open Workout Log'), 'and has its buttons on the cards instead of a bar')
+
+
+LIFTS = ('Barbell Squat', 'Deadlift', 'Leg Press', 'Hack Squat', 'Barbell Row', 'Lat Pulldown', 'Pull Up', 'Overhead Press', 'Lateral Raise', 'Barbell Curl', 'Hammer Curl', 'Seated Leg Curl', 'Leg Extension Machine', 'Cable Crunch', 'Standing Calf Raise Machine', 'Flat Barbell Bench Press')
+
+
+def long_day():
+    """Today gets a workout that's longer than the screen, with one set left to do."""
+    sh(f'am force-stop {PKG}')
+    rows = [f"('{check_food.today()}','{name}','Legs',{100 + 5 * i},8,'',{i + 1},0,{0 if i == 1 and k == 1 else 1})" for i, name in enumerate(LIFTS) for k in range(2)]
+    open('day.sql', 'w').write(f"DELETE FROM SetEntry WHERE date='{check_food.today()}'; INSERT INTO SetEntry(date,exercise,category,weight,reps,notes,position,superset,done) VALUES " + ','.join(rows) + ';')
+    adb('push', 'day.sql', '/sdcard/day.sql')
+    sh(f'sqlite3 {DB} < /sdcard/day.sql; chown $(stat -c %u:%g {DATA}/databases) {DB}*')
+    launch()
+    time.sleep(3)
+    if find('Workouts') and find('Coach'):
+        tap_last('Workouts')
+    else:
+        open_log()
+    time.sleep(1.5)
+
+
+def saved_order():
+    return sql(f"SELECT exercise FROM SetEntry WHERE date='{check_food.today()}' GROUP BY exercise ORDER BY min(position)").splitlines()
+
+
+def hold(name):
+    row = find(name)
+    sh(f'input swipe {row[2]} {row[3]} {row[2]} {row[3]} 1100')
+    time.sleep(1.2)
+
+
+def exercises():
+    """Selecting with a long press, dragging from the bottom to the top, replacing one, and the marks for what's done."""
+    long_day()
+    expect(shows('15 / 16 exercises done'), 'the bar says how many exercises are done')
+    expect(find('Exercise complete') and find('1 of 2 sets done'), 'a finished exercise has a mark, and an open one a ring')
+    expect(not find('Drag to move', False), 'nothing to drag in the normal view')
+    shot('60a_log')
+    hold(LIFTS[0])
+    expect(find('1 selected'), 'a long press selects')
+    expect(len([x for x in nodes() if x[1].startswith('Drag to move')]) >= 11, 'one line each, so that many more fit')
+    expect(not find('Exercise complete'), 'without the marks')
+    shot('60b_selected')
+    tap(LIFTS[2], scroll=False)
+    expect(find('2 selected'), 'a tap adds another one')
+    tap('Selection options', scroll=False)
+    expect(find('Select All') and not find('Replace Exercise'), 'only a single exercise can be replaced')
+    tap('Select All', scroll=False)
+    expect(find('16 selected'), 'all of them can be selected')
+    shot('60c_all')
+    # From the bottom to the top. The finger rests near the edge, and the list has to do the rest.
+    for _ in range(3):
+        sh('input swipe 540 1900 540 900 500')
+    time.sleep(1)
+    last = find('Drag to move ' + LIFTS[-1])
+    sh(f'input motionevent DOWN {last[2]} {last[3]}')
+    for y in range(last[3] - 60, 330, -90):
+        sh(f'input motionevent MOVE {last[2]} {y}')
+    time.sleep(1)
+    shot('60d_dragging')
+    time.sleep(6)
+    shot('60e_at_the_top')
+    sh(f'input motionevent UP {last[2]} 330')
+    time.sleep(1.5)
+    want = [LIFTS[-1], *LIFTS[:-1]]
+    expect(saved_order() == want, f'one drag takes the last exercise to the top: {saved_order()}')
+    shot('60f_dropped')
+    back()
+    expect(not find('Drag to move', False) and find('Workout Log'), 'back leaves the selection')
+    fresh()
+    open_log()
+    expect(saved_order() == want and find(LIFTS[-1]), 'the order is the same after a restart')
+    # Replace the one with the open set
+    up()
+    hold(LIFTS[0])
+    tap('Selection options', scroll=False)
+    tap('Replace Exercise', scroll=False)
+    time.sleep(1)
+    expect(find('Replace Exercise') and find(LIFTS[0]), 'the picker says what is being replaced')
+    shot('60g_picker')
+    fill(0, 'split')
+    back()
+    tap('Bulgarian Split Squat', scroll=False)
+    expect(shows('Keep the 2 sets'), 'it asks what to do with the logged sets')
+    shot('60h_keep')
+    tap('Keep the 2 sets')
+    time.sleep(1)
+    expect(saved_order() == [LIFTS[-1], 'Bulgarian Split Squat', *LIFTS[1:-1]], f'the new one is in the same place: {saved_order()}')
+    expect(sql(f"SELECT count(*) FROM SetEntry WHERE date='{check_food.today()}'") == '32', 'and no set was added or lost')
+    sh(f'am force-stop {PKG}')
+    sql(f"UPDATE SetEntry SET done=1 WHERE date='{check_food.today()}'")
+    launch()
+    open_log()
+    expect(shows('Workout Complete'), 'with every set ticked off, the workout is complete')
+    shot('60i_complete')
+    alive('exercises')
+
+
+def glass_log():
+    """The same list on glass."""
+    long_day()
+    shot('54a_glass_log')
+    hold(LIFTS[0])
+    expect(find('1 selected'), 'selecting works on glass')
+    shot('54b_glass_selected')
+
+
+def macros():
+    """The arrows next to the macros go round three ways to show them, and the choice is kept."""
+    fresh()
+    tap('Nutrition')
+    expect(shows('Consumed / Goal'), 'macros start with what was eaten and the goal')
+    shot('57_macros_goal')
+    tap('Show Remaining')
+    expect(shows(' g left', False), 'then what is left')
+    shot('58_macros_left')
+    tap('Show Percent Share')
+    expect(shows('Carbs • '), 'then the shares')
+    shot('59_macros_share')
+    fresh()
+    tap('Nutrition')
+    expect(shows('Percent Share'), 'and it stays that way after a restart')
+    tap('Open Food Diary')
+    expect(shows('Fat • '), 'also in the diary')
+    shot('59b_macros_diary')
+    tap('Show Consumed / Goal')
+
+
 def widgets():
     launch()
     up()
-    tap('Settings')
+    settings_page('Home Screen Widgets')
     tap('Add 4-in-1 widget')
     shot('14_widget_settings')
     for name in ('4-in-1', 'Steps', 'Nutrition'):
@@ -251,6 +455,99 @@ def widgets():
     alive('widgets')
 
 
+def notes():
+    """FitDash's notifications as (id, channel), as Android has them."""
+    lines = [x for x in sh('dumpsys notification --noredact').splitlines() if 'NotificationRecord(' in x and PKG in x]
+    return sorted({(re.search(r' id=(\d+)', x).group(1), re.search(r'channel=(\w+)', x).group(1)) for x in lines if ' id=' in x and 'channel=' in x})
+
+
+RUNNING, DONE = ('10', 'workout_timer_channel'), ('11', 'workout_timer_done_channel')
+
+
+def timer():
+    """The rest timer in the notification shade: its buttons, its end, and with the screen off."""
+    def service():
+        return 'isForeground=true' in sh(f'dumpsys activity services {PKG}/.RestService')
+
+    def ends():
+        return int((re.search(r'rest_ends" value="(\d+)', sh(f'cat {DATA}/shared_prefs/settings.xml')) or [0, 0])[1])
+
+    def press(x):
+        """A button in the notification. While the seconds tick, the screen can't be read as text, so these are places: the same on all four versions."""
+        sh(f'input tap {x} 906')
+        time.sleep(2)
+
+    def length(seconds):
+        """Sets how long the next rest is, and starts it from the dashboard."""
+        sh(f'am force-stop {PKG}')
+        sh(f"sed -i 's/name=\"rest_total\" value=\"[0-9]*\"/name=\"rest_total\" value=\"{seconds}\"/' {DATA}/shared_prefs/settings.xml")
+        launch()
+        time.sleep(3)
+        tap('Start' if find('Start') else 'Rest')
+
+    add, pause, stop = 222, 392, 554
+    fresh()
+    settings_page('Workout Defaults')
+    expect(shows('Notifications are off'), 'the settings say that notifications are off')
+    shot('60_notifications_off')
+    fresh()
+    tap('Rest')
+    time.sleep(1.5)
+    expect(find('Allow'), 'starting a timer asks for notifications')
+    shot('61_ask')
+    tap('Allow', scroll=False)
+    time.sleep(2)
+    expect(RUNNING in notes() and service(), f'the countdown is in the shade, and a foreground service keeps it going: {notes()}')
+    sh('input keyevent 3')
+    # Right after going home, the phone sometimes ignores it
+    for _ in range(5):
+        time.sleep(1)
+        sh('cmd statusbar expand-notifications')
+        time.sleep(2.5)
+        if 'NotificationShade' in sh('dumpsys window | grep mCurrentFocus'):
+            break
+    shot('62_shade')
+    press(pause)
+    expect(RUNNING in notes() and not service(), f'it can be paused from there, which stays in the shade with nothing running: {notes()}')
+    expect(shows('Paused with', False), 'and says so')
+    shot('63_paused')
+    press(pause)
+    expect(RUNNING in notes() and service(), 'and resumed')
+    before = ends()
+    press(add)
+    expect(abs(ends() - before - 30_000) < 100, f'+30 s adds half a minute: {ends() - before}')
+    press(stop)
+    expect(notes() == [] and not service() and ends() == 0, f'Stop clears it all: {notes()}')
+    sh('cmd statusbar collapse')
+    # The end, with the app in the background and then with the screen off
+    length(12)
+    sh('input keyevent 3')
+    time.sleep(1)
+    expect(RUNNING in notes(), 'a short one starts')
+    time.sleep(9)
+    for _ in range(8):
+        if DONE in notes():
+            break
+        time.sleep(1)
+    shot('64_over')
+    expect(notes() == [DONE] and not service(), f'at zero, only the end is announced and the service is gone: {notes()}')
+    launch()
+    expect(DONE not in notes(), 'opening the app clears that')
+    length(12)
+    sh('input keyevent 26')
+    time.sleep(17)
+    expect(DONE in notes(), f'it also ends with the screen off: {notes()}')
+    sh('input keyevent 224; wm dismiss-keyguard')
+    time.sleep(2)
+    # Stopped a moment after it was started, again and again
+    launch()
+    for _ in range(4):
+        sh(f'am broadcast -n {PKG}/.RestReceiver -a com.example.fitdash.REST_RESUME; am broadcast -n {PKG}/.RestReceiver -a com.example.fitdash.REST_STOP')
+    time.sleep(6)
+    expect(RUNNING not in notes() and not service(), f'quick starts and stops leave nothing behind: {notes()}')
+    alive('the timer')
+
+
 def reminder():
     """Moves the clock to just before the reminder is due and waits for it."""
     day = sh('date +%m%d').strip()
@@ -278,11 +575,14 @@ if __name__ == '__main__':
         skip_setup()
     # Split up, so each part is done within a quarter of an hour
     parts = {'app': (seed, dashboard, strength, history, profile, settings, widgets, reminder),
-             'food': (seed, check_food.diary, check_food.waste, check_food.over, check_food.repair),
+             'looks': (seed, macros, looks, exercises),
+             'glass': (seed, glass, glass_log),
+             'timer': (seed, timer),
+             'food': (seed, check_food.diary, check_food.waste, check_food.over, check_food.quick, check_food.repair),
              'meals': (seed, check_food.diary, check_food.drafts, check_food.references, check_food.again),
              'data': (seed, check_food.diary, check_food.scanner, check_food.sharing, check_food.imports),
              'setup': (check_setup.guide,)}
-    for part in parts[sys.argv[2]] if len(sys.argv) > 2 else dict.fromkeys(sum((parts[p] for p in ('app', 'food', 'meals', 'data')), ())):
+    for part in parts[sys.argv[2]] if len(sys.argv) > 2 else dict.fromkeys(sum((parts[p] for p in ('app', 'looks', 'glass', 'food', 'meals', 'data')), ())):
         try:
             part()
         except Exception:
@@ -290,6 +590,8 @@ if __name__ == '__main__':
             fail(f'{part.__name__} stopped early')
     crashes = adb('logcat', '-d', '-s', 'AndroidRuntime:E')
     if PKG in crashes:
-        fail('crash:\n' + crashes[-3000:])
+        # What went wrong, and which of the app's own lines it went through
+        lines = [x.split('E AndroidRuntime: ')[-1] for x in crashes.splitlines()]
+        fail('crash:\n' + '\n'.join([x for i, x in enumerate(lines) if i < 14 or PKG in x or 'Caused by' in x][:60]))
     print('\nPROBLEMS:' if problems else '\nEverything passed.', *problems, sep='\n- ')
     sys.exit(1 if problems else 0)

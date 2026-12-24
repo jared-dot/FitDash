@@ -17,6 +17,9 @@ import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.io.IOException
 import java.time.Duration
 import java.time.Instant
@@ -28,6 +31,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 object Health {
+    /** The last 30 days as they were last read, for the Progress page. */
+    var month by mutableStateOf(Month())
+        private set
+
     private val stepsPerm = HealthPermission.getReadPermission(StepsRecord::class)
     private val sleepPerm = HealthPermission.getReadPermission(SleepSessionRecord::class)
     private val foodPerm = HealthPermission.getReadPermission(NutritionRecord::class)
@@ -153,7 +160,7 @@ object Health {
             null
         }
         fun last(days: Int, value: (LocalDate) -> Int): List<Int> = (days - 1 downTo 0).map { value(today.minusDays(it.toLong())) }
-        fun month(met: (LocalDate) -> Boolean): List<Boolean> = (29 downTo 0).map { met(today.minusDays(it.toLong())) }
+        fun lastMonth(met: (LocalDate) -> Boolean): List<Boolean> = (29 downTo 0).map { met(today.minusDays(it.toLong())) }
         fun minute(i: Instant): Int = i.atZone(zone).let { it.hour * 60 + it.minute }
         var day = before ?: Day()
         var read = 0
@@ -166,7 +173,8 @@ object Health {
             if (steps != null) {
                 read++
                 fun on(d: LocalDate) = steps.days[d] ?: 0
-                val met = month { on(it) >= t.steps }
+                month = month.copy(steps = steps.days)
+                val met = lastMonth { on(it) >= t.steps }
                 day = day.copy(steps = on(today), stepStreak = currentStreak(met), bestStepStreak = longestStreak(met), stepDays = last(8) { on(it) },
                     stepSources = steps.sources, stepsFrom = steps.from, stepsCombined = steps.combined, stepsAllowed = true, stepsFailed = false)
                 log = log.copy(toNow = steps.toNow, wholeDay = steps.combined, records = steps.records, shown = day.steps, sources = steps.sources.joinToString { "${it.app} ${it.steps}" })
@@ -187,7 +195,8 @@ object Health {
                 fun fat(d: LocalDate): Int = food[d]?.get(NutritionRecord.TOTAL_FAT_TOTAL)?.inGrams?.toInt() ?: 0
                 val newest = (sources - c.packageName).maxByOrNull { it.value }?.let { FoodEntry(appName(c, it.key), it.value.atZone(zone).toLocalDateTime()) }
                 read++
-                day = day.copy(kcal = kcal(today), logStreak = currentStreak(month { kcal(it) > 0 }), protein = protein(today), carbs = carbs(today), fat = fat(today),
+                month = month.copy(food = food.keys.associateWith { kcal(it) to protein(it) })
+                day = day.copy(kcal = kcal(today), logStreak = currentStreak(lastMonth { kcal(it) > 0 }), protein = protein(today), carbs = carbs(today), fat = fat(today),
                     kcalDays = last(8) { kcal(it) }, proteinDays = last(8) { protein(it) }, carbDays = last(8) { carbs(it) }, fatDays = last(8) { fat(it) }, food = newest,
                     foodDaysAgo = (0..29).filter { kcal(today.minusDays(it.toLong())) > 0 })
             }
@@ -200,8 +209,9 @@ object Health {
                 // Bedtimes come from each day's longest session, so naps don't skew them
                 val main = (0L..6L).mapNotNull { sleep[today.minusDays(it)]?.maxByOrNull { s -> asleep(s) } }
                 read++
+                month = month.copy(sleep = sleep.keys.associateWith { on(it) })
                 // Last night is over once it has been recorded, so a short night ends the streak
-                day = day.copy(sleepMin = on(today), sleepStreak = currentStreak(month { on(it) >= t.sleepMin }, todayOpen = on(today) == 0), sleepDays = last(7) { on(it) },
+                day = day.copy(sleepMin = on(today), sleepStreak = currentStreak(lastMonth { on(it) >= t.sleepMin }, todayOpen = on(today) == 0), sleepDays = last(7) { on(it) },
                     beds = main.map { minute(it.startTime) }, bed = averageClock(main.map { minute(it.startTime) }, 12 * 60), wake = averageClock(main.map { minute(it.endTime) }, 18 * 60))
             }
             if (activityPerm in have && prefs(c).getBoolean("cardio", false)) part("activities") { day = day.copy(activities = readActivities(c, it, zone)) }

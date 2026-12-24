@@ -87,6 +87,24 @@ interface SetDao {
     @Delete suspend fun delete(sets: List<SetEntry>)
     @Query("UPDATE SetEntry SET position = :position, superset = :superset WHERE date = :date AND exercise = :exercise")
     suspend fun arrange(date: String, exercise: String, position: Int, superset: Int)
+    @Update suspend fun updateSets(sets: List<SetEntry>)
+    @Query("SELECT * FROM SetEntry WHERE date = :date ORDER BY position, id") suspend fun day(date: String): List<SetEntry>
+    /** A day's whole order in one go, so it's saved completely or not at all. */
+    @Transaction
+    suspend fun arrangeDay(date: String, order: List<Slot>) { order.forEachIndexed { i, slot -> arrange(date, slot.key, i + 1, slot.superset) } }
+    /** Takes exercises out of a day and closes the gaps. */
+    @Transaction
+    suspend fun removeExercises(date: String, names: Set<String>) {
+        val (gone, left) = day(date).partition { it.exercise in names }
+        delete(gone)
+        arrangeDay(date, tidySupersets(sessions(left).map { Slot(it.name, it.superset) }))
+    }
+    /** Puts another exercise in the place of `old`. False when the day already has it. */
+    @Transaction
+    suspend fun replaceExercise(date: String, old: String, name: String, category: String, keep: Boolean, last: List<SetEntry>): Boolean {
+        updateSets(replaced(day(date), old, name, category, keep, last) ?: return false)
+        return true
+    }
     @Query("UPDATE SetEntry SET sessionRole = :role WHERE id IN (:ids) AND roleFrom = 'AUTO'") suspend fun saveAutoRoles(ids: List<Long>, role: SessionRole)
     @Query("UPDATE SetEntry SET sessionRole = :role, roleFrom = :from WHERE date = :date AND exercise = :exercise")
     suspend fun setRole(date: String, exercise: String, role: SessionRole, from: RoleFrom)

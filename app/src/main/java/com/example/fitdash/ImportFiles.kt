@@ -93,7 +93,7 @@ private fun readCsvTable(name: String, text: String): Table? {
 /** Every list of objects becomes a table. Lists inside a row, such as the foods of a meal, become rows that keep what's around them. */
 private fun readJsonTables(name: String, text: String): List<Table> {
     val root = try { if (text.trimStart().startsWith("[")) JSONArray(text) else JSONObject(text) } catch (e: Exception) { throw ImportProblem("That JSON has a mistake in it: ${e.message?.take(120)}") }
-    if (root is JSONObject && root.optString("app") == "FitDash") throw ImportProblem("That's a FitDash backup. Use Restore under Settings, Backup.")
+    if (root is JSONObject && root.optString("app") == "FitDash") throw ImportProblem("That's a FitDash backup. Use Restore in Settings under Backup & Export.")
     val found = mutableListOf<Table>()
     fun table(title: String, list: JSONArray) {
         val rows = objects(list).flatMap { flatten(it, emptyMap()) }

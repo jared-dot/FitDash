@@ -55,11 +55,11 @@ fun ColumnScope.WidgetSettings(resumes: Int) {
     Segments(listOf("Auto", "Light", "Dark"), look.style) { save(look.copy(style = it)) }
     if (look.style == 0) Text("Auto picks light glass on a bright wallpaper and dark glass on any other.", color = Muted, fontSize = 13.sp)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Widget Glass Opacity", Modifier.weight(1f), color = Color.White, fontSize = 16.sp)
+        Text("Widget Glass Opacity", Modifier.weight(1f), color = Ink, fontSize = 16.sp)
         Text("${look.opacity}%", color = Muted, fontSize = 15.sp)
     }
     Slider(look.opacity.toFloat(), { save(look.copy(opacity = it.toInt())) }, Modifier.semantics { contentDescription = "Widget Glass Opacity" }, valueRange = 0f..100f,
-        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Pink, inactiveTrackColor = Track))
+        colors = SliderDefaults.colors(thumbColor = Toggle, activeTrackColor = Accent, inactiveTrackColor = Track))
 
     Rule()
     val manager = AppWidgetManager.getInstance(context)

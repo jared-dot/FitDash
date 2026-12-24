@@ -23,7 +23,8 @@ private const val LOADING = "Loading health data"
 
 class MainActivity : ComponentActivity() {
     private var resumes by mutableIntStateOf(0)
-    override fun onResume() { super.onResume(); RestTimer.tick(); CoachJob.onOpen(this); AppUpdater.onOpen(this); tidyPhotos(); resumes++ }
+    override fun onPause() { super.onPause(); RestTimer.visible = false }
+    override fun onResume() { super.onResume(); RestTimer.visible = true; RestNotes.cancel(this, RestNotes.DONE); RestTimer.tick(); CoachJob.onOpen(this); AppUpdater.onOpen(this); tidyPhotos(); resumes++ }
     /** The day the photos of earlier days were last cleared out. */
     private var tidied: LocalDate? = null
     private fun tidyPhotos() { LocalDate.now().let { if (it != tidied) { tidied = it; HealthSync.scope.launch { runCatching { DraftPhotos.tidy(applicationContext) } } } } }
@@ -37,6 +38,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         RestTimer.init(this)
+        RestNotes.channels(this)
+        // Brings the countdown back into the shade after an update or a crash
+        if (RestTimer.running || RestTimer.paused) RestService.sync(this)
         if (savedInstanceState == null) readCard(intent)
         Widgets.schedule(this)
         val dao = database(applicationContext).sets()
@@ -49,13 +53,18 @@ class MainActivity : ComponentActivity() {
         val myDetails = database(applicationContext).sync().details()
         val p = prefs(this)
         val setup = setupStore(this)
+        AiSetup.join(this)
         setContent {
             AppTheme {
                 RestTicker()
+                RestPermission()
                 val scope = rememberCoroutineScope()
                 var screen by rememberSaveable { mutableStateOf("home") }
                 // Settings live in SharedPreferences, so this counter is what makes the screens re-read them
                 var edits by remember { mutableIntStateOf(0) }
+                var settingsPage by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
+                // Where the weight page was opened from, and leads back to
+                var bodyFrom by rememberSaveable { mutableStateOf("home") }
                 val changed: () -> Unit = { edits++ }
                 val stored by allSets.collectAsState(emptyList())
                 val raw by allBody.collectAsState(emptyList())
@@ -72,11 +81,10 @@ class MainActivity : ComponentActivity() {
                 val t = remember(edits, body) { targets(p, body.lastOrNull { it.weight != null }?.weight) }
                 val live = remember(edits) { p.getBoolean("live", false) }
                 val name = remember(edits) { displayName(this) }
-                val key = remember(edits) { apiKey(this, "gemini") }
-                val aiReady = remember(edits) { MealAi.first(this) != null }
+                val aiReady = remember(edits) { AiSetup.first(this) != null }
                 val cardio = remember(edits) { p.getBoolean("cardio", false) }
                 // A name nobody knows is asked about once, when it first shows up. Every later look uses the saved answer.
-                LaunchedEffect(sets, mappings, key, resumes) { if (mappings != null && key.isNotBlank() && namesToAsk(sets, me.mapping).isNotEmpty()) NameCheck.start(applicationContext, dao) }
+                LaunchedEffect(sets, mappings, aiReady, resumes) { if (mappings != null && aiReady && namesToAsk(sets, me.mapping).isNotEmpty()) NameCheck.start(applicationContext, dao) }
                 // Keeps the bedtime reminder in step with the settings
                 LaunchedEffect(edits) { Bedtime.schedule(applicationContext) }
                 val mock = remember(edits) { p.getInt("mock", 0) }
@@ -157,31 +165,38 @@ class MainActivity : ComponentActivity() {
                 val home = { screen = "home" }
                 val g = guide
                 if (g?.completed != true) {
-                    if (g?.completed == false) CompositionLocalProvider(LocalGlass provides true) {
+                    if (g?.completed == false) {
                         OnboardingScreen(dao, me.profile, raw.lastOrNull { it.weight != null }?.weight, t, g.step, resumes, changed, { scope.launch { setup.goTo(it) } }) { screen = "home"; scope.launch { setup.finish() } }
-                    } else Box(Modifier.fillMaxSize().glassBackdrop())
+                    } else Box(Modifier.fillMaxSize().backdrop())
                     return@AppTheme
                 }
                 UpdatePanel()
-                if (screen != "home") BackHandler { screen = "home" }
-                when (screen) {
-                    "log" -> LogScreen(dao, sets, t, movements, home)
-                    "body" -> BodyScreen(dao, raw, me, bodySync.takeIf { live }, t, changed, home)
-                    "food" -> CompositionLocalProvider(LocalGlass provides true) { NutritionScreen(reported, t, live, aiReady, home) }
-                    "settings" -> SettingsScreen(dao, sets, raw, me, t, resumes, changed, { screen = "import" }, { scope.launch { setup.begin() } }, home)
-                    "import" -> CompositionLocalProvider(LocalGlass provides true) { ImportScreen { screen = "settings" } }
-                    else -> DashboardScreen(dao, name, sets, body, me, bodySync.takeIf { live }, day, t, shown, insights, key.isNotBlank(), cardio, log, { mode ->
-                        if (live && problem == LOADING) "Health data is still loading. Try again in a moment."
-                        else {
-                            val today = LocalDate.now()
-                            val now = LocalTime.now().let { it.hour * 60 + it.minute }
-                            val stats = BodyStats(body, t, today)
-                            CoachJob.start(this, mode, if (mode == Mode.Today) todaySummary(day, t, sets, today, now, stats, me, log)
-                                else weekSummary(day, t, sets, today, stats, now, me, strength(sets, t.bw, today, me.mapping, me.female), log), live)
-                            null
-                        }
-                    }, Sync(live, asked, syncedAt, syncFailed) { asked = true; syncs++ }, changed, card, { wantedCard = null }, Go({ screen = "log" }, { screen = "body" }, { screen = "settings" }, { screen = "food" }))
+                val settings = { page: SettingsPage -> settingsPage = page; screen = "settings" }
+                val openBody = { bodyFrom = screen; screen = "body" }
+                val analyze: (Mode) -> String? = { mode ->
+                    if (live && problem == LOADING) "Health data is still loading. Try again in a moment."
+                    else {
+                        val today = LocalDate.now()
+                        val now = LocalTime.now().let { it.hour * 60 + it.minute }
+                        val stats = BodyStats(body, t, today)
+                        CoachJob.start(this, mode, if (mode == Mode.Today) todaySummary(day, t, sets, today, now, stats, me, log)
+                            else weekSummary(day, t, sets, today, stats, now, me, strength(sets, t.bw, today, me.mapping, me.female), log), live)
+                        null
+                    }
                 }
+                val desk = CoachDesk(insights, aiReady, day, t, sets, body, me, log, live, analyze) { settings(SettingsPage.AI) }
+                if (screen != "home") BackHandler { screen = "home" }
+                CompositionLocalProvider(LocalGoTo provides { tab, again -> if (again) Again.taps++ else screen = tab.screen }) { when (screen) {
+                    "log" -> LogScreen(dao, sets, t, movements, home)
+                    "body" -> BodyScreen(dao, raw, me, bodySync.takeIf { live }, t, changed) { screen = bodyFrom }
+                    "food" -> NutritionScreen(reported, t, live, aiReady, home)
+                    "progress" -> ProgressScreen(dao, sets, raw, body, food, me, t, day, live, syncedAt, openBody, home)
+                    "coach" -> CoachScreen(desk, home)
+                    "settings" -> SettingsScreen(dao, sets, raw, me, t, resumes, settingsPage, changed, { settingsPage = SettingsPage.MAIN; screen = "import" }, { scope.launch { setup.begin() } }, home)
+                    "import" -> ImportScreen { screen = "settings" }
+                    else -> DashboardScreen(dao, name, sets, body, me, bodySync.takeIf { live }, day, t, shown, cardio, desk,
+                        Sync(live, asked, syncedAt, syncFailed) { asked = true; syncs++ }, changed, card, { wantedCard = null }, Go({ screen = "log" }, openBody, settings, { screen = "food" }))
+                } }
             }
         }
     }

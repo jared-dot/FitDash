@@ -64,7 +64,7 @@ fun GraphTab(all: List<SetEntry>, won: Set<Long>, mine: List<SetEntry>, movement
     var picked by remember(points) { mutableIntStateOf(-1) }
     var opened by remember { mutableStateOf<LocalDate?>(null) }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+    Column(Modifier.fillMaxSize().pageScroll().padding(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Picker(Metric.entries.map { it.label }, metric.ordinal, Modifier.weight(1f)) { metric = Metric.entries[it] }
@@ -79,8 +79,8 @@ fun GraphTab(all: List<SetEntry>, won: Set<Long>, mine: List<SetEntry>, movement
         }
         if (metric.needsReps) Row(verticalAlignment = Alignment.CenterVertically) {
             Text(if (metric == Metric.Records) "Best weight for at least" else "Heaviest set of exactly", Modifier.weight(1f), color = Muted, fontSize = 14.sp)
-            IconBtn(Ico.Left, "Fewer reps", if (reps > 1) Color.White else Track) { if (reps > 1) reps-- }
-            Text("$reps ${if (reps == 1) "rep" else "reps"}", Modifier.width(64.dp), color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center)
+            IconBtn(Ico.Left, "Fewer reps", if (reps > 1) Ink else Track) { if (reps > 1) reps-- }
+            Text("$reps ${if (reps == 1) "rep" else "reps"}", Modifier.width(64.dp), color = Ink, fontSize = 16.sp, textAlign = TextAlign.Center)
             IconBtn(Ico.Right, "More reps") { if (reps < 50) reps++ }
         }
         Segments(rangeLabels, range) { range = it }
@@ -105,7 +105,7 @@ fun GraphTab(all: List<SetEntry>, won: Set<Long>, mine: List<SetEntry>, movement
                             if (rough) append("≈ ")
                             append("%,.1f ${metric.unit}".format(point.value).replace(".0 reps", " reps"))
                             withStyle(SpanStyle(Muted, 15.sp, FontWeight.Normal)) { append(" (${pointDetail(mine, metric, reps, point.date)})") }
-                        }, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                        }, color = Ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                         Text(point.date.format(longDate) + if (rough) ", rougher estimate at 10+ reps" else "", color = Muted, fontSize = 14.sp)
                     }
                     Icon24(Ico.Right, null, Muted, 20.dp)
@@ -166,12 +166,12 @@ fun LineChart(points: List<Point>, picked: Int, pick: (Int) -> Unit, color: Colo
         if (showTrend) trendLine(points)?.let { (a, b) ->
             drawLine(Red, Offset(left, yOf(a.coerceIn(lowest, ticks.last()))), Offset(right, yOf(b.coerceIn(lowest, ticks.last()))), 1.5.dp.toPx(), pathEffect = dash)
         }
-        if (goal != null) drawLine(Color.White, Offset(left, yOf(goal)), Offset(right, yOf(goal)), 1.5.dp.toPx(), pathEffect = dash)
+        if (goal != null) drawLine(Ink, Offset(left, yOf(goal)), Offset(right, yOf(goal)), 1.5.dp.toPx(), pathEffect = dash)
         if (showPoints && points.size <= 80) points.indices.forEach { drawCircle(color, 3.5.dp.toPx(), spot(it)) }
         if (picked in points.indices) {
             val chosen = spot(picked)
-            drawCircle(Color.White.copy(alpha = 0.22f), 13.dp.toPx(), chosen)
-            drawCircle(Color.White, 8.dp.toPx(), chosen, style = Stroke(2.dp.toPx()))
+            drawCircle(Ink.copy(alpha = 0.22f), 13.dp.toPx(), chosen)
+            drawCircle(Ink, 8.dp.toPx(), chosen, style = Stroke(2.dp.toPx()))
             drawCircle(color, 4.5.dp.toPx(), chosen)
         }
 

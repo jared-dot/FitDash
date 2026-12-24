@@ -14,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -115,11 +114,46 @@ fun ExerciseHub(dao: SetDao, lifts: List<Lift>, saved: List<Exercise>, all: List
     }
     BackHandler { up() }
 
-    Column(Modifier.fillMaxSize().background(Bg).systemBarsPadding().imePadding().padding(horizontal = 14.dp)) {
-        if (adding != null) {
-            TopBar(if (chosen.isEmpty()) "Add exercises" else "${chosen.size} selected", { up() }, subtitle = adding.name) {
+    Page({
+        if (adding != null) TopBar(if (chosen.isEmpty()) "Add exercises" else "${chosen.size} selected", { up() }, subtitle = adding.name) {
                 IconBtn(Ico.Plus, "Create exercise") { task = Task.NewExercise }
             }
+        else {
+            Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+                LoneBtn(Ico.Left, "Back") { up() }
+                Box(Modifier.weight(1f).padding(horizontal = if (Look.now.glass) 12.dp else 0.dp)) {
+                    Row(Modifier.clip(SmallShape).clickable(onClickLabel = "Switch routine") { titleMenu = true }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(routine?.name ?: group ?: "All Exercises", Modifier.weight(1f, fill = false), color = Ink, fontSize = 19.sp,
+                            fontFamily = TitleFont, fontWeight = Heavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(6.dp))
+                        Icon24(Ico.Down, null, Muted, 20.dp)
+                    }
+                    Menu(titleMenu, { titleMenu = false }) {
+                        MenuItem("All Exercises", routine == null) { titleMenu = false; select(0L) }
+                        book.routines.forEach { r -> MenuItem(r.name, r.id == routineId) { titleMenu = false; select(r.id) } }
+                        MenuItem("Create New Routine", color = Accent) { titleMenu = false; task = Task.NewRoutine }
+                    }
+                }
+                BarActions {
+                    when {
+                        routine == null -> IconBtn(Ico.Plus, "Create exercise") { task = Task.NewExercise }
+                        !editing -> IconBtn(Ico.Pencil, "Edit routine") { editing = true }
+                        else -> {
+                            IconBtn(Ico.Check, "Done editing") { editing = false }
+                            Box {
+                                IconBtn(Ico.More, "Routine options") { menu = true }
+                                Menu(menu, { menu = false }) {
+                                    MenuItem("Rename routine") { menu = false; task = Task.RenameRoutine }
+                                    MenuItem("Delete routine", color = Red) { menu = false; task = Task.DeleteRoutine }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }) {
+        if (adding != null) {
             ExerciseList(lifts, query, { query = it }, group, { group = it }, chosen, { favorite(it) }, { task = Task.NewExercise }, Modifier.weight(1f)) { lift ->
                 chosen = if (lift.name in chosen) chosen - lift.name else chosen + lift.name
             }
@@ -132,36 +166,6 @@ fun ExerciseHub(dao: SetDao, lifts: List<Lift>, saved: List<Exercise>, all: List
                 addingTo = null; chosen = emptyList(); query = ""; group = null
             }
         } else {
-            Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconBtn(Ico.Left, "Back") { up() }
-                Box(Modifier.weight(1f)) {
-                    Row(Modifier.clip(SmallShape).clickable(onClickLabel = "Switch routine") { titleMenu = true }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(routine?.name ?: group ?: "All Exercises", Modifier.weight(1f, fill = false), color = Color.White, fontSize = 19.sp,
-                            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.width(6.dp))
-                        Icon24(Ico.Down, null, Muted, 20.dp)
-                    }
-                    Menu(titleMenu, { titleMenu = false }) {
-                        MenuItem("All Exercises", routine == null) { titleMenu = false; select(0L) }
-                        book.routines.forEach { r -> MenuItem(r.name, r.id == routineId) { titleMenu = false; select(r.id) } }
-                        MenuItem("Create New Routine", color = Pink) { titleMenu = false; task = Task.NewRoutine }
-                    }
-                }
-                when {
-                    routine == null -> IconBtn(Ico.Plus, "Create exercise") { task = Task.NewExercise }
-                    !editing -> IconBtn(Ico.Pencil, "Edit routine") { editing = true }
-                    else -> {
-                        IconBtn(Ico.Check, "Done editing") { editing = false }
-                        Box {
-                            IconBtn(Ico.More, "Routine options") { menu = true }
-                            Menu(menu, { menu = false }) {
-                                MenuItem("Rename routine") { menu = false; task = Task.RenameRoutine }
-                                MenuItem("Delete routine", color = Red) { menu = false; task = Task.DeleteRoutine }
-                            }
-                        }
-                    }
-                }
-            }
             if (routine == null) ExerciseList(lifts, query, { query = it }, group, { group = it }, null, { favorite(it) }, { task = Task.NewExercise },
                 Modifier.weight(1f)) { open(it.name) }
             else RoutineDays(dao, scope, book, routine, editing, { task = it }, { addingTo = it.id },
@@ -264,13 +268,13 @@ fun arranged(plans: List<RoutineExercise>, slots: List<Slot>): List<RoutineExerc
 private fun ColumnScope.RoutineDays(dao: SetDao, scope: CoroutineScope, book: Book, routine: Routine, editing: Boolean, start: (Task) -> Unit,
     add: (RoutineDay) -> Unit, logDay: (RoutineDay) -> Unit, logOne: (RoutineExercise) -> Unit) {
     val days = book.daysOf(routine)
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.weight(1f).pageScroll().padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         days.forEachIndexed { index, day ->
             val plans = book.plansOf(day)
             val groups = plans.map { it.superset }
             Column(Modifier.fillMaxWidth().card()) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(day.name, Modifier.weight(1f), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(day.name, Modifier.weight(1f), color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (editing) {
                         IconBtn(Ico.Plus, "Add exercises to ${day.name}") { add(day) }
                         DayMenu(index > 0, index < days.lastIndex, { start(Task.RenameDay(day)) }, { start(Task.DeleteDay(day)) }, {
@@ -295,7 +299,7 @@ private fun ColumnScope.RoutineDays(dao: SetDao, scope: CoroutineScope, book: Bo
                             .clickable { if (editing) start(Task.Options(plan)) else logOne(plan) }
                             .padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f).padding(vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(plan.exercise, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(plan.exercise, color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     val sets = parseSets(plan.sets)
                                     if (plan.superset != 0) SupersetBadge(plan.superset)
@@ -359,7 +363,7 @@ private fun PlanSetsPanel(plan: RoutineExercise, previous: List<SetEntry>, close
         Segments(listOf("Copy previous", "Fixed sets"), if (copying) 0 else 1) { copying = it == 0 }
         if (copying) {
             Text("Each time you log this day, it starts from the sets you did last time.", color = Muted, fontSize = 15.sp)
-            if (previous.isNotEmpty()) Text("Last time: " + previous.joinToString { "${fmt(it.weight)} × ${it.reps}" }, color = Color.White, fontSize = 15.sp)
+            if (previous.isNotEmpty()) Text("Last time: " + previous.joinToString { "${fmt(it.weight)} × ${it.reps}" }, color = Ink, fontSize = 15.sp)
         } else {
             rows.forEachIndexed { i, (w, r) ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

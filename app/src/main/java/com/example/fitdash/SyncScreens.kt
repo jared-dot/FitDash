@@ -5,7 +5,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -81,13 +80,13 @@ fun WorkoutDetailsPanel(date: String, day: List<SetEntry>, detail: WorkoutDetail
     Panel("Finish Workout", close, listOf("Cancel" to close, "Save" to if (halfTyped) null else ({
         val s = start; val e = end
         val fixed = typed && s != null && e != null
-        save(WorkoutDetail(date, if (fixed) at(s!!) else null, if (fixed) at(e!!, s) else null, rpe, note.trim(), finished = true))
+        save(WorkoutDetail(date, if (fixed) at(s) else null, if (fixed) at(e, s) else null, rpe, note.trim(), finished = true))
     }))) {
         TimeRow("Started", start, "Set") { picking = 1 }
         TimeRow("Ended", end, "Set") { picking = 2 }
         if (start == null || end == null) Text("These sets have no times, because they were imported or filled in on another day. Set both times if you want this workout in Health Connect.", color = Muted, fontSize = 13.sp)
         else if (!typed && auto.size > 1) Text("There was a break of over 2 hours, so this is kept as ${auto.size} workouts. Changing a time makes it one.", color = Muted, fontSize = 13.sp)
-        Text("Effort (RPE), optional", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text("Effort (RPE), optional", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         Picker(efforts.map { e -> if (e == null) "Not rated" else fmt(e) + when (e) { 10.0 -> ", nothing left"; 8.0 -> ", 2 more reps in you"; 6.0 -> ", comfortable"; else -> "" } }, efforts.indexOf(rpe).coerceAtLeast(0)) { rpe = efforts[it] }
         Entry(note, { note = it }, "Note (optional)", singleLine = false)
         if (!HealthSync.wanted(context)) Text("Sync to Health Connect is off in Settings, so this stays in FitDash.", color = Muted, fontSize = 13.sp)
@@ -104,11 +103,11 @@ fun WorkoutDetailsPanel(date: String, day: List<SetEntry>, detail: WorkoutDetail
 fun ActivityList(list: List<PastActivity>, remove: (PastActivity) -> Unit) {
     val zone = ZoneId.systemDefault()
     Column(Modifier.fillMaxWidth().padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Also that day", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text("Also that day", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         list.forEach { a ->
             Row(Modifier.fillMaxWidth().card().padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(a.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Text(a.name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     val at = a.start?.let { Instant.ofEpochMilli(it).atZone(zone) }?.let { clock(it.hour * 60 + it.minute) }
                     Text(listOfNotNull(hm(a.minutes), at, a.kcal?.let { "%,.0f kcal".format(it) }, a.app.ifBlank { null }).joinToString(", "), color = Muted, fontSize = 13.sp)
                     if (a.notes.isNotBlank()) Text(a.notes, color = Muted, fontSize = 13.sp, maxLines = 3)

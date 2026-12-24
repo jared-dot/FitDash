@@ -10,7 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -70,9 +69,8 @@ fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t
     val points = remember(stats, fat, range) { inRange(if (fat) stats.fats else stats.weights, range, today) }
     var picked by remember(points) { mutableIntStateOf(points.lastIndex) }
 
-    Column(Modifier.fillMaxSize().background(Bg).systemBarsPadding().padding(horizontal = 14.dp)) {
-        TopBar("Weight & Body Fat", back, "Back to dashboard") { IconBtn(Ico.Plus, "Log weight") { logging = true } }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Page({ TopBar("Weight & Body Fat", back, "Back to dashboard") { IconBtn(Ico.Plus, "Log weight") { logging = true } } }, Tab.PROGRESS, keyboard = false) {
+        Column(Modifier.weight(1f).pageScroll().padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Stat("Weight", stats.weight?.let { "%.1f lbs".format(it.value) } ?: "No data", t.goalWeight?.let { "Goal ${fmt(it)} lbs" } ?: "No goal set", Modifier.weight(1f))
                 Stat("Body fat", stats.fat?.let { "%.1f%%".format(it.value) } ?: "No data", if (stats.fat == null) t.goalFat?.let { "Goal ${fmt(it)}%" } ?: "No goal set" else if (stats.rawFat?.source == DEXA) "From DEXA" else "Scale estimate", Modifier.weight(1f))
@@ -91,8 +89,8 @@ fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t
                     LineChart(points, picked, { picked = it }, if (fat) Violet else Teal, if (fat) "body fat" else "weight", 240.dp, fromZero = false, goal = goal)
                     val point = points[picked.coerceIn(0, points.lastIndex)]
                     Text("${dayTitle(point.date)}: " + (if (fat) "%.1f%%" else "%.1f lbs").format(point.value), Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                        color = Color.White, fontSize = 15.sp, textAlign = TextAlign.Center)
-                    Text(if (goal != null) "White dashes: your goal. Red dashes: trend." else "Red dashes: trend.", Modifier.fillMaxWidth(), color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                        color = Ink, fontSize = 15.sp, textAlign = TextAlign.Center)
+                    Text(if (goal != null) (if (Look.now.dark) "White" else "Black") + " dashes: your goal. Red dashes: trend." else "Red dashes: trend.", Modifier.fillMaxWidth(), color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
                 }
             }
             Column(Modifier.card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -115,13 +113,13 @@ fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t
                     if (i > 0) Rule()
                     Row(Modifier.heightIn(min = 54.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(dayTitle(LocalDate.parse(e.date)), color = Color.White, fontSize = 15.sp)
+                            Text(dayTitle(LocalDate.parse(e.date)), color = Ink, fontSize = 15.sp)
                             Text(if (e.source == SYNCED) e.source else "Typed in", color = Muted, fontSize = 13.sp)
                         }
-                        Text(e.weight?.let { "%.1f lbs".format(it) } ?: "", Modifier.width(86.dp), color = Color.White, fontSize = 15.sp, textAlign = TextAlign.End)
+                        Text(e.weight?.let { "%.1f lbs".format(it) } ?: "", Modifier.width(86.dp), color = Ink, fontSize = 15.sp, textAlign = TextAlign.End)
                         Text(calibratedFat(e, t)?.let { "%.1f%%".format(it) } ?: "", Modifier.width(62.dp), color = Violet, fontSize = 15.sp, textAlign = TextAlign.End)
                         if (e.source == SYNCED) Spacer(Modifier.width(48.dp))
-                        else IconBtn(Ico.Trash, "Delete this entry", Color(0xFF6A6A75)) { scope.launch { dao.deleteBody(e) } }
+                        else IconBtn(Ico.Trash, "Delete this entry", Faint) { scope.launch { dao.deleteBody(e) } }
                     }
                 }
             }
@@ -135,7 +133,7 @@ fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t
 private fun Stat(label: String, value: String, detail: String, modifier: Modifier) {
     Column(modifier.fillMaxHeight().card().padding(14.dp)) {
         Text(label, color = Muted, fontSize = 14.sp)
-        Text(value, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(value, color = Ink, fontSize = 23.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         Text(detail, color = Muted, fontSize = 13.sp)
     }
 }
@@ -158,8 +156,8 @@ fun LogBodyPanel(entries: List<BodyEntry>, close: () -> Unit, save: (BodyEntry) 
     }))) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconBtn(Ico.Left, "Previous day") { date = date.minusDays(1) }
-            Text(dayTitle(date), Modifier.weight(1f), color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center)
-            IconBtn(Ico.Right, "Next day", if (date < today) Color.White else Track) { if (date < today) date = date.plusDays(1) }
+            Text(dayTitle(date), Modifier.weight(1f), color = Ink, fontSize = 16.sp, textAlign = TextAlign.Center)
+            IconBtn(Ico.Right, "Next day", if (date < today) Ink else Track) { if (date < today) date = date.plusDays(1) }
         }
         Entry(weight, { weight = it }, "Weight (lbs)", keyboard = KeyboardType.Decimal, placeholder = old?.weight?.let { fmt(it) })
         Entry(fat, { fat = it }, "Body fat (%), optional", keyboard = KeyboardType.Decimal, placeholder = old?.fat?.let { fmt(it) })

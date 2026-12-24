@@ -73,16 +73,16 @@ class Torch {
     fun detach() { flash?.takeIf { it.exists }?.turn(false); flash = null; asked = false; look = TorchLook.WAITING }
 }
 
-/** Large and low on the screen, where a thumb reaches it. Without a flash it says so instead of doing nothing. */
+/** Dark in every template, like the picture it lies on. Large and low on the screen, where a thumb reaches it. Without a flash it says so instead of doing nothing. */
 @Composable
 fun TorchButton(torch: Torch, modifier: Modifier = Modifier) {
     val look = torch.look
     val on = look == TorchLook.ON
     val works = on || look == TorchLook.OFF
-    Row(modifier.heightIn(min = 52.dp).clip(RoundedCornerShape(26.dp)).background(if (on) Gold else Color(0xB31C1C23)).border(1.dp, if (on) Gold else Color(0x4DFFFFFF), RoundedCornerShape(26.dp))
+    Row(modifier.heightIn(min = 52.dp).clip(RoundedCornerShape(26.dp)).background(if (on) Night.main.gold else Color(0xB31C1C23)).border(1.dp, if (on) Night.main.gold else Color(0x4DFFFFFF), RoundedCornerShape(26.dp))
         .clickable(works, role = Role.Switch, onClick = torch::toggle).semantics { contentDescription = if (on) "Turn light off" else if (works) "Turn light on" else if (look == TorchLook.NONE) "This camera has no flash" else "Starting" }
         .padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val tint = if (on) Bg else if (works) Color.White else Muted
+        val tint = if (on) Night.bg else if (works) Color.White else Night.muted
         Icon24(Ico.Torch, null, tint, 22.dp)
         Text(look.label, color = tint, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
@@ -142,9 +142,9 @@ fun CameraStage(why: String, instead: String, torch: Torch, use: () -> UseCase, 
 
 @Composable
 private fun Message(title: String, text: String, action: String, act: () -> Unit) = Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    Icon24(Ico.Camera, null, Muted, 34.dp)
+    Icon24(Ico.Camera, null, Night.muted, 34.dp)
     Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-    Text(text, color = Muted, fontSize = 14.sp, textAlign = TextAlign.Center)
+    Text(text, color = Night.muted, fontSize = 14.sp, textAlign = TextAlign.Center)
     MainButton(action, onClick = act)
 }
 

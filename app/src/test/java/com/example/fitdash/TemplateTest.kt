@@ -1,0 +1,64 @@
+package com.example.fitdash
+
+import android.app.Application
+import android.content.ComponentName
+import android.content.Context
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** The real picker and the real macros on screen, switched by tapping. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class TemplateTest {
+    private val app: Context get() = ApplicationProvider.getApplicationContext()
+    @get:Rule(order = 0) val stage = object : TestWatcher() {
+        override fun starting(description: Description) { ApplicationProvider.getApplicationContext<Application>().let { shadowOf(it.packageManager).addActivityIfNotPresent(ComponentName(it.packageName, ComponentActivity::class.java.name)) } }
+    }
+    @get:Rule(order = 1) val compose = createComposeRule()
+
+    @Test fun `tapping a template or the arrows changes the screen without a restart`() {
+        val store = lookStore(app)
+        runBlocking { store.setTemplate(AppTemplate.GTA6); store.setMacroMode(MacroMode.GOAL) }
+        compose.setContent { AppTheme { Column { AppearancePicker(); MacroSection(185.0, 127.0, 77.0, targetsOf(162, 153, 60), wide = true) } } }
+        assertEquals(Night, Look.now)
+        compose.onNodeWithText("Faithful dark palette").assertExists(); compose.onNodeWithText("Light").assertIsNotEnabled(); compose.onNodeWithContentDescription("Coral accent").assertIsNotEnabled()
+
+        compose.onNodeWithText("Swiss Editorial").performClick()
+        compose.waitUntil(5_000) { Look.now.template == AppTemplate.SWISS }
+        compose.onNodeWithText("Light").performClick(); compose.waitUntil(5_000) { !Look.now.dark }
+        compose.onNodeWithContentDescription("Coral accent").performClick(); compose.waitUntil(5_000) { Look.now.accent == AccentPreset.CORAL.onLight }
+        compose.onNodeWithText("Liquid Glass").performClick(); compose.waitUntil(5_000) { Look.now.glass }
+        assertEquals("mode and accent carry over", AccentPreset.CORAL.onLight, Look.now.accent)
+
+        compose.onNodeWithText("185 g / 162").assertExists()
+        compose.onNodeWithContentDescription("Show Remaining").performClick()
+        compose.waitUntil(5_000) { runBlocking { store.macroMode.first() } == MacroMode.LEFT }
+        compose.onNodeWithText("23 g over").assertExists(); compose.onNodeWithText("26 g left").assertExists()
+        compose.onNodeWithContentDescription("Show Percent Share").performClick()
+        compose.waitUntil(5_000) { runBlocking { store.macroMode.first() } == MacroMode.SHARE }
+        compose.onNodeWithText("Protein • 38%").assertExists(); compose.onNodeWithContentDescription("Carbs 26%, Fat 36%, Protein 38%").assertExists()
+
+        compose.onNodeWithText("GTA 6").performClick(); compose.waitUntil(5_000) { Look.now == Night }
+    }
+
+    private fun targetsOf(protein: Int, carbs: Int, fat: Int) = Targets(170.0, 4, 6500, 480, 1700, protein, carbs, fat, 5.0, 90)
+}

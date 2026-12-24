@@ -1,8 +1,15 @@
 package com.example.fitdash
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.animation.core.Animatable
@@ -19,6 +26,7 @@ import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.HoverInteraction
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -39,6 +47,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.node.DelegatableNode
@@ -46,21 +55,29 @@ import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.zIndex
 import kotlin.math.PI
 import kotlin.math.cos
@@ -68,52 +85,77 @@ import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
-val Bg = Color(0xFF0A0A0D)
-val CardBg = Color(0xFF141419)
-val Raised = Color(0xFF1C1C23)
-val Slate = Color(0xFF1A1F28)
-val Track = Color(0xFF33333D)
-val Line = Color(0x24FFFFFF)
-/** The empty part of a bar that sits on a tinted box. */
-val WindowTrack = Color(0x2EFFFFFF)
-val Muted = Color(0xFFABABB8)
-val Pink = Color(0xFFF2A7C3)
-val PinkDeep = Color(0xFF43293A)
-val Teal = Color(0xFF7FE3CF)
-val Violet = Color(0xFFB9A2FF)
-val Gold = Color(0xFFF2D36B)
-val Blue = Color(0xFF7FB8FF)
-val Orange = Color(0xFFFFA76B)
-val Red = Color(0xFFFF6B6B)
-val Green = Color(0xFF7DDC8A)
-
 /** Every Material surface role is set, so no dialog, menu or field falls back to the default purple-gray. */
-val AppColors = darkColorScheme(
-    primary = Pink, onPrimary = Bg, primaryContainer = PinkDeep, onPrimaryContainer = Color.White, inversePrimary = Pink,
-    secondary = Teal, onSecondary = Bg, secondaryContainer = Raised, onSecondaryContainer = Color.White,
-    tertiary = Violet, onTertiary = Bg, tertiaryContainer = Raised, onTertiaryContainer = Color.White,
-    background = Bg, onBackground = Color.White, surface = Bg, onSurface = Color.White,
-    surfaceVariant = Raised, onSurfaceVariant = Muted, surfaceTint = Color.Transparent,
-    inverseSurface = Color.White, inverseOnSurface = Bg, error = Red, onError = Bg,
-    outline = Color(0xFF55555F), outlineVariant = Track, scrim = Color.Black,
-    surfaceBright = Raised, surfaceDim = Bg, surfaceContainerLowest = Bg, surfaceContainerLow = CardBg,
-    surfaceContainer = Raised, surfaceContainerHigh = Raised, surfaceContainerHighest = Track
+private fun material(p: Palette): ColorScheme = (if (p.dark) darkColorScheme() else lightColorScheme()).copy(
+    primary = p.accent, onPrimary = textOn(p.accent), primaryContainer = p.accentDeep, onPrimaryContainer = p.ink, inversePrimary = p.accent,
+    secondary = p.main.teal, onSecondary = textOn(p.main.teal), secondaryContainer = p.raised, onSecondaryContainer = p.ink,
+    tertiary = p.main.violet, onTertiary = textOn(p.main.violet), tertiaryContainer = p.raised, onTertiaryContainer = p.ink,
+    background = p.bg, onBackground = p.ink, surface = p.bg, onSurface = p.ink,
+    surfaceVariant = p.raised, onSurfaceVariant = p.muted, surfaceTint = Color.Transparent,
+    inverseSurface = p.ink, inverseOnSurface = p.bg, error = p.main.red, onError = textOn(p.main.red),
+    outline = p.faint, outlineVariant = p.track, scrim = Color.Black,
+    surfaceBright = p.raised, surfaceDim = p.bg, surfaceContainerLowest = p.bg, surfaceContainerLow = p.card,
+    surfaceContainer = p.raised, surfaceContainerHigh = p.raised, surfaceContainerHighest = p.track
 )
 
-val CardShape = RoundedCornerShape(14.dp)
-val SmallShape = RoundedCornerShape(10.dp)
+val CardShape get() = RoundedCornerShape(cardRadius)
+val SmallShape get() = RoundedCornerShape(smallRadius)
 
-/** The standard card: dark fill with a hairline border that turns white when it is the active one. */
-/** The app's theme. Pressing something lays a soft light veil over it, inside its own rounded shape, instead of Material's growing circle. */
+private val inter = FontFamily(Font(R.font.inter_regular, FontWeight.Normal), Font(R.font.inter_medium, FontWeight.Medium), Font(R.font.inter_semibold, FontWeight.SemiBold), Font(R.font.inter_bold, FontWeight.Bold))
+@OptIn(ExperimentalTextApi::class)
+private fun lora(weight: FontWeight) = Font(R.font.lora, weight, variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)))
+private val serif = FontFamily(lora(FontWeight.Medium), lora(FontWeight.SemiBold), lora(FontWeight.Bold))
+
+/** For titles. Null is the phone's own font. */
+val TitleFont: FontFamily? get() = when (Look.now.template) { AppTemplate.GTA6 -> null; AppTemplate.LIQUID_GLASS, AppTemplate.SWISS -> inter; AppTemplate.WARM_PAPER -> serif }
+/** How heavy a title or a big number is. */
+val Heavy: FontWeight get() = if (Look.now.signature) FontWeight.SemiBold else FontWeight.Bold
+
+/** What text looks like unless it says otherwise. Digits are all as wide as each other outside the signature look, so columns of numbers line up. */
+private fun typography(p: Palette): Typography = Typography().let { t ->
+    if (p.signature) t else t.copy(bodyLarge = t.bodyLarge.copy(fontFamily = if (p.template == AppTemplate.WARM_PAPER) null else inter,
+        // Android's own font has them already, and in the serif the setting would stretch the spaces too
+        fontFeatureSettings = if (p.template == AppTemplate.WARM_PAPER) null else "tnum",
+        letterSpacing = if (p.template == AppTemplate.SWISS) (-0.1).sp else 0.sp))
+}
+
+/** The activity a screen is in, also from inside a dialog. */
+fun Context.activity(): ComponentActivity? { var c: Context? = this; while (c is ContextWrapper) { if (c is ComponentActivity) return c; c = c.baseContext }; return null }
+
+/** The app's theme, which follows what's chosen in Settings as it changes. Pressing something lays a soft veil over it, inside its own rounded shape, instead of Material's growing circle. */
 @Composable
-fun AppTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = AppColors) {
-    // Measured here because some phones report no bars inside a dialog's own window
-    val density = LocalDensity.current
-    val bars = WindowInsets(top = WindowInsets.systemBars.getTop(density), bottom = WindowInsets.systemBars.getBottom(density))
-    CompositionLocalProvider(LocalIndication provides PressVeil(Color.White, 0.13f), LocalScreenBars provides bars, content = content)
+fun AppTheme(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val store = remember { lookStore(context) }
+    // Read once before anything is drawn. It's one tiny file, and otherwise a light screen would open with a dark flash.
+    val first = remember { runBlocking { store.appearance.first() } }
+    val chosen by store.appearance.collectAsState(first)
+    val system = isSystemInDarkTheme()
+    // Set right here, ahead of the content below that reads it
+    val p = remember(chosen, system) { palette(chosen, system).also { Look.show(it) } }
+    val activity = remember { context.activity() }
+    LaunchedEffect(p.dark, p.bg) {
+        val bar = if (p.dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT) else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+        activity?.enableEdgeToEdge(bar, bar)
+        activity?.window?.setBackgroundDrawable(ColorDrawable(p.bg.toArgb()))
+        // The next start opens on the right color too
+        if (Build.VERSION.SDK_INT >= 31) activity?.splashScreen?.setSplashScreenTheme(if (p.dark) R.style.FitDash else R.style.FitDash_Light)
+    }
+    MaterialTheme(colorScheme = remember(p) { material(p) }, typography = remember(p.template) { typography(p) }) {
+        // Measured here because some phones report no bars inside a dialog's own window
+        val density = LocalDensity.current
+        val bars = WindowInsets(top = WindowInsets.systemBars.getTop(density), bottom = WindowInsets.systemBars.getBottom(density))
+        // Lines as far apart as the text is tall. Only here and not in the typography, where a field's label would mix it with a fixed height, and that's a crash.
+        val text = LocalTextStyle.current.let { if (p.signature) it else it.copy(lineHeight = 1.42.em) }
+        CompositionLocalProvider(LocalTextStyle provides text, LocalIndication provides PressVeil(p.ink, if (p.dark) 0.13f else 0.09f), LocalScreenBars provides bars) {
+            GlassApp(content)
+        }
+    }
 }
 
 /** A dark veil, for tappable things that are white or pink themselves. */
@@ -148,20 +190,17 @@ private class VeilNode(private val source: InteractionSource, private val color:
     }
 }
 
-fun Modifier.card(active: Boolean = false): Modifier =
-    clip(CardShape).background(CardBg).border(if (active) 2.dp else 1.dp, if (active) Color.White else Line, CardShape)
-
 enum class Ico {
     Left, Right, Down, Up, Calendar, Plus, More, Trophy, Star, StarOutline, Comment, Clock, Info, Pencil, Check, Close, Drag,
-    Hourglass, Launch, Trash, Link, Refresh, Copy, Alert, Camera, Barcode, Torch, Person, Trend
+    Hourglass, Launch, Trash, Link, Refresh, Copy, Alert, Camera, Barcode, Torch, Person, Trend, Swap, Lock, Home, Fork, Dumbbell, Spark, Reorder, SelectAll, Pause, Play
 }
 
 /** Small line icons drawn in code, on a 24 x 24 grid. */
 @Composable
-fun Icon24(icon: Ico, label: String?, tint: Color = Color.White, size: Dp = 24.dp) {
+fun Icon24(icon: Ico, label: String?, tint: Color = Ink, size: Dp = 24.dp, pen: Float = 1.9f) {
     Canvas(Modifier.size(size).semantics { if (label != null) contentDescription = label }) {
         val u = this.size.width / 24f
-        val line = Stroke(1.9f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val line = Stroke(pen * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
         fun at(x: Float, y: Float) = Offset(x * u, y * u)
         fun shape(vararg p: Float, close: Boolean = false) = Path().apply {
             moveTo(p[0] * u, p[1] * u)
@@ -171,6 +210,17 @@ fun Icon24(icon: Ico, label: String?, tint: Color = Color.White, size: Dp = 24.d
         fun stroke(vararg p: Float, close: Boolean = false) = drawPath(shape(*p, close = close), tint, style = line)
         when (icon) {
             Ico.Left -> stroke(15f, 5f, 8f, 12f, 15f, 19f)
+            Ico.Swap -> { stroke(4f, 8f, 20f, 8f); stroke(16.5f, 4.5f, 20f, 8f, 16.5f, 11.5f); stroke(20f, 16f, 4f, 16f); stroke(7.5f, 12.5f, 4f, 16f, 7.5f, 19.5f) }
+            Ico.Lock -> { stroke(5.5f, 11f, 18.5f, 11f, 18.5f, 20.5f, 5.5f, 20.5f, close = true); drawArc(tint, 180f, 180f, false, at(8f, 4f), Size(8f * u, 8f * u), style = line); stroke(8f, 8f, 8f, 11f); stroke(16f, 8f, 16f, 11f) }
+            Ico.Home -> { stroke(3.5f, 11.5f, 12f, 4f, 20.5f, 11.5f); stroke(6f, 10f, 6f, 20f, 18f, 20f, 18f, 10f); stroke(12f, 20f, 12f, 15f) }
+            Ico.Fork -> { stroke(8f, 11f, 8f, 21f); stroke(4.5f, 3.5f, 4.5f, 8f, 8f, 11f, 11.5f, 8f, 11.5f, 3.5f); stroke(8f, 3.5f, 8f, 8f); stroke(17f, 21f, 17f, 3.5f, 20f, 7.5f, 20f, 13f, 17f, 13f) }
+            Ico.Dumbbell -> { stroke(8f, 12f, 16f, 12f); stroke(7.5f, 6.5f, 7.5f, 17.5f); stroke(16.5f, 6.5f, 16.5f, 17.5f); stroke(4f, 9f, 4f, 15f); stroke(20f, 9f, 20f, 15f) }
+            Ico.Spark -> {
+                fun star(x: Float, y: Float, r: Float) = Path().apply {
+                    moveTo(x * u, (y - r) * u); quadraticTo(x * u, y * u, (x + r) * u, y * u); quadraticTo(x * u, y * u, x * u, (y + r) * u); quadraticTo(x * u, y * u, (x - r) * u, y * u); quadraticTo(x * u, y * u, x * u, (y - r) * u); close()
+                }
+                drawPath(star(10f, 13f, 8f), tint, style = line); drawPath(star(18.5f, 5.5f, 3.6f), tint)
+            }
             Ico.Right -> stroke(9f, 5f, 16f, 12f, 9f, 19f)
             Ico.Down -> stroke(6f, 9f, 12f, 15f, 18f, 9f)
             Ico.Up -> stroke(6f, 15f, 12f, 9f, 18f, 15f)
@@ -178,6 +228,10 @@ fun Icon24(icon: Ico, label: String?, tint: Color = Color.White, size: Dp = 24.d
             Ico.Close -> { stroke(6f, 6f, 18f, 18f); stroke(18f, 6f, 6f, 18f) }
             Ico.Plus -> { stroke(12f, 5f, 12f, 19f); stroke(5f, 12f, 19f, 12f) }
             Ico.More -> for (y in listOf(5.5f, 12f, 18.5f)) drawCircle(tint, 1.8f * u, at(12f, y))
+            Ico.Pause -> { stroke(8.5f, 6f, 8.5f, 18f); stroke(15.5f, 6f, 15.5f, 18f) }
+            Ico.Play -> stroke(8f, 5.5f, 18.5f, 12f, 8f, 18.5f, close = true)
+            Ico.Reorder -> { stroke(12f, 4f, 12f, 20f); stroke(7.5f, 8.5f, 12f, 4f, 16.5f, 8.5f); stroke(7.5f, 15.5f, 12f, 20f, 16.5f, 15.5f) }
+            Ico.SelectAll -> { stroke(8.5f, 4f, 20f, 4f, 20f, 15.5f); stroke(4f, 8f, 16f, 8f, 16f, 20f, 4f, 20f, close = true); stroke(7f, 14f, 9.2f, 16.2f, 13.2f, 11.6f) }
             Ico.Drag -> {
                 stroke(4f, 12f, 20f, 12f)
                 drawPath(shape(12f, 4f, 15.5f, 8.5f, 8.5f, 8.5f, close = true), tint)
@@ -255,56 +309,89 @@ fun Icon24(icon: Ico, label: String?, tint: Color = Color.White, size: Dp = 24.d
 }
 
 @Composable
-fun IconBtn(icon: Ico, label: String, tint: Color = Color.White, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(modifier.size(48.dp).padding(3.dp).clip(SmallShape).clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) { Icon24(icon, label, tint) }
+fun IconBtn(icon: Ico, label: String, tint: Color = Ink, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(modifier.size(48.dp).padding(3.dp).clip(ButtonShape).clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) { Icon24(icon, label, tint) }
 }
 
+/** An icon that stands alone, such as the way back. In the glass template it's a round button of its own. */
 @Composable
-fun MainButton(text: String, modifier: Modifier = Modifier, color: Color = Pink, enabled: Boolean = true, onClick: () -> Unit) = OnLight {
-    Row(modifier.heightIn(min = 46.dp).clip(SmallShape).background(if (enabled) color else Track).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 18.dp, vertical = 10.dp),
+fun LoneBtn(icon: Ico, label: String, tint: Color = Ink, onClick: () -> Unit) =
+    if (Look.now.glass) Box(Modifier.size(46.dp).chrome(Pill), contentAlignment = Alignment.Center) { IconBtn(icon, label, tint, onClick = onClick) } else IconBtn(icon, label, tint, onClick = onClick)
+
+/** The icons at the end of a top bar. In the glass template they share one capsule. */
+@Composable
+fun BarActions(content: @Composable RowScope.() -> Unit) =
+    if (Look.now.glass) Row(Modifier.height(46.dp).chrome(Pill), verticalAlignment = Alignment.CenterVertically, content = content) else Row(verticalAlignment = Alignment.CenterVertically, content = content)
+
+@Composable
+fun MainButton(text: String, modifier: Modifier = Modifier, color: Color = Accent, enabled: Boolean = true, onClick: () -> Unit) = OnLight {
+    Row(modifier.heightIn(min = 46.dp).clip(ButtonShape).background(if (enabled) color else Track).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 18.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        Text(text, color = if (enabled) Bg else Muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text, color = if (enabled) textOn(color) else Muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-fun QuietButton(text: String, modifier: Modifier = Modifier, color: Color = Color.White, enabled: Boolean = true,
+fun QuietButton(text: String, modifier: Modifier = Modifier, color: Color = Ink, enabled: Boolean = true,
     icon: Ico? = null, onClick: () -> Unit) {
     val tint = if (enabled) color else Muted
-    Row(modifier.heightIn(min = 46.dp).clip(SmallShape).border(1.dp, Line, SmallShape).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
+    Row(modifier.heightIn(min = 46.dp).clip(ButtonShape).quiet().clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { Icon24(icon, null, tint, 18.dp); Spacer(Modifier.width(8.dp)) }
         Text(text, color = tint, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-/** The slate strip that separates groups, as on the in-game phone. */
-@Composable
-fun SectionBar(text: String) = Text(text, Modifier.fillMaxWidth().background(Slate, RoundedCornerShape(6.dp))
-    .padding(horizontal = 12.dp, vertical = 7.dp), color = Color(0xFFD5DAE3), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+/** An outline in the signature look and in print, and a faint fill in the glass template. */
+private fun Modifier.quiet(): Modifier = if (Look.now.glass) background(Ink.copy(alpha = if (Look.now.dark) 0.11f else 0.07f)) else border(1.dp, Line, SmallShape)
 
+/** What separates groups: the slate strip of the in-game phone, or a heading in the template's own style. */
 @Composable
-fun TopBar(title: String, back: () -> Unit, backLabel: String = "Back", subtitle: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
+fun SectionBar(text: String) = when (Look.now.template) {
+    AppTemplate.GTA6 -> Text(text, Modifier.fillMaxWidth().background(Slate, RoundedCornerShape(6.dp)).padding(horizontal = 12.dp, vertical = 7.dp), color = Color(0xFFD5DAE3), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    AppTemplate.LIQUID_GLASS -> Text(text, Modifier.fillMaxWidth().padding(start = 6.dp, top = 12.dp), color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    AppTemplate.SWISS -> Column(Modifier.fillMaxWidth().padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.fillMaxWidth().height(2.dp).background(Ink))
+        Text(text, color = Ink, fontSize = 22.sp, letterSpacing = (-0.5).sp, fontWeight = FontWeight.Bold)
+    }
+    AppTemplate.WARM_PAPER -> Text(text, Modifier.fillMaxWidth().padding(start = 4.dp, top = 12.dp), color = Ink, fontSize = 20.sp, fontFamily = TitleFont, fontWeight = FontWeight.SemiBold)
+}
+
+/** The quiet heading above a group in Settings. */
+@Composable
+fun GroupTitle(text: String) = Text(text.uppercase(), Modifier.fillMaxWidth().padding(start = if (Look.now.template == AppTemplate.SWISS) 0.dp else 14.dp, top = 14.dp, bottom = 1.dp), color = Muted, fontSize = 12.sp, letterSpacing = 0.9.sp,
+    fontWeight = if (Look.now.template == AppTemplate.SWISS) FontWeight.Bold else FontWeight.Medium)
+
+/** `root` is for the screens of the bar at the bottom. Where that bar is there, they don't need a way back. */
+@Composable
+fun TopBar(title: String, back: () -> Unit, backLabel: String = "Back", subtitle: String? = null, root: Boolean = false, actions: (@Composable RowScope.() -> Unit)? = null) {
+    val glass = Look.now.glass
+    val big = root && LocalDocked.current
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconBtn(Ico.Left, backLabel, onClick = back)
-        Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = if (title.length > 20) 16.sp else 19.sp, lineHeight = if (title.length > 20) 20.sp else 24.sp,
-                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) Text(subtitle, color = Muted, fontSize = 13.sp, maxLines = 1)
+        if (!big) LoneBtn(Ico.Left, backLabel, onClick = back)
+        Column(Modifier.weight(1f).padding(start = if (big) 4.dp else if (glass) 12.dp else 0.dp, end = if (glass) 8.dp else 0.dp)) {
+            val size = if (big) 28 else if (title.length > 20) 16 else if (glass) 20 else 19
+            Text(title, color = Ink, fontSize = size.sp, lineHeight = (size * 1.26f).sp, fontFamily = TitleFont, letterSpacing = if (big && !Look.now.signature) (-0.4).sp else TextUnit.Unspecified,
+                fontWeight = Heavy, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) Text(subtitle, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        actions()
+        if (actions != null) BarActions(actions)
     }
 }
 
-/** White-on-black segmented control. */
+/** Segmented control, white on black in the signature look. In the glass template it's a capsule with a plate on it, like the bar at the bottom. */
 @Composable
-fun Segments(options: List<String>, selected: Int, modifier: Modifier = Modifier, compact: Boolean = false, pick: (Int) -> Unit) {
-    Row(modifier.fillMaxWidth().clip(SmallShape).background(CardBg).border(1.dp, Line, SmallShape).padding(3.dp)) {
+fun Segments(options: List<String>, selected: Int, modifier: Modifier = Modifier, compact: Boolean = false, enabled: Boolean = true, pick: (Int) -> Unit) {
+    val glass = Look.now.glass
+    val inBar = floats()
+    val inner = if (glass) Pill else RoundedCornerShape((smallRadius - 2.dp).coerceAtLeast(6.dp))
+    Row(modifier.fillMaxWidth().then(if (!glass) Modifier.clip(SmallShape).background(FieldBg).border(1.dp, Line, SmallShape) else if (inBar) Modifier.chrome(Pill) else Modifier.clip(Pill).background(Ink.copy(alpha = 0.07f))).padding(3.dp)) {
         options.forEachIndexed { i, label ->
             val on = i == selected
-            Text(label, Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (on) Color.White else Color.Transparent)
-                .semantics { this.selected = on }.clickable(role = Role.Tab) { pick(i) }.padding(vertical = if (compact) 7.dp else 10.dp),
-                color = if (on) Bg else Muted, fontSize = 14.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 1)
+            val fill = if (!enabled) Track else if (glass && inBar) Ink.copy(alpha = if (Look.now.dark) 0.18f else 0.11f) else Pick
+            Text(label, Modifier.weight(1f).clip(inner).background(if (on) fill else Color.Transparent)
+                .semantics { this.selected = on }.clickable(enabled, role = Role.Tab) { pick(i) }.padding(vertical = if (compact) 7.dp else 10.dp),
+                color = if (on) (if (glass && enabled) Ink else textOn(fill)) else if (enabled) Muted else Faint, fontSize = 14.sp, fontWeight = if (glass && on) FontWeight.SemiBold else FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 1)
         }
     }
 }
@@ -316,9 +403,9 @@ fun Entry(value: String, change: (String) -> Unit, label: String?, modifier: Mod
     OutlinedTextField(value = value, onValueChange = change, modifier = modifier, singleLine = singleLine, shape = SmallShape,
         label = label?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } }, placeholder = placeholder?.let { { Text(it, color = Muted) } },
         visualTransformation = transformation, keyboardOptions = KeyboardOptions(keyboardType = keyboard),
-        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.White, unfocusedBorderColor = Track,
-            focusedLabelColor = Color.White, unfocusedLabelColor = Muted, cursorColor = Pink,
-            focusedContainerColor = CardBg, unfocusedContainerColor = CardBg))
+        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Focus, unfocusedBorderColor = Track, focusedTextColor = Ink, unfocusedTextColor = Ink,
+            focusedLabelColor = Focus, unfocusedLabelColor = Muted, cursorColor = Accent,
+            focusedContainerColor = FieldBg, unfocusedContainerColor = FieldBg))
 }
 
 /** Tappable field that opens a menu. */
@@ -326,9 +413,9 @@ fun Entry(value: String, change: (String) -> Unit, label: String?, modifier: Mod
 fun Picker(options: List<String>, selected: Int, modifier: Modifier = Modifier, pick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
-        Row(Modifier.fillMaxWidth().clip(SmallShape).background(CardBg).border(1.dp, if (open) Color.White else Line, SmallShape)
+        Row(Modifier.fillMaxWidth().clip(SmallShape).background(FieldBg).border(1.dp, if (open) Focus else Line, SmallShape)
             .clickable(role = Role.DropdownList) { open = true }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(options.getOrElse(selected) { "" }, Modifier.weight(1f), color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(options.getOrElse(selected) { "" }, Modifier.weight(1f), color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Icon24(Ico.Down, null, Muted, 20.dp)
         }
         Menu(open, { open = false }) {
@@ -338,14 +425,15 @@ fun Picker(options: List<String>, selected: Int, modifier: Modifier = Modifier, 
 }
 
 @Composable
-fun Menu(open: Boolean, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
-    DropdownMenu(expanded = open, onDismissRequest = close, shape = SmallShape, containerColor = Raised, tonalElevation = 0.dp,
-        border = androidx.compose.foundation.BorderStroke(1.dp, Line), content = content)
+fun Menu(open: Boolean, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Look.now.glass.let { glass ->
+    DropdownMenu(expanded = open, onDismissRequest = close, modifier = if (glass) Modifier.menuGlass() else Modifier, shape = SmallShape, containerColor = if (glass) Color.Transparent else Raised, tonalElevation = 0.dp,
+        shadowElevation = if (glass) 0.dp else MenuDefaults.ShadowElevation, border = if (glass) null else androidx.compose.foundation.BorderStroke(1.dp, Line), content = content)
+}
 
 @Composable
-fun MenuItem(label: String, selected: Boolean = false, color: Color = Color.White, action: () -> Unit) =
-    Text(label, Modifier.fillMaxWidth().widthIn(min = 112.dp, max = 280.dp).padding(horizontal = 6.dp, vertical = 1.dp).clip(SmallShape).background(if (selected) Color.White else Color.Transparent)
-        .clickable(role = Role.Button, onClick = action).padding(horizontal = 12.dp, vertical = 13.dp), color = if (selected) Bg else color, fontSize = 16.sp,
+fun MenuItem(label: String, selected: Boolean = false, color: Color = Ink, action: () -> Unit) =
+    Text(label, Modifier.fillMaxWidth().widthIn(min = 112.dp, max = 280.dp).padding(horizontal = 6.dp, vertical = 1.dp).clip(SmallShape).background(if (selected) Pick else Color.Transparent)
+        .clickable(role = Role.Button, onClick = action).padding(horizontal = 12.dp, vertical = 13.dp), color = if (selected) textOn(Pick) else color, fontSize = 16.sp,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
 
 /** Lets a tap through unless the same thing was tapped a moment ago, so a double tap logs, saves or deletes once. */
@@ -355,10 +443,17 @@ class TapGuard(private val ms: Long = 700, private val now: () -> Long = System:
     fun pass(what: Any): Boolean = (what != last || now() - at >= ms).also { if (it) { last = what; at = now() } }
 }
 
-/** Set by the food screens, whose dialogs are glass like the cards behind them. */
-val LocalGlass = staticCompositionLocalOf { false }
+/**
+ * For a field whose number can also change from elsewhere, such as by scaling. Tells its own keystrokes, which come back a moment later, from a
+ * change it has to follow. Without that, typing quickly could put an earlier number back.
+ */
+class Echo {
+    private val typed = HashSet<Double>()
+    fun type(x: Double) { typed += x }
+    fun isNew(x: Double): Boolean = if (x in typed) false else { typed.clear(); typed += x; true }
+}
 
-/** The app's one dialog style: title, white rule, scrolling content, and buttons split across the bottom. */
+/** The app's one dialog style: title, rule, scrolling content, and buttons split across the bottom. */
 @Composable
 fun Panel(title: String, close: () -> Unit, buttons: List<Pair<String, (() -> Unit)?>> = listOf("Close" to close),
     content: @Composable ColumnScope.() -> Unit) {
@@ -366,14 +461,17 @@ fun Panel(title: String, close: () -> Unit, buttons: List<Pair<String, (() -> Un
     val bars = LocalScreenBars.current
     val tallest = (LocalConfiguration.current.screenHeightDp * 0.84f).dp
     Dialog(close, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        val dim = if (Look.now.glass) (if (Look.now.dark) 0.45f else 0.18f) else if (Look.now.dark) 0.6f else 0.42f
+        SideEffect { window?.setDimAmount(dim) }
         Box(Modifier.fillMaxSize().pointerInput(close) { detectTapGestures { close() } }.windowInsetsPadding(WindowInsets.systemBars.union(bars)).imePadding()
             .padding(horizontal = 24.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
         // Taps on the panel itself stay here
-        Column(Modifier.widthIn(max = 460.dp).fillMaxWidth().heightIn(max = tallest).pointerInput(Unit) { detectTapGestures { } }.then(if (LocalGlass.current) Modifier.glassPanel() else Modifier.clip(CardShape).background(Raised).border(1.dp, Line, CardShape))) {
-            Text(title, Modifier.padding(horizontal = 18.dp, vertical = 16.dp), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Box(Modifier.fillMaxWidth().height(2.dp).background(Color.White))
+        Column(Modifier.widthIn(max = 460.dp).fillMaxWidth().heightIn(max = tallest).pointerInput(Unit) { detectTapGestures { } }.panel()) {
+            Text(title, Modifier.padding(horizontal = 18.dp, vertical = 16.dp), color = Ink, fontSize = 20.sp, fontFamily = TitleFont, fontWeight = Heavy)
+            if (Look.now.signature || Look.now.template == AppTemplate.SWISS) Box(Modifier.fillMaxWidth().height(2.dp).background(Ink)) else Rule()
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+                verticalArrangement = Arrangement.spacedBy(12.dp)) { OnPanel { content() } }
             if (buttons.isNotEmpty()) {
                 Rule()
                 Row(Modifier.height(IntrinsicSize.Min)) {
@@ -381,7 +479,7 @@ fun Panel(title: String, close: () -> Unit, buttons: List<Pair<String, (() -> Un
                     buttons.forEachIndexed { i, (label, action) ->
                         if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(Line))
                         Text(label, Modifier.weight(1f).padding(4.dp).clip(SmallShape).clickable(enabled = action != null) { if (taps.pass(label)) action?.invoke() }.padding(vertical = 13.dp, horizontal = 4.dp),
-                            color = if (action == null) Color(0xFF6A6A75) else Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                            color = if (action == null) Faint else if (Look.now.signature) Ink else Accent, fontSize = 16.sp, fontWeight = FontWeight.Medium,
                             textAlign = TextAlign.Center, maxLines = 1)
                     }
                 }
@@ -392,14 +490,14 @@ fun Panel(title: String, close: () -> Unit, buttons: List<Pair<String, (() -> Un
 }
 
 @Composable
-fun Rule() = Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+fun Rule() = Box(Modifier.fillMaxWidth().height(1.dp).background(if (Look.now.glass) Ink.copy(alpha = 0.08f) else Line))
 
 /** A row inside a panel that does something when tapped. */
 @Composable
-fun ActionRow(icon: Ico, label: String, color: Color = Color.White, action: () -> Unit) {
+fun ActionRow(icon: Ico, label: String, color: Color = Ink, action: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(SmallShape).clickable(onClick = action).padding(vertical = 12.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Icon24(icon, null, if (color == Color.White) Pink else color)
+        Icon24(icon, null, if (color == Ink) Accent else color)
         Text(label, Modifier.padding(start = 16.dp), color = color, fontSize = 17.sp)
     }
 }
@@ -411,7 +509,7 @@ fun CheckRow(label: String, on: Boolean, detail: String? = null, change: (Boolea
         verticalAlignment = Alignment.CenterVertically) {
         Tick(on)
         Column(Modifier.padding(start = 12.dp)) {
-            Text(label, color = Color.White, fontSize = 16.sp)
+            Text(label, color = Ink, fontSize = 16.sp)
             if (detail != null) Text(detail, color = Muted, fontSize = 13.sp)
         }
     }
@@ -422,19 +520,19 @@ fun CheckRow(label: String, on: Boolean, detail: String? = null, change: (Boolea
 fun ToggleRow(label: String, detail: String, on: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clip(SmallShape).clickable(enabled = enabled, role = Role.Switch) { change(!on) }, verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 14.dp)) {
-            Text(label, color = if (enabled) Color.White else Muted, fontSize = 16.sp)
+            Text(label, color = if (enabled) Ink else Muted, fontSize = 16.sp)
             Text(detail, color = Muted, fontSize = 13.sp)
         }
-        Switch(checked = on, onCheckedChange = change, enabled = enabled, colors = SwitchDefaults.colors(checkedThumbColor = Bg, checkedTrackColor = Color.White,
-            uncheckedThumbColor = Muted, uncheckedTrackColor = Bg, uncheckedBorderColor = Track, disabledUncheckedThumbColor = Track, disabledUncheckedTrackColor = Bg, disabledUncheckedBorderColor = Track))
+        Switch(checked = on, onCheckedChange = change, enabled = enabled, colors = SwitchDefaults.colors(checkedThumbColor = textOn(Toggle), checkedTrackColor = Toggle, checkedBorderColor = Toggle,
+            uncheckedThumbColor = Muted, uncheckedTrackColor = Well, uncheckedBorderColor = Track, disabledUncheckedThumbColor = Track, disabledUncheckedTrackColor = Well, disabledUncheckedBorderColor = Track))
     }
 }
 
 @Composable
 fun Tick(on: Boolean, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(5.dp)
-    Box(modifier.size(24.dp).clip(shape).background(if (on) Color.White else Color.Transparent).border(1.5.dp, if (on) Color.White else Color(0xFF6A6A75), shape),
-        contentAlignment = Alignment.Center) { if (on) Icon24(Ico.Check, null, Bg, 18.dp) }
+    Box(modifier.size(24.dp).clip(shape).background(if (on) Toggle else Color.Transparent).border(1.5.dp, if (on) Toggle else Faint, shape),
+        contentAlignment = Alignment.Center) { if (on) Icon24(Ico.Check, null, textOn(Toggle), 18.dp) }
 }
 
 /** Minus, value, plus: the FitNotes number control. */
@@ -445,10 +543,10 @@ fun Stepper(label: String, value: String, change: (String) -> Unit, keyboard: Ke
         Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StepKey("−", "Less") { step(false) }
             OutlinedTextField(value = value, onValueChange = change, modifier = Modifier.weight(1f), singleLine = true, shape = SmallShape,
-                textStyle = TextStyle(color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
+                textStyle = TextStyle(color = Ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
                 keyboardOptions = KeyboardOptions(keyboardType = keyboard),
-                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.White, unfocusedBorderColor = Track, cursorColor = Pink,
-                    focusedContainerColor = Bg, unfocusedContainerColor = Bg))
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Focus, unfocusedBorderColor = Track, cursorColor = Accent,
+                    focusedContainerColor = Well, unfocusedContainerColor = Well))
             StepKey("+", "More") { step(true) }
         }
     }
@@ -457,28 +555,27 @@ fun Stepper(label: String, value: String, change: (String) -> Unit, keyboard: Ke
 @Composable
 private fun StepKey(sign: String, label: String, onClick: () -> Unit) {
     Box(Modifier.size(56.dp).clip(SmallShape).background(Track).clickable(onClickLabel = label, onClick = onClick), contentAlignment = Alignment.Center) {
-        Text(sign, color = Color.White, fontSize = 26.sp)
+        Text(sign, color = Ink, fontSize = 26.sp)
     }
 }
 
 @Composable
 fun Bar(fraction: Float, color: Color, modifier: Modifier = Modifier.fillMaxWidth().height(10.dp), track: Color = Track) {
     Box(modifier.clip(CircleShape).background(track)) {
-        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().background(color, CircleShape))
+        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().background(fillOf(color), CircleShape))
     }
 }
 
 /** Label on the left, value on the right. */
 @Composable
-fun Fact(label: String, value: String, color: Color = Color.White) {
+fun Fact(label: String, value: String, color: Color = Ink) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(label, Modifier.weight(1f), color = Muted, fontSize = 14.sp)
         Text(value, color = color, fontSize = 14.sp, textAlign = TextAlign.End)
     }
 }
 
-private val supersetColors = listOf(Teal, Gold, Violet, Blue, Orange)
-fun supersetColor(group: Int) = supersetColors[(group - 1).mod(supersetColors.size)]
+fun supersetColor(group: Int) = Look.now.hues.let { listOf(it.teal, it.gold, it.violet, it.blue, it.orange) }.let { it[(group - 1).mod(it.size)] }
 fun supersetLetter(group: Int) = ('A' + (group - 1).mod(26)).toString()
 
 @Composable

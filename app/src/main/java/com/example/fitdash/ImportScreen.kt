@@ -15,7 +15,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,9 +47,8 @@ fun ImportScreen(back: () -> Unit) {
     var undoing by remember { mutableStateOf<ImportRun?>(null) }
     // Goes up after each import, so previews are worked out again
     var saved by remember { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize().glassBackdrop().systemBarsPadding().imePadding().padding(horizontal = 14.dp)) {
-        TopBar("Import Data", back, "Back to settings", "Nothing is saved until you tap Import")
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Page({ TopBar("Import Data", back, "Back to settings", "Nothing is saved until you tap Import") }) {
+        Column(Modifier.weight(1f).pageScroll().padding(top = 6.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             HistoryImport(saved) { saved++ }
             FileImport(saved) { saved++ }
             Section("New Meal from an AI") {
@@ -61,7 +59,7 @@ fun ImportScreen(back: () -> Unit) {
                 runs.forEach { r ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(r.label, color = Color.White, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(r.label, color = Ink, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text("${r.summary}, ${Instant.ofEpochMilli(r.at).atZone(ZoneId.systemDefault()).format(shortDay)}", color = Muted, fontSize = 13.sp)
                         }
                         QuietButton("Undo", color = Red) { undoing = r }
@@ -78,8 +76,8 @@ fun ImportScreen(back: () -> Unit) {
 }
 
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth().glassCard().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth().card().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Text(title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
     content()
 }
 
@@ -220,7 +218,7 @@ private fun ColumnScope.TableImport(t: Table, have: Existing, save: suspend (Imp
     Text(t.name, color = Pink, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
     Segments(ImportKind.entries.map { it.label }, kind.ordinal, compact = true) { i -> kind = ImportKind.entries[i]; columns = mapColumns(t.head, kind); showing = missingColumns(kind, columns) != null }
     Row(Modifier.fillMaxWidth().clip(SmallShape).clickable(onClickLabel = if (showing) "Hide columns" else "Show columns") { showing = !showing }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Columns", Modifier.weight(1f), color = Color.White, fontSize = 15.sp)
+        Text("Columns", Modifier.weight(1f), color = Ink, fontSize = 15.sp)
         Text("${columns.size} matched", color = Muted, fontSize = 13.sp)
         Icon24(if (showing) Ico.Up else Ico.Down, null, Muted, 18.dp)
     }
@@ -263,7 +261,7 @@ private fun ColumnScope.PlanPreview(p: ImportPlan, addToTaken: Boolean, setTaken
     p.skipped.forEach { (why, n) -> Text("%,d skipped, $why".format(n), color = if (why == TAKEN) Gold else Muted, fontSize = 13.sp) }
     val examples = p.foods.takeLast(3).map { "${day(it.date)}, ${it.meal}: ${it.name}, ${"%,.0f".format(it.kcal)} kcal" } + p.sets.takeLast(3).map { "${day(it.date)}: ${it.exercise}, ${fmt(it.weight)} lbs × ${it.reps}" } +
         p.activities.takeLast(3).map { "${day(it.date)}: ${it.name}, ${hm(it.minutes)}" } + p.weights.takeLast(3).map { "${day(it.date)}: " + listOfNotNull(it.weight?.let { w -> "${fmt(w)} lbs" }, it.fat?.let { f -> "${fmt(f)}% body fat" }).joinToString(", ") }
-    if (examples.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { examples.forEach { Text(it, color = Color.White, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) } }
+    if (examples.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { examples.forEach { Text(it, color = Ink, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) } }
     if (addToTaken || TAKEN in p.skipped) CheckRow("Also add to days that already have food", addToTaken, "Only if those days are missing meals. The same meal from two apps would count twice.", setTaken)
     if (hint != null) Text(hint, color = Muted, fontSize = 13.sp)
     MainButton(if (saving) "Importing…" else if (p.size == 0) "Nothing New to Import" else "Import ${p.summary}", Modifier.fillMaxWidth(), enabled = p.size > 0 && !saving) {

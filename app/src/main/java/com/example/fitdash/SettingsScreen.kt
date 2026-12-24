@@ -1,175 +1,335 @@
 package com.example.fitdash
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.health.connect.client.PermissionController
 import kotlinx.coroutines.launch
 
-/** Everything here saves as it is changed. `changed` tells the rest of the app to re-read the settings. */
+/** The main list, and what its rows open. */
+enum class SettingsPage(val title: String) {
+    MAIN("Settings"),
+    PROFILE("Profile"), GOALS("Calories & Macros"), WEIGHT("Target Weight"), BODY("Body Profile & DEXA"), STRENGTH("Strength Level"),
+    ACTIVITY("Daily & Weekly Goals"), ACTIVE_DAY("Active Day"), SLEEP("Sleep & Bedtime"), WORKOUT("Workout Defaults"), PORTIONS("Portion References"),
+    AI("AI Provider"), NO_KEY("Without an API Key"), FOODS("Food Databases"),
+    HEALTH("Health Connect"), SHORTCUTS("App Shortcuts"), WIDGETS("Home Screen Widgets"), BACKUP("Backup & Export")
+}
+
+/** Everything here saves as it is changed. `changed` tells the rest of the app to re-read the settings. `start` is the page to open on, and back leaves from there. */
 @Composable
-fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: Me, t: Targets, resumes: Int, changed: () -> Unit, openImport: () -> Unit, openSetup: () -> Unit, back: () -> Unit) {
+fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: Me, t: Targets, resumes: Int, start: SettingsPage, changed: () -> Unit, openImport: () -> Unit, openSetup: () -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var page by rememberSaveable { mutableStateOf(start) }
     var secretEdits by remember { mutableIntStateOf(0) }
     var restored by remember { mutableIntStateOf(0) }
-    val p = prefs(context)
-    Column(Modifier.fillMaxSize().background(Bg).systemBarsPadding().imePadding().padding(horizontal = 14.dp)) {
-        TopBar("Settings", back, "Back to dashboard", "Changes save as you make them")
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // Kept here, so the list is where you left it when you come back from a page
+    val scroll = rememberScrollState()
+    var granted by remember { mutableStateOf<Set<String>?>(null) }
+    LaunchedEffect(resumes) { granted = runCatching { Health.granted(context) }.getOrDefault(emptySet()) }
+    val connect = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted = it; changed() }
+    fun up() { if (page == start) back() else page = SettingsPage.MAIN }
+    if (page != SettingsPage.MAIN) BackHandler { up() }
+    val secretsChanged = { secretEdits++; changed() }
 
-            SectionBar("Profile")
-            Group {
-                var name by remember(restored) { mutableStateOf(displayName(context)) }
-                val photo = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
-                    if (uri != null) scope.launch {
-                        try { Photo.save(context, uri) } catch (e: Exception) { toast(context, "That photo couldn't be used") }
+    if (page == SettingsPage.MAIN) Page({ TopBar("Settings", back, "Back to dashboard") }, main = true) {
+        Column(Modifier.weight(1f).pageScroll(scroll).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            MainSettings(sets, me, t, resumes, restored + secretEdits, granted, { connect.launch(it) }, { page = it }, changed, openImport, openSetup)
+        }
+    } else key(page) {
+        Page({ TopBar(page.title, { up() }) }) {
+            Column(Modifier.weight(1f).pageScroll().padding(top = 4.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when (page) {
+                    SettingsPage.MAIN -> {}
+                    SettingsPage.PROFILE -> Group { ProfileSettings(restored, changed) }
+                    SettingsPage.GOALS -> {
+                        Group {
+                            TwoSettings("kcal", "Daily calories", "1700", changed, "protein", "Protein (g)", "${t.protein} auto")
+                            TwoSettings("carbs", "Carbs (g)", "${t.carbs} auto", changed, "fat", "Fat (g)", "${t.fat} auto")
+                            Text("Blank macros are split from your calories.", color = Muted, fontSize = 13.sp)
+                        }
+                        Group { MacroPick() }
                     }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Avatar(name, 64.dp)
-                    val hasPhoto = remember(Photo.version) { Photo.file(context).exists() }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        QuietButton(if (hasPhoto) "Change photo" else "Choose photo", Modifier.fillMaxWidth()) { photo.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
-                        if (hasPhoto) QuietButton("Remove photo", Modifier.fillMaxWidth(), Muted) { Photo.remove(context) }
+                    SettingsPage.WEIGHT -> Group {
+                        TwoSettings("goal_weight", "Goal weight (lbs)", "None", changed, "goal_fat", "Goal body fat (%)", "None")
+                        Rule()
+                        TwoSettings("pace_low", "Slowest cut (lb/wk)", "0.5", changed, "pace_high", "Fastest cut (lb/wk)", "1")
+                        Help("How the pace is used", "The Week check-in compares your two-week weight trend with this band before it says to raise, hold or lower calories. A recomp aims to stay level, and a lean bulk for +0.25 to +0.5 lb a week.")
+                        Rule()
+                        Setting("bw", "Bodyweight (lbs)", "170", Modifier.fillMaxWidth(), changed)
+                        Text("Only used until you log a weigh-in.", color = Muted, fontSize = 13.sp)
                     }
+                    SettingsPage.BODY -> { Group { ProfileFields(dao, me.profile) }; DexaCard(dao, me, raw); Calibration(me, raw, t, changed) }
+                    SettingsPage.STRENGTH -> Group { StrengthSettings(dao, sets, me, t) }
+                    SettingsPage.ACTIVITY -> Group {
+                        TwoSettings("steps", "Daily steps", "6500", changed, "gym", "Workouts per week", "4")
+                        TwoSettings("sleep", "Sleep goal (hours)", "8", changed, null, "", "")
+                    }
+                    SettingsPage.ACTIVE_DAY -> Group { ActiveDaySettings(t, changed) }
+                    SettingsPage.SLEEP -> Group { BedtimeSettings(t, changed) }
+                    SettingsPage.WORKOUT -> Group {
+                        TwoSettings("inc", "Weight step (lbs)", "5", changed, "rest", "Rest timer (sec)", "90")
+                        Text("Any exercise can have its own under its info button.", color = Muted, fontSize = 13.sp)
+                        NotificationNote()
+                        Rule()
+                        Help("If the timer stops in the background", "Some phones close apps to save power, even while a timer runs. On HONOR and Huawei, open Settings, Apps, App launch, find FitDash, turn off automatic management and allow all three switches. On Samsung, set Battery to Unrestricted in the app's settings. On Xiaomi, allow Autostart.")
+                        QuietButton("Open App Settings", Modifier.fillMaxWidth()) { openAppSettings(context) }
+                    }
+                    SettingsPage.PORTIONS -> Group { PortionSettings(restored) }
+                    SettingsPage.AI -> {
+                        Text("One setup for the coach, meals, food estimates and exercise names.", Modifier.padding(horizontal = 4.dp), color = Muted, fontSize = 14.sp)
+                        Group { AiProviderSettings(secretEdits, secretsChanged) }
+                        Group {
+                            Help("What gets sent", "Analyze sends your workouts, activities, steps, sleep, the foods you logged today, nutrition, body profile and DEXA results. A meal estimate sends its photo without the location, its weights and your note. " +
+                                "When an exercise isn't recognized, its name is sent once with your other exercise names.\n\nYour name, your profile photo and your keys never go along. Keys are encrypted and stay on this phone.")
+                        }
+                    }
+                    SettingsPage.NO_KEY -> { NoKeyCard("1. Copy", "Coach: open AI Coach on the dashboard and tap Copy prompt.\nMeals: in the Food Diary, tap Paste AI Log, then Copy Prompt."); NoKeyCard("2. Ask", "Paste it into any AI app, such as Gemini or ChatGPT. For a meal, add the photo."); NoKeyCard("3. Paste", "Copy the whole answer and paste it into Paste AI Log. FitDash reads the numbers out of it, and you check them before anything is saved.") }
+                    SettingsPage.FOODS -> Group { FoodSourceSettings(remember(secretEdits) { AiSetup.first(context) != null }, secretsChanged) }
+                    SettingsPage.HEALTH -> Group { Connections(granted, { connect.launch(it) }, changed, back) }
+                    SettingsPage.SHORTCUTS -> AppLaunchers()
+                    SettingsPage.WIDGETS -> Group { WidgetSettings(resumes) }
+                    SettingsPage.BACKUP -> Group { BackupSettings(dao, sets) { restored++; changed() } }
                 }
-                Entry(name, { name = it.take(40); saveDisplayName(context, name); changed() }, "Display Name", placeholder = "Your name (optional)")
-                Text("Without a name, the dashboard greets you by the time of day. Your photo is copied into the app. Both stay on this phone.", color = Muted, fontSize = 13.sp)
-            }
-
-            SectionBar("Body Profile & DEXA Baseline")
-            Group {
-                ProfileFields(dao, me.profile)
-                TwoSettings("goal_weight", "Goal weight (lbs)", "None", changed, "goal_fat", "Goal body fat (%)", "None")
-                TwoSettings("pace_low", "Slowest cut (lb/wk)", "0.5", changed, "pace_high", "Fastest cut (lb/wk)", "1")
-                Text("The Week check-in compares your two-week weight trend with this band before it says to raise, hold or lower calories. A recomp aims to stay level, and a lean bulk for +0.25 to +0.5 lb/wk.", color = Muted, fontSize = 13.sp)
-            }
-            DexaCard(dao, me, raw)
-            Calibration(me, raw, t, changed)
-
-            SectionBar("Strength Level")
-            Group {
-                var standards by remember { mutableStateOf(false) }
-                var mapping by remember { mutableStateOf(false) }
-                val s = remember(sets, t, me) { strength(sets, t.bw, saved = me.mapping, female = me.female) }
-                Text(if (s.ranked) "${s.rank}, level ${s.level} of $topTier. ${s.basis}." else "No level yet. Log a core lift to get one.", color = Color.White, fontSize = 15.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QuietButton("Standards", Modifier.weight(1f), icon = Ico.Trophy) { standards = true }
-                    QuietButton("Mapping", Modifier.weight(1f), icon = Ico.Link) { mapping = true }
-                }
-                if (standards) StandardsPanel(dao, sets, s, me) { standards = false }
-                if (mapping) MappingPanel(dao, sets, me.mapping) { mapping = false }
-            }
-
-            SectionBar("Targets & Macros")
-            Group {
-                TwoSettings("gym", "Workouts per week", "4", changed, "steps", "Daily steps", "6500")
-                TwoSettings("sleep", "Sleep goal (hours)", "8", changed, "kcal", "Daily calories", "1700")
-                TwoSettings("protein", "Protein (g)", "${t.protein} auto", changed, "carbs", "Carbs (g)", "${t.carbs} auto")
-                TwoSettings("fat", "Fat (g)", "${t.fat} auto", changed, "bw", "Bodyweight (lbs)", "170")
-                Text("Food you log in FitDash counts first, and days without any use Health Connect. " +
-                    "Blank macros are split from your calories. Bodyweight is only used until you log a weigh-in.", color = Muted, fontSize = 13.sp)
-                Rule()
-                TwoSettings("inc", "Weight step (lbs)", "5", changed, "rest", "Rest timer (sec)", "90")
-                Text("These are the workout defaults. Any exercise can have its own under its info button.", color = Muted, fontSize = 13.sp)
-            }
-
-            SectionBar("Steps & Pace")
-            Group { StepPaceSettings(t, changed) }
-
-            SectionBar("Sleep & Bedtime")
-            Group { BedtimeSettings(t, changed) }
-
-            SectionBar("Connected Apps & Launchers")
-            Group { Connections(resumes, changed, back) }
-            AppLaunchers()
-
-            SectionBar("Home Screen Widgets")
-            Group { WidgetSettings(resumes) }
-
-
-            SectionBar("AI Coach")
-            Group {
-                KeyEntry("gemini", "Gemini API key (optional)", secretEdits) { secretEdits++; changed() }
-                Text("Get a free key at aistudio.google.com. It stays on this phone. Tapping Analyze sends a summary of your " +
-                    "workouts, activities, steps, sleep, the foods you logged today, nutrition, body profile and DEXA results to Google. When a new exercise isn't recognized, its name is sent once with your other exercise names, to match and clean it up. Google may use free-tier content to improve its products.", color = Muted, fontSize = 13.sp)
-            }
-
-            SectionBar("Meal AI Provider")
-            Group { MealAiSettings(secretEdits) { secretEdits++; changed() } }
-
-            SectionBar("Portion References")
-            Group { PortionSettings(restored) }
-
-            SectionBar("API Keys & Food Sources")
-            Group { FoodSourceSettings(remember(secretEdits) { MealAi.first(context) != null }) { secretEdits++; changed() } }
-
-            SectionBar("Updates & Setup")
-            Group {
-                UpdateSettings()
-                Rule()
-                QuietButton("Re-run Setup Guide", Modifier.fillMaxWidth(), onClick = openSetup)
-                Text("Goes through your profile, targets and connections again. What you've already set stays unless you change it.", color = Muted, fontSize = 13.sp)
-            }
-
-            SectionBar("Backup / CSV")
-            Group {
-                var confirming by remember { mutableStateOf(false) }
-                val importCsv = rememberCsvImport(dao)
-                val exportCsv = rememberCsvExport(sets)
-                val backup = rememberSaveFile("application/json", "FitDash_Backup.json", "Backup saved") { writeBackup(context) }
-                val restore = rememberOpen { text -> restoreBackup(context, text).also { restored++; changed() } }
-                Text("Full backup", color = Color.White, fontSize = 16.sp)
-                Text("Workouts, routines, exercise notes, food diary, recipes, imported activities, weigh-ins, DEXA scans, your profile, portion references and settings. Your API keys and photos aren't included.", color = Muted, fontSize = 13.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MainButton("Back up", Modifier.weight(1f), onClick = backup)
-                    QuietButton("Restore", Modifier.weight(1f)) { confirming = true }
-                }
-                Rule()
-                Text("Import from other apps", color = Color.White, fontSize = 16.sp)
-                Text("Meals, workouts and weight from Health Connect's history, or from a CSV, JSON or zip file such as MyFitnessPal's export.", color = Muted, fontSize = 13.sp)
-                MainButton("Import Data", Modifier.fillMaxWidth(), onClick = openImport)
-                Rule()
-                Text("FitNotes CSV", color = Color.White, fontSize = 16.sp)
-                Text("Finished sets only. Importing skips sets you already have.", color = Muted, fontSize = 13.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QuietButton("Import", Modifier.weight(1f), onClick = importCsv)
-                    QuietButton("Export", Modifier.weight(1f), onClick = exportCsv)
-                }
-                if (confirming) ConfirmPanel("Restore a backup?", "This replaces every workout, routine, food, recipe, weigh-in, scan and setting in the app with what's in the file.", "Choose file",
-                    { confirming = false }, restore)
             }
         }
     }
 }
 
+/** The list itself: six groups of rows, each with what it's set to. `edits` goes up when keys or a backup changed something the rows show. */
+@Composable
+private fun MainSettings(sets: List<SetEntry>, me: Me, t: Targets, resumes: Int, edits: Int, granted: Set<String>?, ask: (Set<String>) -> Unit, open: (SettingsPage) -> Unit, changed: () -> Unit, openImport: () -> Unit, openSetup: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val p = prefs(context)
+    val name = remember(edits, resumes) { displayName(context) }
+
+    GroupTitle("Profile & Goals")
+    Rows(
+        { SettingRow(name.ifEmpty { "Add your name" }, detail = "Display name and photo", icon = { Avatar(name, 44.dp) }) { open(SettingsPage.PROFILE) } },
+        { SettingRow("Calories & Macros", "%,d kcal".format(t.kcal)) { open(SettingsPage.GOALS) } },
+        { SettingRow("Target Weight", t.goalWeight?.let { "${fmt(it)} lbs" } ?: "Not set") { open(SettingsPage.WEIGHT) } },
+        { SettingRow("Body Profile & DEXA", listOfNotNull(me.profile.height?.let { "${(it / 12).toInt()}'${fmt(Math.round((it % 12) * 10) / 10.0)}\"" }, me.profile.sex).joinToString(", ").ifEmpty { "Not set" }) { open(SettingsPage.BODY) } },
+        { val s = remember(sets, t, me) { strength(sets, t.bw, saved = me.mapping, female = me.female) }; SettingRow("Strength Level", if (s.ranked) "${s.level} of $topTier" else "Not yet") { open(SettingsPage.STRENGTH) } },
+        {
+            val store = remember { lookStore(context) }
+            val mode by store.macroMode.collectAsState(MacroMode.GOAL)
+            var picking by remember { mutableStateOf(false) }
+            Box {
+                SettingRow("Macro Display", mode.label) { picking = true }
+                Box(Modifier.align(Alignment.BottomEnd)) { Menu(picking, { picking = false }) { MacroMode.entries.forEach { m -> MenuItem(m.label, m == mode) { picking = false; scope.launch { store.setMacroMode(m) } } } } }
+            }
+        }
+    )
+
+    GroupTitle("Appearance")
+    Rows({ Box(Modifier.padding(16.dp)) { AppearancePicker() } }, { SettingRow("Home Screen Widgets") { open(SettingsPage.WIDGETS) } })
+
+    GroupTitle("Tracking & Pacing")
+    Rows(
+        { SettingRow("Daily & Weekly Goals", "%,d steps, ${t.gym} workouts".format(t.steps)) { open(SettingsPage.ACTIVITY) } },
+        { SettingRow("Active Day", "${clock(t.activeDay.from)} to ${clock(t.activeDay.to)}") { open(SettingsPage.ACTIVE_DAY) } },
+        { SettingSwitch("Smart Pace Warnings", "No alarm once the day is nearly over", t.smartPace) { p.edit().putBoolean("smart_pace", it).apply(); changed() } },
+        { SettingRow("Sleep & Bedtime", t.bedTarget?.let { clock(it) } ?: "${hm(t.sleepMin)} goal") { open(SettingsPage.SLEEP) } },
+        { SettingRow("Workout Defaults", "${fmt(t.increment)} lbs, ${t.restSec} s rest") { open(SettingsPage.WORKOUT) } },
+        {
+            var allowed by remember(resumes) { mutableStateOf(RestNotes.allowed(context)) }
+            val ask = rememberNotificationRequest { allowed = it }
+            SettingRow("Notifications", if (allowed) "On" else "Off", detail = "Rest timer and bedtime reminder", color = if (allowed) Muted else Orange) { if (allowed) openNotificationSettings(context) else ask() }
+        },
+        {
+            var keep by remember(edits) { mutableStateOf(keepsPhotos(context)) }
+            SettingSwitch("Keep Meal Photos", "On this phone only, deleted the next day", keep) { keep = it; savePhotoChoice(context, it) }
+        },
+        { SettingRow("Portion References", "Hand and objects") { open(SettingsPage.PORTIONS) } }
+    )
+
+    GroupTitle("AI & Coach")
+    val ai = remember(edits, resumes) { AiSetup.active(context) }
+    Rows(
+        { SettingRow("AI Provider", ai?.short ?: "Copy & Paste", detail = "For the coach, meals and food estimates") { open(SettingsPage.AI) } },
+        { SettingRow("Without an API Key", detail = "Copy a prompt, paste the answer") { open(SettingsPage.NO_KEY) } },
+        { SettingRow("Food Databases", detail = "Open Food Facts, USDA and FatSecret") { open(SettingsPage.FOODS) } }
+    )
+
+    GroupTitle("Connections & Sync")
+    val available = Health.available(context)
+    val live = p.getBoolean("live", false)
+    var cardio by remember(edits) { mutableStateOf(p.getBoolean("cardio", false)) }
+    val missing = remember(granted, cardio) { granted?.let { Health.missing(context, it) } }
+    var diagnosing by remember { mutableStateOf(false) }
+    Rows(
+        { SettingRow("Health Connect", when { !available -> "Unavailable"; missing == null -> "Checking…"; granted.isNullOrEmpty() -> "Not connected"; !live -> "Sample data"; missing.isEmpty() -> "Connected"; else -> "Partly connected" },
+            color = if (available && live && missing?.isEmpty() == true) Green else if (missing == null) Muted else Orange) { open(SettingsPage.HEALTH) } },
+        { SettingSwitch("Show Cardio Tracking", "Activities from your Fitbit or watch", cardio) { on ->
+            cardio = on
+            p.edit().putBoolean("cardio", on).apply()
+            changed()
+            // Asks right away, so turning it on is all there is to do
+            if (on && live && available && Health.missing(context, granted.orEmpty()).isNotEmpty()) ask(Health.permissions(context))
+        } },
+        if (live && available) ({ SettingRow("Sync Diagnostics") { diagnosing = true } }) else null,
+        { SettingRow("App Shortcuts", "Google Health and more") { open(SettingsPage.SHORTCUTS) } }
+    )
+    if (diagnosing) DiagnosticsPanel { diagnosing = false; changed() }
+
+    GroupTitle("App & Updates")
+    val s = AppUpdater.state
+    Rows(
+        { SettingRow(if (s.release != null) "Install Update" else "Check for Updates", s.release?.version ?: if (s is UpdateState.Checking) "Checking…" else null, detail = updateLine(s), detailColor = if (s is UpdateState.Failed) Orange else Muted) {
+            if (s.release != null) AppUpdater.open = true else if (s !is UpdateState.Checking) AppUpdater.check(context, asked = true)
+        } },
+        { var auto by remember { mutableStateOf(AppUpdater.onStartup(context)) }; SettingSwitch("Check on Startup", "At most once an hour", auto) { auto = it; AppUpdater.setOnStartup(context, it) } },
+        { SettingRow("Version", "${AppUpdater.installed} (${BuildConfig.VERSION_CODE})") },
+        { SettingRow("Re-run Setup Guide", onClick = openSetup) },
+        { SettingRow("Import Data", "Health Connect or a file", onClick = openImport) },
+        { SettingRow("Backup & Export") { open(SettingsPage.BACKUP) } }
+    )
+}
+
+// ---- What the list is made of ----
+
+/** A card of rows with a thin line between them. Nulls are left out. */
+@Composable
+private fun Rows(vararg rows: (@Composable () -> Unit)?) = Column(Modifier.fillMaxWidth().card()) {
+    rows.filterNotNull().forEachIndexed { i, row -> if (i > 0) Box(Modifier.padding(start = 16.dp)) { Rule() }; row() }
+}
+
+/** What it's called, what it's set to, and an arrow if tapping it leads somewhere. */
+@Composable
+private fun SettingRow(title: String, value: String? = null, detail: String? = null, color: Color = Muted, detailColor: Color = Muted, icon: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) =
+    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).heightIn(min = 54.dp).padding(start = 16.dp, end = if (onClick != null) 10.dp else 16.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) { icon(); Spacer(Modifier.width(13.dp)) }
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Ink, fontSize = 16.sp, fontWeight = if (icon != null) FontWeight.SemiBold else null)
+            if (detail != null) Text(detail, color = detailColor, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+        if (value != null) Text(value, Modifier.padding(start = 12.dp).widthIn(max = 168.dp), color = color, fontSize = 14.sp, textAlign = TextAlign.End, maxLines = 2, lineHeight = 18.sp, overflow = TextOverflow.Ellipsis)
+        if (onClick != null) { Spacer(Modifier.width(5.dp)); Icon24(Ico.Right, null, Faint, 18.dp) }
+    }
+
+@Composable
+private fun SettingSwitch(title: String, detail: String, on: Boolean, change: (Boolean) -> Unit) = Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { ToggleRow(title, detail, on, change = change) }
+
+/** A row that opens a longer explanation, so the page itself stays short. */
+@Composable
+private fun Help(title: String, text: String) {
+    var open by remember { mutableStateOf(false) }
+    ActionRow(Ico.Info, title) { open = true }
+    if (open) Panel(title, { open = false }) { Text(text, color = Ink, fontSize = 15.sp, lineHeight = 22.sp) }
+}
+
+@Composable
+private fun NoKeyCard(title: String, text: String) = Group { Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold); Text(text, color = Muted, fontSize = 14.sp, lineHeight = 21.sp) }
+
 @Composable
 private fun Group(content: @Composable ColumnScope.() -> Unit) =
     Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
 
+// ---- The pages ----
+
+@Composable
+private fun ProfileSettings(restored: Int, changed: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var name by remember(restored) { mutableStateOf(displayName(context)) }
+    val photo = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            try { Photo.save(context, uri) } catch (e: Exception) { toast(context, "That photo couldn't be used") }
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Avatar(name, 64.dp)
+        val hasPhoto = remember(Photo.version) { Photo.file(context).exists() }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            QuietButton(if (hasPhoto) "Change photo" else "Choose photo", Modifier.fillMaxWidth()) { photo.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+            if (hasPhoto) QuietButton("Remove photo", Modifier.fillMaxWidth(), Muted) { Photo.remove(context) }
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Entry(name, { name = it.take(40); saveDisplayName(context, name); changed() }, "Display Name", Modifier.weight(1f), placeholder = "Your name (optional)")
+        if (name.isNotEmpty()) IconBtn(Ico.Close, "Clear name", Muted) { name = ""; saveDisplayName(context, ""); changed() }
+    }
+    Text("Without a name, the dashboard greets you by the time of day. Both stay on this phone.", color = Muted, fontSize = 13.sp)
+}
+
+@Composable
+private fun MacroPick() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val store = remember { lookStore(context) }
+    val mode by store.macroMode.collectAsState(MacroMode.GOAL)
+    Text("Macro Display", color = Ink, fontSize = 16.sp)
+    Picker(MacroMode.entries.map { it.label }, mode.ordinal) { scope.launch { store.setMacroMode(MacroMode.entries[it]) } }
+    Text("The arrows next to the macros switch it as well.", color = Muted, fontSize = 13.sp)
+}
+
+@Composable
+private fun StrengthSettings(dao: SetDao, sets: List<SetEntry>, me: Me, t: Targets) {
+    var standards by remember { mutableStateOf(false) }
+    var mapping by remember { mutableStateOf(false) }
+    val s = remember(sets, t, me) { strength(sets, t.bw, saved = me.mapping, female = me.female) }
+    Text(if (s.ranked) "${s.rank}, level ${s.level} of $topTier. ${s.basis}." else "No level yet. Log a core lift to get one.", color = Ink, fontSize = 15.sp)
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        QuietButton("Standards", Modifier.weight(1f), icon = Ico.Trophy) { standards = true }
+        QuietButton("Mapping", Modifier.weight(1f), icon = Ico.Link) { mapping = true }
+    }
+    if (standards) StandardsPanel(dao, sets, s, me) { standards = false }
+    if (mapping) MappingPanel(dao, sets, me.mapping) { mapping = false }
+}
+
+@Composable
+private fun BackupSettings(dao: SetDao, sets: List<SetEntry>, restored: () -> Unit) {
+    val context = LocalContext.current
+    var confirming by remember { mutableStateOf(false) }
+    val importCsv = rememberCsvImport(dao)
+    val exportCsv = rememberCsvExport(sets)
+    val backup = rememberSaveFile("application/json", "FitDash_Backup.json", "Backup saved") { writeBackup(context) }
+    val restore = rememberOpen { text -> restoreBackup(context, text).also { restored() } }
+    Text("Full backup", color = Ink, fontSize = 16.sp)
+    Text("Everything you've logged and set up. Your API keys and photos aren't included.", color = Muted, fontSize = 13.sp)
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        MainButton("Back up", Modifier.weight(1f), onClick = backup)
+        QuietButton("Restore", Modifier.weight(1f)) { confirming = true }
+    }
+    Rule()
+    Text("FitNotes CSV", color = Ink, fontSize = 16.sp)
+    Text("Finished sets only. Importing skips sets you already have.", color = Muted, fontSize = 13.sp)
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        QuietButton("Import", Modifier.weight(1f), onClick = importCsv)
+        QuietButton("Export", Modifier.weight(1f), onClick = exportCsv)
+    }
+    if (confirming) ConfirmPanel("Restore a backup?", "This replaces every workout, routine, food, recipe, weigh-in, scan and setting in the app with what's in the file.", "Choose file",
+        { confirming = false }, restore)
+}
+
 /** Two number settings side by side. The placeholder shows what applies when a field is blank. */
 @Composable
-private fun TwoSettings(key1: String, label1: String, blank1: String, changed: () -> Unit, key2: String, label2: String, blank2: String) {
+private fun TwoSettings(key1: String, label1: String, blank1: String, changed: () -> Unit, key2: String?, label2: String, blank2: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Setting(key1, label1, blank1, Modifier.weight(1f), changed)
-        Setting(key2, label2, blank2, Modifier.weight(1f), changed)
+        if (key2 == null) Spacer(Modifier.weight(1f)) else Setting(key2, label2, blank2, Modifier.weight(1f), changed)
     }
 }
 
@@ -179,7 +339,8 @@ private fun Setting(key: String, label: String, blank: String, modifier: Modifie
     val stored = p.getString(key, null).orEmpty()
     var text by remember { mutableStateOf(stored) }
     // Picks up values changed elsewhere, such as by restoring a backup
-    LaunchedEffect(stored) { if (stored != text.trim()) text = stored }
+    // Read again here, because `stored` can be a keystroke old by now and would take back what was just typed
+    LaunchedEffect(stored) { p.getString(key, null).orEmpty().let { if (it != text.trim()) text = it } }
     // The label sits above the field so the placeholder, which is the value in use, always shows
     Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(label, color = Muted, fontSize = 13.sp)
@@ -189,15 +350,12 @@ private fun Setting(key: String, label: String, blank: String, modifier: Modifie
 }
 
 @Composable
-private fun ColumnScope.Connections(resumes: Int, changed: () -> Unit, back: () -> Unit) {
+private fun Connections(granted: Set<String>?, ask: (Set<String>) -> Unit, changed: () -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val p = prefs(context)
     var live by remember { mutableStateOf(p.getBoolean("live", false)) }
-    var granted by remember { mutableStateOf<Set<String>?>(null) }
-    LaunchedEffect(resumes) { granted = runCatching { Health.granted(context) }.getOrDefault(emptySet()) }
-    val connect = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted = it; changed() }
     val available = Health.available(context)
-    var cardio by remember { mutableStateOf(p.getBoolean("cardio", false)) }
+    val cardio = p.getBoolean("cardio", false)
     val wanted = remember(cardio) { Health.permissions(context) }
     val missing = remember(cardio, granted) { Health.missing(context, granted.orEmpty()) }
 
@@ -220,12 +378,12 @@ private fun ColumnScope.Connections(resumes: Int, changed: () -> Unit, back: () 
     }
     Text(label, color = color, fontSize = 15.sp)
     if (missing.isNotEmpty()) {
-        MainButton(if (missing.size == wanted.size) "Connect Health Connect" else "Allow the rest", Modifier.fillMaxWidth(), enabled = available) { connect.launch(wanted + HealthSync.permissions.values) }
+        MainButton(if (missing.size == wanted.size) "Connect Health Connect" else "Allow the rest", Modifier.fillMaxWidth(), enabled = available) { ask(wanted + HealthSync.permissions.values) }
         Text("If no permission screen appears, open Health Connect with the button further down and allow FitDash there.", color = Muted, fontSize = 13.sp)
     }
     if (available) {
         Rule()
-        HealthSyncSettings(granted, { connect.launch(HealthSync.permissions.values.toSet()) }, changed)
+        HealthSyncSettings(granted, { ask(HealthSync.permissions.values.toSet()) }, changed)
     }
     if (live && available) {
         var diagnosing by remember { mutableStateOf(false) }
@@ -233,13 +391,5 @@ private fun ColumnScope.Connections(resumes: Int, changed: () -> Unit, back: () 
         if (diagnosing) DiagnosticsPanel { diagnosing = false; changed() }
     }
     Rule()
-    ToggleRow("Show Cardio Tracking", "Adds walks, runs and workouts from your Fitbit to the Steps card", cardio) { on ->
-        cardio = on
-        p.edit().putBoolean("cardio", on).apply()
-        changed()
-        // Asks right away, so turning it on is all there is to do
-        if (on && live && available && Health.missing(context, granted.orEmpty()).isNotEmpty()) connect.launch(Health.permissions(context))
-    }
-    Rule()
-    Text("For smart scale readings, turn on Health Connect in the app your scale uses, or in Google Health if they go there first. Allow body fat as well as weight. The Weight card shows what has arrived.", color = Muted, fontSize = 13.sp)
+    Help("Readings from a smart scale", "Turn on Health Connect in the app your scale uses, or in Google Health if they go there first. Allow body fat as well as weight. The Weight card shows what has arrived.")
 }

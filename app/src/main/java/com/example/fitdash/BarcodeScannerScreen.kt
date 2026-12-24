@@ -8,6 +8,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -97,7 +99,7 @@ fun BarcodeScannerScreen(foods: List<FoodItem>, back: () -> Unit, create: (Strin
     val reader = remember { foodBarcodeReader() }
     DisposableEffect(Unit) { onDispose { reader.close(); worker.shutdown() } }
 
-    Column(Modifier.fillMaxSize().glassBackdrop().systemBarsPadding().imePadding().padding(horizontal = 14.dp)) {
+    Column(Modifier.fillMaxSize().backdrop().systemBarsPadding().imePadding().padding(horizontal = 14.dp)) {
         TopBar("Scan Barcode", back, subtitle = "EAN and UPC codes on food")
         CameraStage("It's only used to read the barcode. No picture is saved or sent. You can also type the number below.", "You can type the number instead.", torch, {
             // 1280 x 720 gives the thin bars of an EAN-13 enough pixels at arm's length. Only the newest frame is kept, so it never falls behind.
@@ -110,10 +112,10 @@ fun BarcodeScannerScreen(foods: List<FoodItem>, back: () -> Unit, create: (Strin
                     Box(Modifier.fillMaxWidth(0.78f).aspectRatio(1.7f).border(2.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(16.dp)))
                     TorchButton(torch, Modifier.align(Alignment.BottomEnd).padding(14.dp))
                 }
-                is ScanState.Asking -> Over { Text("Looking up ${s.code}…", color = Color.White, fontSize = 16.sp) }
+                is ScanState.Asking -> Over { Text("Looking up ${s.code}…", color = Ink, fontSize = 16.sp) }
                 is ScanState.Missing -> Over {
                     Text("No product found", color = Gold, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    Text("No database has nutrition facts for ${s.code}. Copy them from the label once, and it scans from then on.", color = Color.White, fontSize = 14.sp, textAlign = TextAlign.Center)
+                    Text("No database has nutrition facts for ${s.code}. Copy them from the label once, and it scans from then on.", color = Ink, fontSize = 14.sp, textAlign = TextAlign.Center)
                     MainButton("Create a Food With It", Modifier.fillMaxWidth()) { create(s.code) }
                     QuietButton("Scan Again", Modifier.fillMaxWidth()) { again() }
                 }
@@ -137,4 +139,4 @@ fun BarcodeScannerScreen(foods: List<FoodItem>, back: () -> Unit, create: (Strin
 
 /** A panel over the picture. */
 @Composable
-private fun Over(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.padding(20.dp).widthIn(max = 380.dp).glassPanel().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+private fun Over(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.padding(20.dp).widthIn(max = 380.dp).clip(CardShape).background(Raised).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp), content = content)

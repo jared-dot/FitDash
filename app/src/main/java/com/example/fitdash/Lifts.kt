@@ -32,10 +32,11 @@ enum class Core(val label: String, val men: List<Double>, val women: List<Double
 }
 
 const val OTHER = "OTHER"
-/** Saved when Gemini was asked and couldn't place a name, so the same name isn't sent again. */
+/** Saved when the AI was asked and couldn't place a name, so the same name isn't sent again. */
 const val UNSURE = "UNSURE"
 const val BY_YOU = "You"
 const val BY_RULE = "Auto"
+/** How rows from the AI are marked in the database, whichever AI it was. */
 const val BY_GEMINI = "Gemini"
 /** "Untrained" is below the first of the five tiers. Without a primary lift to rate there's no tier at all. */
 val tiers = listOf("Untrained", "Beginner", "Novice", "Intermediate", "Advanced", "Elite")
@@ -76,7 +77,7 @@ fun ruleFor(name: String): Match? {
     }
 }
 
-/** Your own mapping first, then the rules, then a saved Gemini answer. Null means nobody knows yet. */
+/** Your own mapping first, then the rules, then a saved AI answer. Null means nobody knows yet. */
 fun resolve(name: String, saved: Map<String, ExerciseMapping>): Match? {
     val own = saved[mappingKey(name)]
     fun ExerciseMapping.match(): Match {

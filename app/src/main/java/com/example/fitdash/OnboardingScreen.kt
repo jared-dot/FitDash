@@ -13,7 +13,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -23,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.health.connect.client.PermissionController
 import java.time.LocalDate
 import kotlinx.coroutines.launch
@@ -47,17 +47,18 @@ fun OnboardingScreen(dao: SetDao, profile: BodyProfile, lastWeight: Double?, t: 
     var cardio by remember { mutableStateOf(prefs(context).getBoolean("cardio", false)) }
     fun move(to: Int) { focus.clearFocus(); goTo(to) }
     BackHandler(enabled = step > 0) { move(step - 1) }
-    Column(Modifier.fillMaxSize().glassBackdrop().systemBarsPadding().imePadding().padding(horizontal = 16.dp)) {
+    Page({
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Step ${step + 1} of $SETUP_STEPS", Modifier.weight(1f), color = Muted, fontSize = 14.sp)
-            if (step < SETUP_STEPS - 1) Text("Skip Setup", Modifier.clip(SmallShape).clickable(role = Role.Button) { focus.clearFocus(); finish() }.padding(horizontal = 12.dp, vertical = 13.dp), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            if (step < SETUP_STEPS - 1) Text("Skip Setup", Modifier.clip(SmallShape).clickable(role = Role.Button) { focus.clearFocus(); finish() }.padding(horizontal = 12.dp, vertical = 13.dp), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         }
         Row(Modifier.fillMaxWidth().semantics { contentDescription = "Step ${step + 1} of $SETUP_STEPS" }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            repeat(SETUP_STEPS) { Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(if (it <= step) Pink else Track)) }
+            repeat(SETUP_STEPS) { Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(if (it <= step) Accent else Track)) }
         }
+    }, side = 16.dp) {
         // Each step starts at its top
         key(step) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.weight(1f).pageScroll().padding(vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 when (step) {
                     0 -> ProfileStep(dao, profile, lastWeight, t, changed)
                     1 -> HealthStep(granted, Health.available(context)) { connect.launch(Health.permissions(context) + HealthSync.permissions.values) }
@@ -71,8 +72,8 @@ fun OnboardingScreen(dao: SetDao, profile: BodyProfile, lastWeight: Double?, t: 
             if (step > 0) QuietButton("Back", Modifier.weight(0.7f)) { move(step - 1) }
             when {
                 step == SETUP_STEPS - 1 -> MainButton("Start Using FitDash", Modifier.weight(1.6f)) { finish() }
-                step == 1 && !connected -> MainButton("Skip for Now", Modifier.weight(1.6f), Color.White) { move(step + 1) }
-                step == 2 && !cardio -> MainButton("Skip", Modifier.weight(1.6f), Color.White) { move(step + 1) }
+                step == 1 && !connected -> MainButton("Skip for Now", Modifier.weight(1.6f), Ink) { move(step + 1) }
+                step == 2 && !cardio -> MainButton("Skip", Modifier.weight(1.6f), Ink) { move(step + 1) }
                 else -> MainButton("Continue", Modifier.weight(1.6f)) { move(step + 1) }
             }
         }
@@ -81,12 +82,12 @@ fun OnboardingScreen(dao: SetDao, profile: BodyProfile, lastWeight: Double?, t: 
 
 @Composable
 private fun Heading(title: String, text: String) {
-    Text(title, color = Color.White, fontSize = 25.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold)
+    Text(title, color = Ink, fontSize = 25.sp, lineHeight = 31.sp, fontFamily = TitleFont, fontWeight = Heavy)
     Text(text, color = Muted, fontSize = 15.sp, lineHeight = 21.sp)
 }
 
 @Composable
-private fun Glass(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth().glassCard().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+private fun Glass(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth().card().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
 
 @Composable
 private fun ProfileStep(dao: SetDao, profile: BodyProfile, lastWeight: Double?, t: Targets, changed: () -> Unit) {
@@ -145,26 +146,26 @@ private fun ProfileStep(dao: SetDao, profile: BodyProfile, lastWeight: Double?, 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (lastWeight == null) Entry(weight, { weight = it }, "Weight (lbs)", Modifier.weight(1f), KeyboardType.Decimal)
             else Column(Modifier.weight(1f).align(Alignment.CenterVertically)) {
-                Text("%.1f lbs".format(lastWeight), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                Text("%.1f lbs".format(lastWeight), color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Medium)
                 Text("Your last weigh-in", color = Muted, fontSize = 13.sp)
             }
             Entry(goal, { goal = it }, "Goal (lbs)", Modifier.weight(1f), KeyboardType.Decimal)
         }
     }
     Glass {
-        Text("How active are you?", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        Text("How active are you?", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
         ActivityLevel.entries.forEach { a -> Choice(a.label, a.detail, a == activity) { activity = a; p.edit().putString("activity", a.name).apply() } }
     }
     Glass {
-        Text("What are you aiming for?", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        Text("What are you aiming for?", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
         GoalPace.entries.forEach { g -> Choice(g.label, null, g == pace) { pace = g; p.edit().putString("goal_pace", g.name).apply(); save(latest.copy(phase = g.phase)) } }
     }
     Glass {
-        Text("Your daily targets", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        Text("Your daily targets", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
         if (result == null) Text("Fill in the boxes above and they're worked out here. Without them, FitDash starts with %,d kcal.".format(t.kcal), color = Muted, fontSize = 14.sp)
         else {
             Text("%,d kcal".format(result.kcal), color = Gold, fontSize = 27.sp, fontWeight = FontWeight.SemiBold)
-            Text("Protein ${result.protein} g, carbs ${result.carbs} g, fat ${result.fat} g", color = Color.White, fontSize = 15.sp)
+            Text("Protein ${result.protein} g, carbs ${result.carbs} g, fat ${result.fat} g", color = Ink, fontSize = 15.sp)
             result.notes.forEach { Text(it, color = Orange, fontSize = 13.sp) }
             Text("About %,d kcal would keep your weight level. These are estimates from the Mifflin-St Jeor formula, not medical advice, and the Week check-in suggests changes once it sees how your weight really moves.".format(result.upkeep), color = Muted, fontSize = 13.sp)
             if (own) {
@@ -210,7 +211,7 @@ private fun WearableStep(connected: Boolean, cardio: Boolean, show: (Boolean) ->
     val context = LocalContext.current
     Heading("Fitbit or another wearable", "Optional. A watch or band sends its steps, sleep and activities to its own app, and that app passes them on through Health Connect.")
     Glass {
-        Text("With a Fitbit", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        Text("With a Fitbit", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
         Text("In Google Health, tap Connections, then Partner apps, then Manage Health Connect. Allow it to share steps, sleep, weight and exercise.", color = Muted, fontSize = 14.sp)
         QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
         Text("Any other watch works the same way if its app can share with Health Connect.", color = Muted, fontSize = 13.sp)
@@ -224,9 +225,9 @@ private fun WearableStep(connected: Boolean, cardio: Boolean, show: (Boolean) ->
 private fun CameraStep(changed: () -> Unit) {
     val context = LocalContext.current
     val (camera, ask) = rememberCameraAccess()
-    Heading("Camera and meal AI", "Scan barcodes, and get an estimate of a meal from a photo and its weights.")
+    Heading("Camera, alerts and AI", "Scan barcodes, estimate a meal from its photo, see your rest timer outside the app, and get a coach that reads your day.")
     Glass {
-        Text("Camera", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        Text("Camera", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
         when (camera) {
             CameraAccess.GRANTED -> Text("Allowed", color = Green, fontSize = 15.sp)
             CameraAccess.BLOCKED -> {
@@ -240,18 +241,29 @@ private fun CameraStep(changed: () -> Unit) {
         }
     }
     Glass {
+        var alerts by remember { mutableStateOf(RestNotes.allowed(context)) }
+        LifecycleResumeEffect(Unit) { alerts = RestNotes.allowed(context); onPauseOrDispose { } }
+        val askAlerts = rememberNotificationRequest { alerts = it }
+        Text("Notifications", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        if (alerts) Text("On", color = Green, fontSize = 15.sp)
+        else {
+            QuietButton("Allow Notifications", Modifier.fillMaxWidth(), onClick = askAlerts)
+            Text("Only for the rest timer and, if you turn it on, the bedtime reminder.", color = Muted, fontSize = 13.sp)
+        }
+    }
+    Glass {
         var version by remember { mutableIntStateOf(0) }
         // Copy and paste, unless a key is already there
-        var active by remember { mutableStateOf(MealAi.active(context)?.takeIf { MealAi.config(context, it).ready }) }
+        var active by remember { mutableStateOf(AiSetup.active(context)?.takeIf { AiSetup.config(context, it).ready }) }
         val free = listOf(AiProviderPreset.GEMINI, AiProviderPreset.OPENROUTER, AiProviderPreset.GROQ)
-        Text("Meal estimates", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-        Segments(listOf("Copy & Paste", "Free API Key"), if (active == null) 0 else 1) { active = if (it == 0) null else active ?: AiProviderPreset.GEMINI; MealAi.choose(context, active); changed() }
+        Text("AI for meals and coaching", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        Segments(listOf("Copy & Paste", "Free API Key"), if (active == null) 0 else 1) { active = if (it == 0) null else active ?: AiProviderPreset.GEMINI; AiSetup.choose(context, active); changed() }
         val a = active
-        if (a == null) Text("No key needed. FitDash writes the prompt, you paste it into any AI app with your photo, and paste the answer back.", color = Muted, fontSize = 14.sp)
+        if (a == null) Text("No key needed. FitDash writes the prompts. You paste them into any AI app, and paste a meal's answer back.", color = Muted, fontSize = 14.sp)
         else {
-            if (a == AiProviderPreset.OLLAMA) Text("Your own server is set up. You can change it in Settings under Meal AI Provider.", color = Muted, fontSize = 14.sp)
+            if (a == AiProviderPreset.OLLAMA) Text("Your own server is set up. You can change it in Settings under AI Provider.", color = Muted, fontSize = 14.sp)
             else {
-                Picker(free.map { it.label }, free.indexOf(a)) { active = free[it]; MealAi.choose(context, active); changed() }
+                Picker(free.map { it.label }, free.indexOf(a)) { active = free[it]; AiSetup.choose(context, active); changed() }
                 key(a) { ProviderFields(a, version, simple = true) { version++; changed() } }
             }
             Text("Copy and paste keeps working as well.", color = Muted, fontSize = 13.sp)
@@ -264,7 +276,7 @@ private fun SummaryStep(t: Targets, connected: Boolean, resumes: Int) {
     val context = LocalContext.current
     val p = prefs(context)
     val camera = remember(resumes) { context.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED }
-    val ai = remember { MealAi.first(context) }
+    val ai = remember { AiSetup.first(context) }
     Heading("You're set", "Here's what FitDash starts with. All of it can be changed in Settings, and this guide can be opened again from there.")
     Glass {
         displayName(context).let { if (it.isNotEmpty()) Fact("Name", it) }
@@ -276,7 +288,11 @@ private fun SummaryStep(t: Targets, connected: Boolean, resumes: Int) {
         Fact("Health Connect", if (connected) "Connected" else "Not connected", if (connected) Green else Muted)
         Fact("Cardio from a watch", if (p.getBoolean("cardio", false)) "Shown" else "Off", if (p.getBoolean("cardio", false)) Green else Muted)
         Fact("Camera", if (camera) "Allowed" else "Asked when you need it", if (camera) Green else Muted)
-        Fact("Meal estimates", ai?.preset?.short ?: "Copy & Paste", if (ai != null) Green else Color.White)
+        Fact("AI", ai?.preset?.short ?: "Copy & Paste", if (ai != null) Green else Ink)
+    }
+    Glass {
+        Text("Pick a look", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        AppearancePicker(short = true)
     }
     if (!connected) Text("Steps and sleep show sample numbers until you connect Health Connect in Settings.", color = Muted, fontSize = 13.sp)
 }

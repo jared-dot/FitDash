@@ -1,0 +1,242 @@
+package com.example.fitdash
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import org.json.JSONObject
+
+/*
+ * How the app looks. A template sets shapes, surfaces and type, and a palette of colors comes out of the template, light or dark, and your accent.
+ * Every screen asks Look.now for its colors through the names at the end of this file, so changing one setting redraws all of them at once.
+ */
+
+/** `locked` means the template has one faithful look: always dark, with its own accent. */
+enum class AppTemplate(val label: String, val detail: String, val locked: Boolean, val accent: AccentPreset) {
+    GTA6("GTA 6", "The signature phone look", true, AccentPreset.BLUE),
+    LIQUID_GLASS("Liquid Glass", "Clear glass over clean cards", false, AccentPreset.BLUE),
+    SWISS("Swiss Editorial", "Big type, flat blocks, one color", false, AccentPreset.SCARLET),
+    WARM_PAPER("Warm Paper", "Soft paper tones and a serif", false, AccentPreset.CORAL)
+}
+
+enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
+
+/**
+ * Each accent comes in a deeper shade for light screens and a brighter one for dark screens, so text in it stays readable on both. Glass lets light
+ * through, which takes a brighter one still.
+ */
+enum class AccentPreset(val label: String, val onLight: Color, val onDark: Color, val onDarkGlass: Color) {
+    BLUE("Blue", Color(0xFF0A5BC8), Color(0xFF5EA8FF), Color(0xFF7DBBFF)),
+    EMERALD("Emerald", Color(0xFF0A6E4C), Color(0xFF34CF8C), Color(0xFF45DB9B)),
+    CORAL("Coral", Color(0xFFB2351F), Color(0xFFFF8266), Color(0xFFFFA592)),
+    INDIGO("Indigo", Color(0xFF5146D9), Color(0xFFA39CFF), Color(0xFFB9B4FF)),
+    AMBER("Amber", Color(0xFF7F5000), Color(0xFFFFB52E), Color(0xFFFFC04D)),
+    SCARLET("Scarlet", Color(0xFFC0001A), Color(0xFFFF6464), Color(0xFFFF9E9E));
+
+    fun shade(dark: Boolean, glass: Boolean) = if (!dark) onLight else if (glass) onDarkGlass else onDark
+}
+
+/** What's chosen in Settings. Without a picked `accent`, each template uses the one that suits it. A locked template keeps the choices but doesn't use them. */
+data class Appearance(val template: AppTemplate = AppTemplate.GTA6, val mode: ThemeMode = ThemeMode.SYSTEM, val accent: AccentPreset? = null) {
+    /** The mode in effect. */
+    val usedMode get() = if (template.locked) ThemeMode.DARK else mode
+    /** The accent in effect, or null where the template has its own. */
+    val usedAccent get() = if (template.locked) null else accent ?: template.accent
+    fun isDark(system: Boolean) = when (usedMode) { ThemeMode.SYSTEM -> system; ThemeMode.LIGHT -> false; ThemeMode.DARK -> true }
+}
+
+// ---- Saved in DataStore ----
+
+class LookStore(private val data: DataStore<Preferences>) {
+    private val template = stringPreferencesKey("appTemplate")
+    private val mode = stringPreferencesKey("themeMode")
+    private val accent = stringPreferencesKey("accentPreset")
+    private val macros = stringPreferencesKey("macroMode")
+
+    private fun read(p: Preferences) = Appearance(AppTemplate.entries.firstOrNull { it.name == p[template] } ?: AppTemplate.GTA6,
+        ThemeMode.entries.firstOrNull { it.name == p[mode] } ?: ThemeMode.SYSTEM, AccentPreset.entries.firstOrNull { it.name == p[accent] })
+
+    val appearance: Flow<Appearance> = data.data.map(::read)
+    val macroMode: Flow<MacroMode> = data.data.map { p -> MacroMode.entries.firstOrNull { it.name == p[macros] } ?: MacroMode.GOAL }
+
+    suspend fun setTemplate(t: AppTemplate) { data.edit { it[template] = t.name } }
+    /** Neither of these does anything while a locked template is on. */
+    suspend fun setMode(m: ThemeMode) { data.edit { if (!read(it).template.locked) it[mode] = m.name } }
+    suspend fun setAccent(a: AccentPreset) { data.edit { if (!read(it).template.locked) it[accent] = a.name } }
+    suspend fun setMacroMode(m: MacroMode) { data.edit { it[macros] = m.name } }
+    /** Works on what's saved, so two quick taps go two steps. */
+    suspend fun nextMacroMode() { data.edit { p -> p[macros] = (MacroMode.entries.firstOrNull { it.name == p[macros] } ?: MacroMode.GOAL).next().name } }
+
+    /** For backups. */
+    suspend fun json(): JSONObject = JSONObject().apply { data.data.first().let { p -> listOf(template, mode, accent, macros).forEach { k -> p[k]?.let { put(k.name, it) } } } }
+    suspend fun restore(o: JSONObject) { data.edit { p -> listOf(template, mode, accent, macros).forEach { k -> o.optString(k.name).let { if (it.isEmpty()) p.remove(k) else p[k] = it } } } }
+}
+
+private val Context.lookData: DataStore<Preferences> by preferencesDataStore("appearance")
+fun lookStore(c: Context) = LookStore(c.applicationContext.lookData)
+
+// ---- Colors ----
+
+/** The colors that carry meaning: macros, cards, warnings. */
+data class Hues(val pink: Color, val teal: Color, val violet: Color, val gold: Color, val blue: Color, val orange: Color, val red: Color, val green: Color)
+
+/**
+ * Everything a screen needs to draw itself. `hues` keeps its colors apart even in a template that shows most things in one color.
+ */
+data class Palette(
+    val template: AppTemplate, val dark: Boolean,
+    val bg: Color, val card: Color, val raised: Color, val section: Color,
+    /** Fields and pickers, and the sunken boxes inside panels. */
+    val field: Color, val well: Color,
+    val track: Color, val line: Color, val windowTrack: Color,
+    val ink: Color, val soft: Color, val muted: Color, val dim: Color, val faint: Color,
+    val main: Hues, val hues: Hues,
+    /** `main` again for bars and rings. On a light screen those can be livelier than text, which has to be dark enough to read. */
+    val fills: Hues,
+    val accent: Color, val accentDeep: Color,
+    /** What's chosen in a row of options, what's ticked or switched on, and the edge of a field you're typing in. */
+    val pick: Color, val toggle: Color, val focus: Color
+) {
+    val glass get() = template == AppTemplate.LIQUID_GLASS
+    val signature get() = template == AppTemplate.GTA6
+}
+
+private val pastel = Hues(Color(0xFFF2A7C3), Color(0xFF7FE3CF), Color(0xFFB9A2FF), Color(0xFFF2D36B), Color(0xFF7FB8FF), Color(0xFFFFA76B), Color(0xFFFF6B6B), Color(0xFF7DDC8A))
+private val bright = Hues(Color(0xFFFFB3CE), Color(0xFF7FE3CF), Color(0xFFC9B8FF), Color(0xFFF7D774), Color(0xFF9ACAFF), Color(0xFFFFBB8A), Color(0xFFFFA0A0), Color(0xFF8FE69B))
+private val deep = Hues(Color(0xFFAE2C66), Color(0xFF006E62), Color(0xFF6242CF), Color(0xFF7F5900), Color(0xFF1A5DC4), Color(0xFF9F3F00), Color(0xFFB8242A), Color(0xFF196B33))
+private val lively = Hues(Color(0xFFDB3F80), Color(0xFF009C89), Color(0xFF7C5CF0), Color(0xFFBC8100), Color(0xFF2F7CF0), Color(0xFFDD6500), Color(0xFFDE363C), Color(0xFF2C984C))
+private val earthLively = Hues(Color(0xFFC4527A), Color(0xFF3E8C7C), Color(0xFF8A68BD), Color(0xFFB8821E), Color(0xFF4479AE), Color(0xFFC46022), Color(0xFFC8453B), Color(0xFF5B8A40))
+private val earthLight = Hues(Color(0xFFA8325A), Color(0xFF2A675B), Color(0xFF6B4C9A), Color(0xFF7E5200), Color(0xFF2B5A8A), Color(0xFF9A430A), Color(0xFFA92B22), Color(0xFF3B6527))
+private val earthDark = Hues(Color(0xFFE79AAF), Color(0xFF8CC7B5), Color(0xFFC3AEE3), Color(0xFFE3BE72), Color(0xFF98BBDD), Color(0xFFE9A06B), Color(0xFFF08A7C), Color(0xFFA3C585))
+
+/** The signature look, as it has always been. Also used where the background is dark whatever the template: over the camera, and on the widgets. */
+val Night = Palette(AppTemplate.GTA6, dark = true,
+    bg = Color(0xFF0A0A0D), card = Color(0xFF141419), raised = Color(0xFF1C1C23), section = Color(0xFF1A1F28), field = Color(0xFF141419), well = Color(0xFF0A0A0D),
+    track = Color(0xFF33333D), line = Color(0x24FFFFFF), windowTrack = Color(0x2EFFFFFF),
+    ink = Color.White, soft = Color(0xFFD5D5DE), muted = Color(0xFFABABB8), dim = Color(0xFF7A7A86), faint = Color(0xFF6A6A75),
+    main = pastel, hues = pastel, fills = pastel, accent = pastel.pink, accentDeep = Color(0xFF43293A),
+    pick = Color.White, toggle = Color.White, focus = Color.White)
+
+fun palette(a: Appearance, systemDark: Boolean): Palette {
+    val dark = a.isDark(systemDark)
+    val preset = a.usedAccent ?: return Night
+    val accent = preset.shade(dark, a.template == AppTemplate.LIQUID_GLASS)
+    return when (a.template) {
+        AppTemplate.GTA6 -> Night
+        AppTemplate.LIQUID_GLASS -> glassPalette(dark, accent)
+        AppTemplate.SWISS -> swissPalette(dark, accent)
+        AppTemplate.WARM_PAPER -> paperPalette(dark, accent)
+    }
+}
+
+/** White or black, with plain gray cards. Everything that floats above them is real glass, and neutral, so it takes its color from what's behind it. */
+private fun glassPalette(dark: Boolean, accent: Color): Palette {
+    val hues = if (dark) bright else deep
+    val card = if (dark) Color(0xFF1C1C1F) else Color(0xFFF2F2F7)
+    return Palette(AppTemplate.LIQUID_GLASS, dark, bg = if (dark) Color.Black else Color.White, card = card, raised = if (dark) Color(0xFF29292D) else Color.White, section = Color.Transparent,
+        field = if (dark) Color(0xFF2B2B2F) else Color.White, well = if (dark) Color(0x52000000) else Color(0x0F101840),
+        track = if (dark) Color(0xFF46464C) else Color(0xFFD3D4DC), line = if (dark) Color(0x24FFFFFF) else Color(0x1F10183A), windowTrack = if (dark) Color(0x33FFFFFF) else Color(0x2410183A),
+        ink = if (dark) Color.White else Color(0xFF0E0F14), soft = if (dark) Color(0xFFE3E5EE) else Color(0xFF363B49), muted = if (dark) Color(0xFFC2C3CC) else Color(0xFF4A4F5E),
+        dim = if (dark) Color(0xFFABACB6) else Color(0xFF5A6070), faint = if (dark) Color(0xFF8E8F9A) else Color(0xFF767C8E),
+        main = hues, hues = hues, fills = if (dark) bright else lively, accent = accent, accentDeep = accent.copy(alpha = 0.2f).compositeOver(card),
+        pick = if (dark) Color(0xFF66666E) else Color.White, toggle = accent, focus = accent)
+}
+
+/** One accent and shades of gray. Warnings keep their colors, because they have to stand out. */
+private fun swissPalette(dark: Boolean, accent: Color): Palette {
+    val hues = if (dark) bright else deep
+    val ink = if (dark) Color(0xFFFAFAFA) else Color(0xFF0A0A0A)
+    val gray = if (dark) Color(0xFFA0A0A0) else Color(0xFF5E5E5E)
+    val card = if (dark) Color(0xFF1A1A1A) else Color(0xFFF2F2F0)
+    return Palette(AppTemplate.SWISS, dark, bg = if (dark) Color(0xFF0B0B0B) else Color.White, card = card, raised = if (dark) Color(0xFF242424) else Color.White, section = Color.Transparent,
+        field = if (dark) Color(0xFF0F0F0F) else Color.White, well = if (dark) Color(0xFF0F0F0F) else Color(0xFFF2F2F0),
+        track = if (dark) Color(0xFF3A3A3A) else Color(0xFFD6D6D2), line = if (dark) Color(0x2EFFFFFF) else Color(0x29000000), windowTrack = if (dark) Color(0x33FFFFFF) else Color(0x24000000),
+        ink = ink, soft = if (dark) Color(0xFFDCDCDC) else Color(0xFF2E2E2E), muted = if (dark) Color(0xFFA8A8A8) else Color(0xFF565656), dim = if (dark) Color(0xFF9A9A9A) else Color(0xFF666666), faint = if (dark) Color(0xFF808080) else Color(0xFF7A7A7A),
+        main = hues.copy(pink = accent, teal = ink, violet = gray, gold = accent, blue = ink), hues = hues, fills = hues.copy(pink = accent, teal = ink, violet = gray, gold = accent, blue = ink),
+        accent = accent, accentDeep = accent.copy(alpha = 0.16f).compositeOver(card), pick = ink, toggle = ink, focus = ink)
+}
+
+private fun paperPalette(dark: Boolean, accent: Color): Palette {
+    val hues = if (dark) earthDark else earthLight
+    val card = if (dark) Color(0xFF272019) else Color(0xFFFFFBF3)
+    return Palette(AppTemplate.WARM_PAPER, dark, bg = if (dark) Color(0xFF1B1612) else Color(0xFFF6EFE3), card = card, raised = if (dark) Color(0xFF322A21) else Color(0xFFFFFDF8), section = Color.Transparent,
+        field = if (dark) Color(0xFF1F1914) else Color(0xFFF6EFE3), well = if (dark) Color(0xFF1F1914) else Color(0xFFF6EFE3),
+        track = if (dark) Color(0xFF4B4035) else Color(0xFFDFD3C0), line = if (dark) Color(0x24F3E9DA) else Color(0x293B2A1A), windowTrack = if (dark) Color(0x33F3E9DA) else Color(0x293B2A1A),
+        ink = if (dark) Color(0xFFF3E9DA) else Color(0xFF2B2118), soft = if (dark) Color(0xFFDCCFBC) else Color(0xFF4A3D30), muted = if (dark) Color(0xFFBBAA96) else Color(0xFF655646), dim = if (dark) Color(0xFFA99884) else Color(0xFF75654F), faint = if (dark) Color(0xFF8F7F6C) else Color(0xFF8A7963),
+        main = hues, hues = hues, fills = if (dark) earthDark else earthLively, accent = accent, accentDeep = accent.copy(alpha = 0.18f).compositeOver(card), pick = accent, toggle = accent, focus = accent)
+}
+
+object Look {
+    var now by mutableStateOf(Night)
+        private set
+    fun show(p: Palette) { if (p != now) now = p }
+}
+
+val Bg get() = Look.now.bg
+val CardBg get() = Look.now.card
+val Raised get() = Look.now.raised
+val Slate get() = Look.now.section
+/** Behind what you type or pick. */
+val FieldBg get() = Look.now.field
+val Well get() = Look.now.well
+val Track get() = Look.now.track
+val Line get() = Look.now.line
+/** The empty part of a bar that sits on a tinted box. */
+val WindowTrack get() = Look.now.windowTrack
+/** Text and icons. White on dark screens. */
+val Ink get() = Look.now.ink
+val Soft get() = Look.now.soft
+val Muted get() = Look.now.muted
+val Dim get() = Look.now.dim
+/** For things that are there but don't matter right now. */
+val Faint get() = Look.now.faint
+val Accent get() = Look.now.accent
+val AccentDeep get() = Look.now.accentDeep
+val Pick get() = Look.now.pick
+val Toggle get() = Look.now.toggle
+val Focus get() = Look.now.focus
+val Pink get() = Look.now.main.pink
+val Teal get() = Look.now.main.teal
+val Violet get() = Look.now.main.violet
+val Gold get() = Look.now.main.gold
+val Blue get() = Look.now.main.blue
+val Orange get() = Look.now.main.orange
+val Red get() = Look.now.main.red
+val Green get() = Look.now.main.green
+
+/** From 1, the same color, to 21, black on white. 4.5 is the usual minimum for text. */
+fun contrast(a: Color, b: Color): Float { val x = a.luminance() + 0.05f; val y = b.luminance() + 0.05f; return if (x > y) x / y else y / x }
+
+/** The text color for something filled with `fill`: near-black or white, whichever reads better. */
+fun textOn(fill: Color): Color = if (contrast(Night.bg, fill) >= contrast(Color.White, fill)) Night.bg else Color.White
+
+/** The shade of a text color to fill a bar or a ring with. */
+fun fillOf(color: Color): Color = Look.now.let { p -> when (color) {
+    p.main.pink -> p.fills.pink; p.main.teal -> p.fills.teal; p.main.violet -> p.fills.violet; p.main.gold -> p.fills.gold
+    p.main.blue -> p.fills.blue; p.main.orange -> p.fills.orange; p.main.red -> p.fills.red; p.main.green -> p.fills.green
+    else -> color
+} }
+
+/** A color as text on a light tint of itself, a little closer to the ink. The signature colors are bright enough as they are. */
+fun onTint(color: Color): Color = if (Look.now.signature) color else lerp(color, Look.now.ink, 0.28f)
+
+/** For what stands out in a pink box: today's rest, and the days you trained. */
+val PinkSoft: Color get() = if (Look.now.signature) Color(0xFFFFD6E5) else onTint(Pink)
+
+/** The rounding of cards and panels, and of what's inside them. */
+val cardRadius: Dp get() = when (Look.now.template) { AppTemplate.GTA6 -> 14.dp; AppTemplate.LIQUID_GLASS -> 24.dp; AppTemplate.SWISS -> 10.dp; AppTemplate.WARM_PAPER -> 20.dp }
+val smallRadius: Dp get() = when (Look.now.template) { AppTemplate.GTA6 -> 10.dp; AppTemplate.LIQUID_GLASS -> 15.dp; AppTemplate.SWISS -> 8.dp; AppTemplate.WARM_PAPER -> 12.dp }

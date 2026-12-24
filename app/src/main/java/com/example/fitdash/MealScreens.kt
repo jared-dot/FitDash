@@ -28,7 +28,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -93,12 +92,12 @@ fun Weights(w: WeightFields, one: Boolean = false) {
         Entry(w.sauce.value, { w.sauce.value = it }, "Soup / Sauce (g)", keyboard = KeyboardType.Decimal)
     }
     if (mode != SizeMode.SCALE) {
-        Text("What's next to the food in the photo?", color = Color.White, fontSize = 15.sp)
+        Text("What's next to the food in the photo?", color = Ink, fontSize = 15.sp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Anchor.entries.forEach { a ->
                 val on = a in w.anchors
-                Text(a.label, Modifier.clip(SmallShape).background(if (on) Color.White else CardBg).border(1.dp, Line, SmallShape).toggleable(on, role = Role.Checkbox) { w.toggle(a) }.padding(horizontal = 13.dp, vertical = 11.dp),
-                    color = if (on) Bg else Color.White, fontSize = 14.sp)
+                Text(a.label, Modifier.clip(SmallShape).background(if (on) Pick else FieldBg).border(1.dp, Line, SmallShape).toggleable(on, role = Role.Checkbox) { w.toggle(a) }.padding(horizontal = 13.dp, vertical = 11.dp),
+                    color = if (on) textOn(Pick) else Ink, fontSize = 14.sp)
             }
         }
         if (Anchor.OTHER in w.anchors) Entry(w.other.value, { w.other.value = it }, "What it is and its size", placeholder = "Blue bowl, 15 cm across")
@@ -106,7 +105,7 @@ fun Weights(w: WeightFields, one: Boolean = false) {
             if (s.isNotEmpty()) Text("${a.label}: $s", color = Muted, fontSize = 13.sp)
             else if (a == Anchor.HAND) Text("Add your hand's size in Settings under Portion References for a better estimate.", color = Muted, fontSize = 13.sp)
         } }
-        Text(if (mode == SizeMode.BOTH) "How much of what you didn't weigh, if you want to say" else "How much, if you want to say", color = Color.White, fontSize = 15.sp)
+        Text(if (mode == SizeMode.BOTH) "How much of what you didn't weigh, if you want to say" else "How much, if you want to say", color = Ink, fontSize = 15.sp)
         if (one) w.portions.getValue(MealPart.MEAT).let { Entry(it.value, { x -> it.value = x }, "Such as 1.5 palms or 1 fist") }
         else w.portions.forEach { (part, text) -> Entry(text.value, { text.value = it }, when (part) { MealPart.MEAT -> "Meat, such as 1 palm"; MealPart.VEG -> "Vegetables, such as 1 fist"; else -> "Soup or sauce, such as 2 thumbs" }) }
     }
@@ -140,14 +139,13 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, aiReady: Boolean, pas
         return
     }
     BackHandler(onBack = leave)
-    Column(Modifier.fillMaxSize().glassBackdrop().systemBarsPadding().imePadding().padding(horizontal = 14.dp)) {
-        TopBar("Scan Meal (AI)", leave, subtitle = dayTitle(LocalDate.parse(date)))
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (!aiReady) Column(Modifier.fillMaxWidth().glassCard().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("No API key needed: save the meal as a draft now, and estimate it later with any AI app. With a free AI set up in Settings under Meal AI Provider, it can be analyzed right here.", color = Muted, fontSize = 14.sp)
+    Page({ TopBar("Scan Meal (AI)", leave, subtitle = dayTitle(LocalDate.parse(date))) }) {
+        Column(Modifier.weight(1f).pageScroll().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!aiReady) Column(Modifier.fillMaxWidth().card().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("No API key needed: save the meal as a draft now, and estimate it later with any AI app. With a free AI set up in Settings under AI Provider, it can be analyzed right here.", color = Muted, fontSize = 14.sp)
                 QuietButton("Use Paste AI Log Instead", Modifier.fillMaxWidth(), onClick = paste)
             }
-            Column(Modifier.fillMaxWidth().glassCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.fillMaxWidth().card().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (image != null) Image(image, "Your meal", Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     QuietButton(if (image == null) "Take Photo" else "Retake", Modifier.weight(1f), icon = Ico.Camera, enabled = !MealScan.running) { shooting = true }
@@ -156,7 +154,7 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, aiReady: Boolean, pas
             }
             Picker(Meal.entries.map { it.name }, slot.ordinal) { slot = Meal.entries[it] }
             Weights(fields)
-            if (aiReady) Text("The photo, sizes and note go to ${remember { MealAi.first(context)?.preset?.short }} when you tap Estimate. The photo's location and other details are removed first, and FitDash ${if (keepsPhotos(context)) "keeps a small copy on this phone until the day is over" else "deletes its copy once you're done"}.", color = Muted, fontSize = 13.sp)
+            if (aiReady) Text("The photo, sizes and note go to ${remember { AiSetup.first(context)?.preset?.short }} when you tap Estimate. The photo's location and other details are removed first, and FitDash ${if (keepsPhotos(context)) "keeps a small copy on this phone until the day is over" else "deletes its copy once you're done"}.", color = Muted, fontSize = 13.sp)
         }
         // Stays above the keyboard, outside the part that scrolls
         Column(Modifier.padding(top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -203,21 +201,20 @@ fun PasteMealScreen(dao: FoodDao, date: String, meal: Meal, back: () -> Unit) {
         return
     }
     BackHandler(onBack = back)
-    Column(Modifier.fillMaxSize().glassBackdrop().systemBarsPadding().imePadding().padding(horizontal = 14.dp)) {
-        TopBar("Paste AI Log", back, subtitle = "No API key needed")
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.fillMaxWidth().glassCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                Text("1. Copy the prompt", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+    Page({ TopBar("Paste AI Log", back, subtitle = "No API key needed") }) {
+        Column(Modifier.weight(1f).pageScroll().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                Text("1. Copy the prompt", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 Picker(Meal.entries.map { it.name }, slot.ordinal) { slot = Meal.entries[it] }
                 Weights(fields)
                 MainButton("Copy Prompt", Modifier.fillMaxWidth(), enabled = !fields.wrong) {
                     copyText(context, "FitDash meal prompt", MealPromptBuilder.build(fields.weights, slot))
-                    toast(context, "Copied. Paste it into Gemini with your photo.")
+                    toast(context, "Copied. Send it to your AI app with the photo.")
                 }
-                Text("Paste it into the Gemini app, or another AI, together with a photo of your meal.", color = Muted, fontSize = 13.sp)
+                Text("Paste it into any AI app, such as Gemini or ChatGPT, together with a photo of your meal.", color = Muted, fontSize = 13.sp)
             }
-            Column(Modifier.fillMaxWidth().glassCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                Text("2. Paste the answer", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                Text("2. Paste the answer", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 AnswerBox(answer, { answer = it }, problem, { problem = it }, MealPromptBuilder::repair) { read(it) }
             }
         }
@@ -250,9 +247,9 @@ fun AnswerBox(answer: String, change: (String) -> Unit, problem: String?, setPro
     if (problem != null) Column(Modifier.bringIntoViewRequester(spot), verticalArrangement = Arrangement.spacedBy(11.dp)) {
         Text(problem, color = Red, fontSize = 14.sp)
         if (answer.isNotBlank()) {
-            Column(Modifier.fillMaxWidth().clip(SmallShape).background(Bg).border(1.dp, Line, SmallShape).clickable(onClickLabel = "Show all of it") { inspecting = true }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Column(Modifier.fillMaxWidth().clip(SmallShape).background(Well).border(1.dp, Line, SmallShape).clickable(onClickLabel = "Show all of it") { inspecting = true }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text("Raw Clipboard: ${rawFacts(answer)}", color = Muted, fontSize = 12.sp)
-                Text(rawPreview(answer), color = Color.White, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = FontFamily.Monospace)
+                Text(rawPreview(answer), color = Ink, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = FontFamily.Monospace)
             }
             MainButton("Sanitize & Retry", Modifier.fillMaxWidth()) { try { sanitizeMeal(answer).let { change(it); read(it) } } catch (e: MealProblem) { setProblem(e.message) } }
             QuietButton("Copy Repair Prompt", Modifier.fillMaxWidth()) { copyText(context, "FitDash repair prompt", repair(problem)); toast(context, "Copied. Send it in the same chat.") }
@@ -261,7 +258,7 @@ fun AnswerBox(answer: String, change: (String) -> Unit, problem: String?, setPro
     Entry(answer, { change(it); setProblem(null) }, "Paste AI Response", Modifier.fillMaxWidth().heightIn(min = 130.dp, max = 260.dp), singleLine = false)
     if (inspecting) Panel("Raw Clipboard", { inspecting = false }) {
         Text(rawFacts(answer), color = Muted, fontSize = 13.sp)
-        SelectionContainer { Text(rawMarked(answer), color = Color.White, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = FontFamily.Monospace) }
+        SelectionContainer { Text(rawMarked(answer), color = Ink, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = FontFamily.Monospace) }
     }
 }
 
@@ -279,18 +276,19 @@ fun ReviewMeal(reading: MealReading, source: FoodSource, meal: Meal, action: Str
     val leave = { back(items.toList()) }
     BackHandler(onBack = leave)
     val total = mealTotal(items)
-    Column(Modifier.fillMaxSize().glassBackdrop().systemBarsPadding().imePadding().padding(horizontal = 14.dp)) {
+    Page({
         TopBar(if (replacing != null) "Review Estimate" else "Review Meal", leave) { SourceBadge(source.label); Spacer(Modifier.width(6.dp)) }
         // Above the scrolling part, so it's still there when you reach the button
         val byReference = items.count { it.basis == WeightBasis.REFERENCE_ESTIMATE }
         if (byReference > 0) Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(SmallShape).background(Gold.copy(alpha = 0.12f)).border(1.dp, Gold.copy(alpha = 0.6f), SmallShape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text("Estimate (no scale)", color = Gold, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text((if (byReference == items.size) "These weights were" else "$byReference of ${items.size} weights were") + " judged from ${reference?.names() ?: "a reference"}, not weighed. Check the grams before you log.", color = Color.White, fontSize = 13.sp)
+            Text((if (byReference == items.size) "These weights were" else "$byReference of ${items.size} weights were") + " judged from ${reference?.names() ?: "a reference"}, not weighed. Check the grams before you log.", color = Ink, fontSize = 13.sp)
         }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    }) {
+        Column(Modifier.weight(1f).pageScroll().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (reading.assumptions.isNotBlank()) Text("Assumed: ${reading.assumptions}", color = Violet, fontSize = 14.sp)
             reading.warnings.forEach { Text(it, color = Orange, fontSize = 14.sp) }
-            if (replacing != null) Text("In your diary now: ${replacing.macros.short()}", color = Color.White, fontSize = 14.sp)
+            if (replacing != null) Text("In your diary now: ${replacing.macros.short()}", color = Ink, fontSize = 14.sp)
             Text("These are AI estimates. Changing the grams scales the rest of that food with it.", color = Muted, fontSize = 13.sp)
             items.forEachIndexed { i, item -> key(item.key) { ItemCard(item, { items[i] = it }) { items.removeAt(i) } } }
             if (replacing == null) QuietButton("Add a Row", Modifier.fillMaxWidth(), icon = Ico.Plus) { items.add(MealItem((items.maxOfOrNull { it.key } ?: 0) + 1, "", MealPart.OTHER, 100.0, Macros(), Confidence.High, typed = true)) }
@@ -302,11 +300,13 @@ fun ReviewMeal(reading: MealReading, source: FoodSource, meal: Meal, action: Str
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text("%,d kcal".format(total.kcal.roundToInt()), color = Gold, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                    Text("P ${total.protein.roundToInt()} g, C ${total.carbs.roundToInt()} g, F ${total.fat.roundToInt()} g", color = Color.White, fontSize = 13.sp)
+                    Text("P ${total.protein.roundToInt()} g, C ${total.carbs.roundToInt()} g, F ${total.fat.roundToInt()} g", color = Ink, fontSize = 13.sp)
                 }
                 Picker(Meal.entries.map { it.name }, slot.ordinal, Modifier.width(142.dp)) { slot = Meal.entries[it] }
             }
             MainButton(if (replacing != null) action else "$action $slot", Modifier.fillMaxWidth(), enabled = !saving && items.isNotEmpty() && items.all { it.name.isNotBlank() } && (!keep || name.isNotBlank())) {
+                // The second half of a double tap can get here before the button is switched off
+                if (saving) return@MainButton
                 saving = true
                 scope.launch {
                     val list = items.map { it.copy(name = it.name.trim()) }
@@ -333,7 +333,7 @@ fun ConfidenceBadge(c: Confidence) = Badge("$c confidence", when (c) { Confidenc
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ItemCard(item: MealItem, change: (MealItem) -> Unit, remove: () -> Unit) {
-    Column(Modifier.fillMaxWidth().glassCard().padding(start = 12.dp, top = 6.dp, bottom = 12.dp, end = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().card().padding(start = 12.dp, top = 6.dp, bottom = 12.dp, end = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 if (!item.typed) Badge(item.part.label, Teal)
@@ -364,6 +364,7 @@ private fun ItemCard(item: MealItem, change: (MealItem) -> Unit, remove: () -> U
 @Composable
 private fun NumberField(label: String, value: Double, modifier: Modifier, change: (Double) -> Unit) {
     var text by remember { mutableStateOf(fmt(tenth(value))) }
-    LaunchedEffect(value) { val typed = number(text); if (typed == null || abs(typed - value) > 0.051) text = fmt(tenth(value)) }
-    Entry(text, { text = it; number(it)?.takeIf { x -> x in 0.0..20_000.0 }?.let(change) }, label, modifier, KeyboardType.Decimal)
+    val echo = remember { Echo().apply { type(value) } }
+    LaunchedEffect(value) { if (echo.isNew(value) && number(text)?.let { abs(it - value) < 0.051 } != true) text = fmt(tenth(value)) }
+    Entry(text, { text = it; number(it)?.takeIf { x -> x in 0.0..20_000.0 }?.let { x -> echo.type(x); change(x) } }, label, modifier, KeyboardType.Decimal)
 }

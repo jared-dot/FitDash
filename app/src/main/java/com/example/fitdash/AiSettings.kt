@@ -1,5 +1,6 @@
 package com.example.fitdash
 
+import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -30,32 +31,24 @@ fun KeyEntry(name: String, label: String, version: Int = 0, saved: () -> Unit) {
     if (failed) Text("This phone couldn't encrypt the key, so it's only kept until the app closes.", color = Orange, fontSize = 13.sp)
 }
 
-/** Which AI estimates meals, with its address, model and key, and a button that asks it something small. */
+/** Which AI does the work, with its address, model and key, and a button that asks it something small. */
 @Composable
-fun MealAiSettings(version: Int, changed: () -> Unit) {
+fun AiProviderSettings(version: Int, changed: () -> Unit) {
     val context = LocalContext.current
-    var active by remember { mutableStateOf(MealAi.active(context)) }
+    var active by remember { mutableStateOf(AiSetup.active(context)) }
     val choices = listOf<AiProviderPreset?>(null) + AiProviderPreset.entries
-    Picker(choices.map { it?.label ?: "Copy Prompt + Paste JSON (no key)" }, choices.indexOf(active)) { active = choices[it]; MealAi.choose(context, active); changed() }
+    Picker(choices.map { it?.label ?: "Copy & Paste (no key)" }, choices.indexOf(active)) { active = choices[it]; AiSetup.choose(context, active); changed() }
     val p = active
-    if (p == null) Text("Meals are estimated in any AI app you like: copy the prompt, send it with your photo, and paste the answer back. Nothing is sent by FitDash itself.", color = Muted, fontSize = 13.sp)
+    if (p == null) Text("Use any AI app you like: copy the coach's or a meal's prompt, and paste a meal's answer back. FitDash itself sends nothing to an AI.", color = Muted, fontSize = 13.sp)
     else key(p) { ProviderFields(p, version, changed = changed) }
     if (p != null) {
-        var fallback by remember { mutableStateOf(MealAi.fallback(context)) }
-        ToggleRow("Auto-Fallback", "If it fails or is over its limit, the next provider that's set up is asked", fallback) { fallback = it; MealAi.setFallback(context, it); changed() }
+        var fallback by remember { mutableStateOf(AiSetup.fallback(context)) }
+        ToggleRow("Auto-Fallback", "If it fails or is over its limit, the next provider that's set up is asked", fallback) { fallback = it; AiSetup.setFallback(context, it); changed() }
         if (fallback) {
-            val others = remember(version, p) { aiChain(AiProviderPreset.entries.map { MealAi.config(context, it) }, p, true).map { it.preset }.distinct() - p }
+            val others = remember(version, p) { aiChain(AiProviderPreset.entries.map { AiSetup.config(context, it) }, p, true).map { it.preset }.distinct() - p }
             Text(if (others.isEmpty()) "No other provider is set up yet. Choose one above to add its key, then switch back." else "After ${p.short}: ${others.joinToString(", ") { it.short }}.", color = if (others.isEmpty()) Gold else Muted, fontSize = 13.sp)
         }
-        Text("Copy Prompt + Paste JSON is always there as well, whatever is chosen here.", color = Muted, fontSize = 13.sp)
-    }
-    Rule()
-    var keep by remember { mutableStateOf(keepsPhotos(context)) }
-    ToggleRow("Keep Meal Photos", "A small copy stays on this phone until the day is over, so a food can be estimated again", keep) { on ->
-        keep = on
-        prefs(context).edit().putBoolean("keep_photos", on).apply()
-        val app = context.applicationContext
-        if (!on) HealthSync.scope.launch { DraftPhotos.tidy(app) }
+        Text("Copying a prompt and pasting the answer always works as well.", color = Muted, fontSize = 13.sp)
     }
 }
 
@@ -64,13 +57,13 @@ fun MealAiSettings(version: Int, changed: () -> Unit) {
 fun ProviderFields(p: AiProviderPreset, version: Int, simple: Boolean = false, changed: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val start = remember { MealAi.config(context, p) }
+    val start = remember { AiSetup.config(context, p) }
     var url by remember { mutableStateOf(start.url) }
     var model by remember { mutableStateOf(start.model) }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<Pair<String, String?>?>(null) }
     val wrong = if (url.isBlank()) null else try { chatUrl(url); null } catch (e: AiProblem) { e.message }
-    fun save() { MealAi.save(context, p, url, model); result = null; changed() }
+    fun save() { AiSetup.save(context, p, url, model); result = null; changed() }
     if (!simple) Entry(url, { url = it; save() }, "Base URL", keyboard = KeyboardType.Uri, placeholder = p.url.ifEmpty { "http://100.x.y.z:11434/v1/" })
     if (wrong != null) Text(wrong, color = Orange, fontSize = 13.sp)
     if (!simple) Entry(model, { model = it; save() }, "Model ID", placeholder = p.model)
@@ -83,7 +76,7 @@ fun ProviderFields(p: AiProviderPreset, version: Int, simple: Boolean = false, c
             scope.launch {
                 // What's in the boxes right now, even if the key hasn't been saved yet
                 delay(600)
-                val c = MealAi.config(context, p)
+                val c = AiSetup.config(context, p)
                 result = if (p.needsKey && c.key.isBlank()) "Key Missing" to "Paste your key first."
                     else try { AiClient.ask(c, "Reply with the word OK and nothing else."); "OK" to null } catch (e: AiProblem) { e.kind.label to e.message }
                 busy = false
@@ -92,4 +85,11 @@ fun ProviderFields(p: AiProviderPreset, version: Int, simple: Boolean = false, c
         result?.let { (label, _) -> Badge(label, if (label == "OK") Green else Orange) }
     }
     result?.second?.let { Text(it, color = Orange, fontSize = 13.sp) }
+}
+
+/** Whether FitDash keeps a small copy of meal photos until the day is over. */
+fun savePhotoChoice(c: Context, on: Boolean) {
+    prefs(c).edit().putBoolean("keep_photos", on).apply()
+    val app = c.applicationContext
+    if (!on) HealthSync.scope.launch { DraftPhotos.tidy(app) }
 }

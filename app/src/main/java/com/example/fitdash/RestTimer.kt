@@ -23,18 +23,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.delay
 
 /**
  * Counts by end time and is saved to disk, so it stays right between screens, in the background and after a restart.
- * The alert comes from a system alarm, which also fires while the phone is locked.
+ * The alert comes from a system alarm, which also fires while the phone is locked. RestService shows the countdown in the notification shade.
  */
 object RestTimer {
     var total by mutableIntStateOf(90)
@@ -49,6 +49,10 @@ object RestTimer {
     var clock by mutableLongStateOf(System.currentTimeMillis())
     private var app: Context? = null
     private var alarmSet = false
+    /** The countdown that has already been announced, by when it ended. */
+    private var rang = 0L
+    /** Whether FitDash is on screen right now. Then the end of a rest needs no pop-up over it. */
+    var visible = false
 
     val running get() = endsAt != 0L
     val paused get() = pausedLeft > 0L
@@ -89,11 +93,25 @@ object RestTimer {
     /** Called when the countdown reaches zero with the app open. */
     fun finish() {
         val context = app
+        val end = endsAt
         val alone = !alarmSet
         endsAt = 0L
         lastUsed = clock
         store()
-        if (alone && context != null) alert(context)
+        if (context == null) return
+        RestService.sync(context)
+        if (alone) ring(context, end)
+    }
+
+    /** The countdown that ends at `end` is over. Whoever notices first says so, the alarm, the service or the app, and only once. */
+    fun ring(context: Context, end: Long, done: () -> Unit = {}) {
+        // Paused, stopped or made longer since that alarm was set
+        if (end == rang || pausedLeft > 0L || (running && endsAt > end + 100)) return done()
+        rang = end
+        if (running) { endsAt = 0L; lastUsed = System.currentTimeMillis(); store() }
+        RestService.sync(context)
+        if (!visible) RestNotes.post(context, RestNotes.DONE, RestNotes.over(context))
+        alert(context, done)
     }
 
     private fun run(ms: Long) {
@@ -104,7 +122,7 @@ object RestTimer {
         save()
     }
 
-    private fun save() { store(); schedule() }
+    private fun save() { store(); schedule(); app?.let { RestService.sync(it) } }
 
     private fun store() {
         val context = app ?: return
@@ -115,7 +133,7 @@ object RestTimer {
     private fun schedule() {
         val context = app ?: return
         val alarms = context.getSystemService(AlarmManager::class.java) ?: return
-        val intent = PendingIntent.getBroadcast(context, 1, Intent(context, RestReceiver::class.java),
+        val intent = PendingIntent.getBroadcast(context, 1, Intent(context, RestReceiver::class.java).putExtra(RestReceiver.END, endsAt),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         alarms.cancel(intent)
         alarmSet = false
@@ -138,10 +156,27 @@ object RestTimer {
     }
 }
 
+/** The alarm at the end of a rest, and the buttons in the notification. */
 class RestReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val pending = goAsync()
-        RestTimer.alert(context.applicationContext) { pending.finish() }
+        // The app may have been closed since, and then this wakes it
+        RestTimer.init(context)
+        RestTimer.tick()
+        when (intent.action) {
+            ADD -> if (RestTimer.running || RestTimer.paused) RestTimer.add(30)
+            PAUSE -> RestTimer.pause()
+            RESUME -> RestTimer.resume()
+            STOP -> RestTimer.reset()
+            else -> { val pending = goAsync(); RestTimer.ring(context.applicationContext, intent.getLongExtra(END, 0L)) { pending.finish() } }
+        }
+    }
+
+    companion object {
+        const val ADD = "com.example.fitdash.REST_ADD"
+        const val PAUSE = "com.example.fitdash.REST_PAUSE"
+        const val RESUME = "com.example.fitdash.REST_RESUME"
+        const val STOP = "com.example.fitdash.REST_STOP"
+        const val END = "end"
     }
 }
 
@@ -165,28 +200,28 @@ fun mmss(ms: Long): String = ((ms + 999) / 1000).let { "%d:%02d".format(it / 60,
 fun WorkoutWindow(modifier: Modifier = Modifier) {
     if (!RestTimer.recent) return
     if (!RestTimer.running && !RestTimer.paused) {
-        Row(modifier.fillMaxWidth().clip(SmallShape).background(tinted(Pink)).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon24(Ico.Hourglass, null, Color.White, 18.dp)
-            Text("Rest ${mmss(RestTimer.total * 1000L)}", Modifier.weight(1f).padding(start = 10.dp), color = Color.White, fontSize = 15.sp)
-            Text("Start", Modifier.clip(SmallShape).clickable { RestTimer.resume() }.padding(horizontal = 20.dp, vertical = 14.dp), color = Color(0xFFFFD6E5),
+        Row(modifier.fillMaxWidth().then(if (Look.now.glass) Modifier.chrome(SmallShape) else Modifier.clip(SmallShape)).background(tinted(Pink)).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon24(Ico.Hourglass, null, Ink, 18.dp)
+            Text("Rest ${mmss(RestTimer.total * 1000L)}", Modifier.weight(1f).padding(start = 10.dp), color = Ink, fontSize = 15.sp)
+            Text("Start", Modifier.clip(SmallShape).clickable { RestTimer.resume() }.padding(horizontal = 20.dp, vertical = 14.dp), color = PinkSoft,
                 fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }
         return
     }
     val left = RestTimer.left
-    Column(modifier.fillMaxWidth().clip(SmallShape).background(tinted(Pink)).padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 2.dp)) {
+    Column(modifier.fillMaxWidth().then(if (Look.now.glass) Modifier.chrome(SmallShape) else Modifier.clip(SmallShape)).background(tinted(Pink)).padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Workout window", color = Color.White, fontSize = 15.sp)
+                Text("Workout window", color = Ink, fontSize = 15.sp)
                 val state = if (RestTimer.running) "Resting" else "Paused"
-                Text(if (RestTimer.label.isEmpty()) state else "$state, ${RestTimer.label}", color = Color(0xFFD5D5DE), fontSize = 13.sp,
+                Text(if (RestTimer.label.isEmpty()) state else "$state, ${RestTimer.label}", color = Soft, fontSize = 13.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(mmss(left), Modifier.padding(horizontal = 10.dp), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-            Icon24(Ico.Hourglass, null, Color.White, 20.dp)
+            Text(mmss(left), Modifier.padding(horizontal = 10.dp), color = Ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            Icon24(Ico.Hourglass, null, Ink, 20.dp)
         }
         Spacer(Modifier.height(8.dp))
-        Bar(left / (RestTimer.total * 1000f), Color(0xFFFFD6E5), Modifier.fillMaxWidth().height(9.dp), WindowTrack)
+        Bar(left / (RestTimer.total * 1000f), PinkSoft, Modifier.fillMaxWidth().height(9.dp), WindowTrack)
         Row {
             WindowKey(if (RestTimer.running) "Pause" else "Resume") { if (RestTimer.running) RestTimer.pause() else RestTimer.resume() }
             WindowKey("Reset") { RestTimer.reset() }
@@ -197,8 +232,20 @@ fun WorkoutWindow(modifier: Modifier = Modifier) {
 
 @Composable
 private fun RowScope.WindowKey(label: String, onClick: () -> Unit) =
-    Text(label, Modifier.weight(1f).clip(SmallShape).clickable(onClick = onClick).padding(vertical = 13.dp), color = Color(0xFFFFD6E5),
+    Text(label, Modifier.weight(1f).clip(SmallShape).clickable(onClick = onClick).padding(vertical = 13.dp), color = PinkSoft,
         fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+
+/** Only there while notifications are off: why the countdown isn't in the shade, and a button for it. */
+@Composable
+fun NotificationNote() {
+    val context = LocalContext.current
+    var allowed by remember { mutableStateOf(RestNotes.allowed(context)) }
+    LifecycleResumeEffect(Unit) { allowed = RestNotes.allowed(context); onPauseOrDispose { } }
+    val ask = rememberNotificationRequest { allowed = it }
+    if (allowed) return
+    Text("Notifications are off, so the countdown can't show outside FitDash.", color = Orange, fontSize = 13.sp)
+    QuietButton("Allow Notifications", Modifier.fillMaxWidth(), onClick = ask)
+}
 
 /** Rest length and alert options. `save` keeps the length for the exercise it was opened from. */
 @Composable
@@ -223,8 +270,9 @@ fun RestPanel(seconds: Int, name: String, save: (Int) -> Unit, close: () -> Unit
             Text("Volume", color = Muted, fontSize = 14.sp)
             Slider(value = volume, onValueChange = { volume = it }, valueRange = 0f..100f, modifier = Modifier.weight(1f).padding(start = 14.dp),
                 onValueChangeFinished = { p.edit().putInt("rest_volume", volume.toInt()).apply() },
-                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Track))
+                colors = SliderDefaults.colors(thumbColor = Toggle, activeTrackColor = Toggle, inactiveTrackColor = Track))
         }
         if (sound) Text("The beep also follows your phone's media volume.", color = Muted, fontSize = 13.sp)
+        NotificationNote()
     }
 }

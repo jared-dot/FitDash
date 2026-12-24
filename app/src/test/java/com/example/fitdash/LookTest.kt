@@ -1,0 +1,99 @@
+package com.example.fitdash
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class LookTest {
+    @get:Rule val folder = TemporaryFolder()
+    @After fun reset() = Look.show(Night)
+
+    /** Opens the store the way a start of the app does, and closes it again. */
+    private fun session(file: File, use: suspend (LookStore) -> Unit) = runBlocking {
+        val job = Job()
+        try { use(LookStore(PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) { file })) } finally { job.cancelAndJoin() }
+    }
+
+    @Test fun `GTA 6 is always dark and ignores the accent`() {
+        for (mode in ThemeMode.entries) for (accent in AccentPreset.entries + null) for (system in listOf(true, false)) {
+            val a = Appearance(AppTemplate.GTA6, mode, accent)
+            assertTrue("$mode", a.isDark(system)); assertEquals(ThemeMode.DARK, a.usedMode); assertNull(a.usedAccent)
+            assertEquals("the signature palette, untouched", Night, palette(a, system))
+        }
+        assertEquals("the only locked one", listOf(AppTemplate.GTA6), AppTemplate.entries.filter { it.locked })
+    }
+
+    @Test fun `the signature colors are what they always were`() {
+        assertEquals(listOf(Color(0xFF0A0A0D), Color(0xFF141419), Color.White, Color(0xFFF2A7C3), Color(0xFF7FE3CF), Color(0xFFB9A2FF), Color(0xFFF2D36B)), Night.run { listOf(bg, card, ink, accent, main.teal, main.violet, main.gold) })
+        Look.show(Night)
+        assertEquals("dark text on every pastel button", List(8) { Night.bg }, Night.main.run { listOf(pink, teal, violet, gold, blue, orange, red, green) }.map { textOn(it) })
+    }
+
+    @Test fun `the other templates follow the mode and the accent`() {
+        for (t in AppTemplate.entries - AppTemplate.GTA6) {
+            assertTrue(palette(Appearance(t, ThemeMode.SYSTEM), true).dark); assertFalse(palette(Appearance(t, ThemeMode.SYSTEM), false).dark)
+            assertFalse("light stays light at night", palette(Appearance(t, ThemeMode.LIGHT), true).dark); assertTrue(palette(Appearance(t, ThemeMode.DARK), false).dark)
+            assertEquals("its own accent until you pick one", t.accent.onLight, palette(Appearance(t, ThemeMode.LIGHT), false).accent)
+            for (a in AccentPreset.entries) { assertEquals(a.onLight, palette(Appearance(t, ThemeMode.LIGHT, a), false).accent); assertEquals(if (t == AppTemplate.LIQUID_GLASS) a.onDarkGlass else a.onDark, palette(Appearance(t, ThemeMode.DARK, a), false).accent) }
+        }
+        assertEquals("eight looks, none like another", 7, (listOf(Night) + (AppTemplate.entries - AppTemplate.GTA6).flatMap { t -> listOf(true, false).map { palette(Appearance(t), it) } }).map { listOf(it.bg, it.card, it.ink) }.distinct().size)
+    }
+
+    @Test fun `the choices are kept, and a locked template can't be changed`() {
+        val file = File(folder.root, "look.preferences_pb")
+        session(file) { s ->
+            assertEquals("a new or updated phone starts on the signature look", Appearance(AppTemplate.GTA6, ThemeMode.SYSTEM, null), s.appearance.first()); assertEquals(MacroMode.GOAL, s.macroMode.first())
+            s.setMode(ThemeMode.LIGHT); s.setAccent(AccentPreset.CORAL)
+            assertEquals("both are locked", Appearance(), s.appearance.first())
+            s.setTemplate(AppTemplate.LIQUID_GLASS); s.setMode(ThemeMode.LIGHT); s.setAccent(AccentPreset.CORAL); s.nextMacroMode(); s.nextMacroMode()
+        }
+        session(file) { s ->
+            assertEquals(Appearance(AppTemplate.LIQUID_GLASS, ThemeMode.LIGHT, AccentPreset.CORAL), s.appearance.first()); assertEquals(MacroMode.SHARE, s.macroMode.first())
+            s.setTemplate(AppTemplate.GTA6); s.setAccent(AccentPreset.AMBER)
+            s.appearance.first().let { assertTrue(it.isDark(false)); assertNull(it.usedAccent); assertEquals("remembered for later", AccentPreset.CORAL, it.accent) }
+            val backup = s.json().toString()
+            s.setTemplate(AppTemplate.SWISS); s.setMacroMode(MacroMode.LEFT)
+            s.restore(JSONObject(backup))
+            assertEquals("a backup brings it back", Appearance(AppTemplate.GTA6, ThemeMode.LIGHT, AccentPreset.CORAL), s.appearance.first()); assertEquals(MacroMode.SHARE, s.macroMode.first())
+        }
+    }
+
+    /** The worst a template can do: glass over its brightest light, or a plain surface. */
+    private fun surfaces(p: Palette): List<Color> = listOf(p.bg, p.card, p.raised)
+
+    @Test fun `text is readable in every template, mode and accent`() {
+        for (t in AppTemplate.entries) for (dark in listOf(true, false)) for (a in AccentPreset.entries) {
+            val p = palette(Appearance(t, if (dark) ThemeMode.DARK else ThemeMode.LIGHT, a), dark)
+            Look.show(p)
+            for (s in surfaces(p)) {
+                for ((name, c) in mapOf("ink" to p.ink, "soft" to p.soft, "muted" to p.muted, "accent" to p.accent) + p.main.run { mapOf("pink" to pink, "teal" to teal, "violet" to violet, "gold" to gold, "blue" to blue, "orange" to orange, "red" to red, "green" to green) })
+                    assertTrue("$name on $s in $t, dark $dark, $a: ${contrast(c, s)}", contrast(c, s) >= 4.5f)
+            }
+            // Bars and rings need less than text does
+            for (c in p.fills.run { listOf(pink, teal, violet, gold, blue, orange, red, green) }) assertTrue("a bar in $t, dark $dark: ${contrast(c, p.card)}", contrast(c, p.card) >= 2.8f)
+            for (c in listOf(p.accent, p.pick, p.toggle, p.main.teal, p.main.gold)) assertTrue("text on a filled button in $t, dark $dark, $a", contrast(textOn(c), c) >= 4.5f)
+            // Badges and callouts: the color as text on a light tint of itself
+            val card = p.card
+            for (c in p.main.run { listOf(pink, teal, gold, blue, orange, red, green) }) assertTrue("a badge in $t, dark $dark: ${contrast(onTint(c), c.copy(alpha = 0.15f).compositeOver(card))}", contrast(onTint(c), c.copy(alpha = 0.15f).compositeOver(card)) >= 4.4f)
+        }
+    }
+
+    @Test fun `a card's number comes first`() {
+        assertEquals("5,204" to " / 6,500", leadOf("5,204 / 6,500")); assertEquals("7h 48m" to " • Score 82", leadOf("7h 48m • Score 82")); assertEquals("8h" to "", leadOf("8h")); assertEquals("25m" to "", leadOf("25m"))
+        assertEquals("2/4" to " workouts this week", leadOf("2/4 workouts this week")); assertEquals("170.8 lbs" to " / 165 lbs", leadOf("170.8 lbs / 165 lbs")); assertEquals("0" to " / 1,700 kcal", leadOf("0 / 1,700 kcal"))
+        assertNull(leadOf("No sleep recorded"))
+    }
+}

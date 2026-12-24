@@ -265,7 +265,7 @@ object MealScan {
         job = scope.launch {
             try {
                 val image = withContext(Dispatchers.IO) { MealPhoto.file(app).takeIf { it.exists() }?.let { Base64.encodeToString(it.readBytes(), Base64.NO_WRAP) } }
-                val (ai, answer) = MealAi.estimate(app, image, weights, prompt)
+                val (ai, answer) = AiSetup.estimate(app, image, weights, prompt)
                 source = ai.preset.source
                 reading = finish(answer)
             } catch (e: CancellationException) {

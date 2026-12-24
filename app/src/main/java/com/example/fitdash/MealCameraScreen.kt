@@ -42,7 +42,7 @@ fun MealCameraScreen(back: () -> Unit, gallery: () -> Unit, taken: (File) -> Uni
             override fun onError(e: ImageCaptureException) { busy = false; problem = "The photo couldn't be taken. Try again, or choose one from the gallery." }
         })
     }
-    Column(Modifier.fillMaxSize().glassBackdrop().systemBarsPadding().padding(horizontal = 14.dp)) {
+    Column(Modifier.fillMaxSize().backdrop().systemBarsPadding().padding(horizontal = 14.dp)) {
         TopBar("Meal Photo", back, subtitle = "From above, with the whole plate in view")
         CameraStage("It's only used for photos you take here. They stay in FitDash until you send one to an AI.", "You can choose a photo from the gallery instead.", torch,
             { ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build().also { capture = it } }, { running = it }, Modifier.fillMaxWidth().weight(1f)) {}
@@ -51,7 +51,7 @@ fun MealCameraScreen(back: () -> Unit, gallery: () -> Unit, taken: (File) -> Uni
         Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { QuietButton("Gallery", onClick = gallery) }
             val ready = running && !busy
-            Box(Modifier.size(76.dp).border(3.dp, if (ready) Color.White else Track, CircleShape).padding(7.dp).clip(CircleShape).background(if (ready) Color.White else Track)
+            Box(Modifier.size(76.dp).border(3.dp, if (ready) Ink else Track, CircleShape).padding(7.dp).clip(CircleShape).background(if (ready) Ink else Track)
                 .clickable(ready, role = Role.Button) { shoot() }.semantics { contentDescription = "Take the picture" })
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { if (running) TorchButton(torch) }
         }

@@ -13,8 +13,23 @@ def adb(*args):
     return r.stdout + r.stderr
 
 
+# The checks count in the 1080 x 2400 pixels of the emulator's screen, also after small() has made it smaller
+scale = 1.0
+
+
 def sh(command):
+    if scale != 1:
+        # A swipe ends with its duration, which stays as it is
+        command = re.sub(r'input (tap|swipe|motionevent [A-Z]+)((?: \d+){2,4})', lambda m: f'input {m[1]} ' + ' '.join(str(round(int(n) / scale)) for n in m[2].split()), command)
     return subprocess.run(['adb', 'shell', command], capture_output=True, text=True).stdout
+
+
+def small():
+    """The same layout with less than half the pixels. An emulator has no graphics chip, and real glass is a lot of work for every one of them."""
+    global scale
+    sh('wm size 720x1600; wm density 280')
+    scale = 1.5
+    time.sleep(4)
 
 
 def fail(what):
@@ -61,7 +76,7 @@ def nodes():
     found = []
     for m in re.finditer(r'<node [^>]*>', dump):
         a = dict(re.findall(r'([\w-]+)="([^"]*)"', m.group(0)))
-        l, t, r, b = map(int, re.findall(r'\d+', a['bounds']))
+        l, t, r, b = (round(int(n) * scale) for n in re.findall(r'\d+', a['bounds']))
         found.append((html.unescape(a.get('text', '')), html.unescape(a.get('content-desc', '')), (l + r) // 2, (t + b) // 2, a.get('class', ''), (l, t, r, b)))
     return found
 
@@ -83,7 +98,16 @@ def touch(x, y):
 def tap(text, exact=True, n=0, scroll=True):
     before, still = None, 0
     for _ in range(70):
-        hit = find(text, exact, n)
+        seen = nodes()
+        hits = [x for x in seen if (text in (x[0], x[1]) if exact else (text in x[0] or text in x[1]))]
+        hit = hits[n] if len(hits) > n else None
+        # Something that lies under the bar at the bottom has to come up first
+        bar = next((x[5][1] for x in seen if x[0] == 'Coach' and x[3] > 1900), None)
+        if hit and scroll and bar and hit[3] > bar - 90 and hit[0] not in ('Home', 'Food', 'Workouts', 'Progress', 'Coach') and still < 3:
+            still += 1
+            sh('input swipe 540 1500 540 1050 450')
+            time.sleep(0.6)
+            continue
         if hit:
             touch(hit[2], hit[3])
             return True
@@ -93,7 +117,7 @@ def tap(text, exact=True, n=0, scroll=True):
         # A swipe can land on something that takes it, so the page has only ended once a few did nothing
         if not scroll or still == 3:
             break
-        sh('input swipe 540 1700 540 1000 250')
+        sh('input swipe 540 1700 540 1000 450')
         time.sleep(0.6)
     fail(f'nothing to tap called "{text}", on screen: {texts()[:40]}')
     return False
@@ -119,7 +143,7 @@ def shows(text, scroll=True):
         before = now
         if not scroll or still == 3:
             return False
-        sh('input swipe 540 1700 540 1000 250')
+        sh('input swipe 540 1700 540 1000 450')
         time.sleep(0.6)
 
 
@@ -128,7 +152,7 @@ def fill(field, text):
     boxes = [x for x in nodes() if 'EditText' in x[4]]
     if len(boxes) <= field:
         return fail(f'no text field {field}')
-    for _ in range(3):
+    for attempt in range(3):
         touch(boxes[field][2], boxes[field][3])
         sh('input keyevent KEYCODE_MOVE_END')
         sh('input keyevent ' + ' '.join(['67'] * 24))
@@ -136,7 +160,10 @@ def fill(field, text):
         time.sleep(0.6)
         # A busy emulator sometimes drops the last letters
         now = [x[0] for x in nodes() if 'EditText' in x[4]]
-        if len(now) <= field or not now[field] or now[field] == text or not text.startswith(now[field]):
+        if len(now) > field and not now[field] and text and attempt == 0:
+            # The first letters can go missing while the keyboard is still opening. A hidden key also looks empty, and typing it again does no harm.
+            continue
+        if len(now) <= field or now[field] == text or (now[field] and not text.startswith(now[field])) or not (now[field] or text.isdigit()):
             break
 
 
@@ -222,7 +249,8 @@ def back():
 
 def up():
     for _ in range(4):
-        sh('input swipe 540 700 540 1900 150')
+        # Slowly, because everything between down and up is left out when the app takes longer than this for the first touch, and that would be a tap
+        sh('input swipe 540 760 540 1960 800')
     time.sleep(0.5)
 
 
@@ -232,6 +260,13 @@ def fresh():
     launch()
     # The cards move a little while the log is still loading
     time.sleep(3)
+
+
+def settings_page(row):
+    """Opens Settings from the dashboard, and then the page behind one of its rows."""
+    tap('Settings')
+    tap(row)
+    time.sleep(0.8)
 
 
 def skip_setup():

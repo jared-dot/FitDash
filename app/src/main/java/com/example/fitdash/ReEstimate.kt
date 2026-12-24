@@ -16,7 +16,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -98,10 +97,9 @@ fun ReEstimateScreen(dao: FoodDao, e: FoodLogEntry, aiReady: Boolean, back: () -
     BackHandler(onBack = leave)
     val prompt = { MealPromptBuilder.one(e.name, weights, image != null) }
     fun read(text: String) { problem = null; try { pasted = finish(readMeal(text)) } catch (x: MealProblem) { problem = x.message } }
-    Column(Modifier.fillMaxSize().glassBackdrop().systemBarsPadding().imePadding().padding(horizontal = 14.dp)) {
-        TopBar("Re-estimate", leave, subtitle = e.name)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.fillMaxWidth().glassCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Page({ TopBar("Re-estimate", leave, subtitle = e.name) }) {
+        Column(Modifier.weight(1f).pageScroll().padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("In your diary now: ${e.amountText}, ${e.macros.short()}", color = Muted, fontSize = 13.sp)
                 if (image != null) Image(image, "Your meal", Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -110,15 +108,15 @@ fun ReEstimateScreen(dao: FoodDao, e: FoodLogEntry, aiReady: Boolean, back: () -
                 }
                 if (image == null) Text("There's no photo with this entry. You can add one, or go by the weight and note.", color = Muted, fontSize = 13.sp)
             }
-            Column(Modifier.fillMaxWidth().glassCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) { Weights(fields, one = true) }
-            if (aiReady) Column(Modifier.fillMaxWidth().glassCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Estimate it right here", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) { Weights(fields, one = true) }
+            if (aiReady) Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Estimate it right here", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 MealScan.error?.let { Text(it, color = Orange, fontSize = 14.sp) }
                 MainButton(if (MealScan.running) "Estimating…" else if (MealScan.error != null) "Try Again" else "Estimate with AI", Modifier.fillMaxWidth(), enabled = started && !MealScan.running && !fields.wrong) { MealScan.start(context, weights, prompt(), finish) }
-                Text("Sends ${if (image != null) "the photo, " else ""}the food's name, your weight and note to ${remember { MealAi.first(context)?.preset?.short }}.", color = Muted, fontSize = 13.sp)
+                Text("Sends ${if (image != null) "the photo, " else ""}the food's name, your weight and note to ${remember { AiSetup.first(context)?.preset?.short }}.", color = Muted, fontSize = 13.sp)
             }
-            Column(Modifier.fillMaxWidth().glassCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                Text(if (aiReady) "Or use any AI app" else "Use any AI app, no key needed", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                Text(if (aiReady) "Or use any AI app" else "Use any AI app, no key needed", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 MainButton("Copy Prompt", Modifier.fillMaxWidth(), enabled = !fields.wrong) { copyText(context, "FitDash meal prompt", prompt()); toast(context, if (image != null) "Copied. Send it to your AI app with the photo." else "Copied. Send it to your AI app.") }
                 if (image != null) QuietButton("Share Photo and Prompt", Modifier.fillMaxWidth(), icon = Ico.Launch) { prompt().let { copyText(context, "FitDash meal prompt", it); sharePhotos(context, listOf(MealPhoto.file(context)), it) } }
                 AnswerBox(answer, { answer = it }, problem, { problem = it }, MealPromptBuilder::repair) { read(it) }

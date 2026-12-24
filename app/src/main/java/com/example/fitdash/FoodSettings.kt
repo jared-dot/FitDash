@@ -35,7 +35,7 @@ fun FoodSourceSettings(aiReady: Boolean, changed: () -> Unit) {
         Text("From platform.fatsecret.com. One secret is enough. The Consumer Secret suits a phone best, because FatSecret only accepts the Client Secret from IP addresses you've listed in your account.", color = Muted, fontSize = 13.sp)
     }
     Rule()
-    SourceRow("AI estimates", "For dishes no database has. Uses your Meal AI Provider, and only when you tap it.", FoodSource.GEMINI,
+    SourceRow("AI estimates", "For dishes no database has. Uses the same AI Provider as the coach, and only when you tap it.", FoodSource.GEMINI,
         if (!sourceOn(context, FoodSource.GEMINI)) SourceState.Off else if (aiReady) SourceState.Ready else SourceState.KeyMissing) { tick++; changed() }
     Text("Keys are encrypted on this phone and left out of backups. What you type in the search goes to the databases that are on. Open Food Facts data is under the Open Database License.", color = Muted, fontSize = 13.sp)
 }

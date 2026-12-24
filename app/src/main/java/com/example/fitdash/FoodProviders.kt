@@ -272,7 +272,7 @@ fun readEstimate(text: String, asked: String, source: FoodSource = FoodSource.GE
 }
 
 /** Asks whichever AI is set up for meals. Gemini's keep the label they've always had in search results. */
-suspend fun estimateFood(c: Context, dish: String): FoodItem = firstThatWorks(MealAi.chain(c)) { ai ->
+suspend fun estimateFood(c: Context, dish: String): FoodItem = firstThatWorks(AiSetup.chain(c)) { ai ->
     readEstimate(AiClient.ask(ai, """Estimate the nutrition of one typical serving of this food, as it's usually cooked at home or served: "${dish.replace('"', '\'')}"
 Reply with JSON only: {"name": "Chicken Adobo", "serving": "1 cup with sauce", "grams": 240, "calories": 0, "protein": 0, "carbs": 0, "fat": 0, "assumptions": ""}
 grams is the weight of that serving. calories are kcal and the rest grams, all for the whole serving, and calories have to agree with the macros. If the text gives an amount, use that amount as the serving.

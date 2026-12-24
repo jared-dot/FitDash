@@ -192,7 +192,7 @@ object HealthSync {
     fun error(c: Context): String? = store(c).getString("error", null)
 
     /** Sends what changed since last time. `check` first looks at what Health Connect really has, so anything deleted there is written again. */
-    suspend fun push(c: Context, check: Boolean = false) = busy.withLock {
+    suspend fun push(c: Context, check: Boolean = false): Unit = busy.withLock {
         if (!wanted(c) || !Health.available(c)) return
         try {
             val kinds = allowed(Health.granted(c))

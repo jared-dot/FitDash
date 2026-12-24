@@ -44,7 +44,8 @@ const val MOST_OVER = 0.32f
 
 /** A progress bar that shows going past the goal: the goal itself stays full, then a gap, then a striped piece for the rest, in darker and lighter shades of the same color. */
 @Composable
-fun GoalBar(p: GoalProgress, color: Color, modifier: Modifier = Modifier.fillMaxWidth().height(10.dp), track: Color = WindowTrack) = Canvas(modifier) {
+fun GoalBar(p: GoalProgress, tint: Color, modifier: Modifier = Modifier.fillMaxWidth().height(10.dp), track: Color = WindowTrack) = Canvas(modifier) {
+    val color = fillOf(tint)
     val round = CornerRadius(size.height / 2)
     if (!p.isOver) {
         drawRoundRect(track, cornerRadius = round)

@@ -65,15 +65,15 @@ fun stepsFlag(d: Day, t: Targets, now: Int): Flag? {
 
 fun activeWindow(p: SharedPreferences) = ActiveWindow(p.getInt("active_from", 7 * 60), p.getInt("active_to", 22 * 60))
 
+/** The two times. The switch for the warnings is right on the main Settings page. */
 @Composable
-fun StepPaceSettings(t: Targets, changed: () -> Unit) {
+fun ActiveDaySettings(t: Targets, changed: () -> Unit) {
     val p = prefs(LocalContext.current)
     var picking by remember { mutableStateOf<String?>(null) }
     TimeRow("Active day starts", t.activeDay.from, "Set") { picking = "active_from" }
-    TimeRow("Active day ends", t.activeDay.to, "Set") { picking = "active_to" }
-    Text("Behind Pace only shows once more than half of this time has passed and you're well short of the steps expected by then.", color = Muted, fontSize = 13.sp)
     Rule()
-    ToggleRow("Smart Pace Warnings", "Ends the day with a calm note instead of a warning. Off keeps warning until the day is over.", t.smartPace) { p.edit().putBoolean("smart_pace", it).apply(); changed() }
+    TimeRow("Active day ends", t.activeDay.to, "Set") { picking = "active_to" }
+    Text("Steps are judged against how much of this time has passed. Behind Pace only shows once more than half of it is gone.", color = Muted, fontSize = 13.sp)
     picking?.let { key ->
         val start = key == "active_from"
         TimePanel(if (start) "Active day starts" else "Active day ends", if (start) t.activeDay.from else t.activeDay.to, canClear = p.contains(key), { picking = null }) { minutes ->

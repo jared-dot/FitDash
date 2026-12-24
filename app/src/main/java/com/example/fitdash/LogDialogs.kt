@@ -30,7 +30,7 @@ fun CalendarPanel(workoutDays: Set<String>, selected: LocalDate, close: () -> Un
     Panel("Calendar", close, listOf("Close" to close, "Today" to { pick(today) })) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconBtn(Ico.Left, "Previous month") { month = month.minusMonths(1) }
-            Text(month.format(DateTimeFormatter.ofPattern("MMMM yyyy")), Modifier.weight(1f), color = Color.White, fontSize = 17.sp,
+            Text(month.format(DateTimeFormatter.ofPattern("MMMM yyyy")), Modifier.weight(1f), color = Ink, fontSize = 17.sp,
                 fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
             IconBtn(Ico.Right, "Next month") { month = month.plusMonths(1) }
         }
@@ -45,12 +45,12 @@ fun CalendarPanel(workoutDays: Set<String>, selected: LocalDate, close: () -> Un
                         if (n == null) Spacer(Modifier.weight(1f)) else {
                             val day = month.atDay(n)
                             val worked = day.toString() in workoutDays
-                            val ring = if (day == selected) Color.White else if (day == today) Muted else Color.Transparent
+                            val ring = if (day == selected) Ink else if (day == today) Muted else Color.Transparent
                             Box(Modifier.weight(1f).aspectRatio(1f).padding(3.dp).clip(CircleShape)
                                 .background(if (worked) Pink else Color.Transparent).border(2.dp, ring, CircleShape)
                                 .clickable(onClickLabel = if (worked) "Open workout" else "Open day") { pick(day) },
                                 contentAlignment = Alignment.Center) {
-                                Text("$n", color = if (worked) Bg else Color.White, fontSize = 15.sp, fontWeight = if (worked) FontWeight.SemiBold else FontWeight.Normal)
+                                Text("$n", color = if (worked) textOn(Pink) else Ink, fontSize = 15.sp, fontWeight = if (worked) FontWeight.SemiBold else FontWeight.Normal)
                             }
                         }
                     }
@@ -73,9 +73,9 @@ fun CopyPanel(earlier: Map<String, List<SetEntry>>, close: () -> Unit, copy: (Li
         if (dates.isEmpty()) Text("No earlier workouts yet.", color = Muted)
         else {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconBtn(Ico.Left, "Older workout", if (index < dates.lastIndex) Color.White else Track) { if (index < dates.lastIndex) index++ }
-                Text(dayTitle(LocalDate.parse(dates[index])), Modifier.weight(1f), color = Color.White, textAlign = TextAlign.Center)
-                IconBtn(Ico.Right, "Newer workout", if (index > 0) Color.White else Track) { if (index > 0) index-- }
+                IconBtn(Ico.Left, "Older workout", if (index < dates.lastIndex) Ink else Track) { if (index < dates.lastIndex) index++ }
+                Text(dayTitle(LocalDate.parse(dates[index])), Modifier.weight(1f), color = Ink, textAlign = TextAlign.Center)
+                IconBtn(Ico.Right, "Newer workout", if (index > 0) Ink else Track) { if (index > 0) index-- }
             }
             day.groupBy { it.exercise }.forEach { (name, sets) ->
                 CheckRow(name, name !in skipped, sets.joinToString { "${fmt(it.weight)} × ${it.reps}" }) { on ->
@@ -110,7 +110,7 @@ fun ExerciseList(lifts: List<Lift>, query: String, type: (String) -> Unit, group
         group == "Favorites" -> lifts.filter { it.favorite }
         else -> lifts.filter { it.category == group }
     }
-    Column(modifier) {
+    Column(modifier.padding(top = pagePad.top)) {
         Entry(query, type, "Search exercises")
         Spacer(Modifier.height(10.dp))
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -118,7 +118,7 @@ fun ExerciseList(lifts: List<Lift>, query: String, type: (String) -> Unit, group
                 Column {
                     Row(Modifier.fillMaxWidth().clip(SmallShape).clickable { openGroup(name) }.padding(vertical = 16.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(width = 4.dp, height = 22.dp).background(groupColor(name), RoundedCornerShape(2.dp)))
-                        Text(name, Modifier.weight(1f).padding(start = 14.dp), color = Color.White, fontSize = 17.sp)
+                        Text(name, Modifier.weight(1f).padding(start = 14.dp), color = Ink, fontSize = 17.sp)
                         Icon24(Ico.Right, null, Muted, 20.dp)
                     }
                     Rule()
@@ -128,11 +128,11 @@ fun ExerciseList(lifts: List<Lift>, query: String, type: (String) -> Unit, group
                     Row(Modifier.fillMaxWidth().clip(SmallShape).clickable { pick(lift) }.heightIn(min = 56.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (chosen != null) Tick(lift.name in chosen, Modifier.padding(end = 14.dp).size(24.dp))
                         Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
-                            Text(lift.name, color = Color.White, fontSize = 16.sp)
+                            Text(lift.name, color = Ink, fontSize = 16.sp)
                             if (query.isNotBlank() || group == "Favorites") Text(lift.category, color = Muted, fontSize = 13.sp)
                         }
                         IconBtn(if (lift.favorite) Ico.Star else Ico.StarOutline, if (lift.favorite) "Remove from favorites" else "Add to favorites",
-                            if (lift.favorite) Gold else Color(0xFF6A6A75)) { favorite(lift) }
+                            if (lift.favorite) Gold else Faint) { favorite(lift) }
                     }
                     Rule()
                 }

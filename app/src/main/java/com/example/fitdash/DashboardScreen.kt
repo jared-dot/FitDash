@@ -11,9 +11,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -28,16 +26,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import kotlinx.coroutines.delay
 
 /** Where the dashboard can take you. */
-class Go(val log: () -> Unit, val body: () -> Unit, val settings: () -> Unit, val food: () -> Unit)
+class Go(val log: () -> Unit, val body: () -> Unit, val settings: (SettingsPage) -> Unit, val food: () -> Unit)
 
 /** `at` is the time of the last successful read, or 0. */
 class Sync(val live: Boolean, val busy: Boolean, val at: Long, val failed: Boolean, val now: () -> Unit)
@@ -50,10 +52,12 @@ fun ago(then: Long, now: Long): String {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<BodyEntry>, me: Me, bodySync: BodySync?, d: Day, t: Targets, status: Pair<String, Color>,
-    insights: Map<Mode, Insight>, hasKey: Boolean, cardio: Boolean, log: CoachLog, analyze: (Mode) -> String?, sync: Sync, changed: () -> Unit, jump: Int?, landed: () -> Unit, go: Go) {
+    cardio: Boolean, desk: CoachDesk, sync: Sync, changed: () -> Unit, jump: Int?, landed: () -> Unit, go: Go) {
     val context = LocalContext.current
     val today = LocalDate.now()
     var open by rememberSaveable { mutableIntStateOf(0) }
+    // With a bar at the bottom, this is a page to read: every card is open and none has a button
+    val glance = !Look.now.signature
     val s = remember(sets, t, today, me) { strength(sets, t.bw, today, me.mapping, me.female) }
     var standards by remember { mutableStateOf(false) }
     val b = remember(body, t, today) { BodyStats(body, t, today) }
@@ -72,17 +76,19 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
     }
 
     val pull = rememberPullToRefreshState()
-    PullToRefreshBox(isRefreshing = sync.busy, onRefresh = sync.now, state = pull, modifier = Modifier.fillMaxSize().background(Bg).systemBarsPadding(),
+    Page(null, Tab.HOME, keyboard = false, side = 0.dp) {
+    val pad = pagePad
+    PullToRefreshBox(isRefreshing = sync.busy, onRefresh = sync.now, state = pull, modifier = Modifier.weight(1f),
         indicator = {
-            PullToRefreshDefaults.Indicator(pull, sync.busy, Modifier.align(Alignment.TopCenter), containerColor = Raised, color = Color.White)
+            PullToRefreshDefaults.Indicator(pull, sync.busy, Modifier.align(Alignment.TopCenter).padding(top = pad.top), containerColor = Raised, color = Accent.takeIf { !Look.now.signature } ?: Ink)
         }) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().pageScroll().padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(headline(name, minute / 60), color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(headline(name, minute / 60), color = Ink, fontSize = if (Look.now.signature) 25.sp else 30.sp, lineHeight = if (Look.now.signature) TextUnit.Unspecified else 36.sp, fontFamily = TitleFont, fontWeight = Heavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(status.first, color = status.second, fontSize = 16.sp)
                 // Reading `minute` keeps "3 min ago" current
                 if (sync.live) Text(when {
@@ -92,26 +98,26 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
                     else -> minute.let { "Synced ${ago(sync.at, System.currentTimeMillis())}" }
                 }, color = if (sync.failed) Orange else Muted, fontSize = 13.sp)
             }
-            if (sync.live) IconBtn(Ico.Refresh, "Sync now", if (sync.busy) Track else Color.White) { if (!sync.busy) sync.now() }
+            if (sync.live) LoneBtn(Ico.Refresh, "Sync now", if (sync.busy) Faint else Ink) { if (!sync.busy) sync.now() }
             Spacer(Modifier.width(6.dp))
-            OnLight { Avatar(name, 52.dp, Modifier.semantics { contentDescription = "Settings" }.clip(CircleShape).clickable(onClick = go.settings)) }
+            OnLight {
+                Avatar(name, 52.dp, Modifier.semantics { contentDescription = "Settings" }.clip(CircleShape).clickable { go.settings(SettingsPage.MAIN) }) }
         }
         UpdateBanner()
-        CoachCard(insights, hasKey, { if (it == Mode.Today) todayFacts(d, t) else trainingFacts(sets, t.gym, today) }, today, analyze, go.settings) { question, withBody ->
-            chatPrompt(question, d, t, sets, if (withBody) b else null, today, sync.live, minute, me.takeIf { withBody }, s, log)
-        }
+        if (!glance) CoachCard(desk)
+        else desk.insights[Mode.Today]?.takeIf { it.date == today.toString() && it.live == sync.live }?.let { CoachNote(it) }
 
         SectionBar("Fitness")
         StatCard("Strength", "${s.weekSessions}/${t.gym} workouts this week",
             if (s.ranked) "${s.rank} • Level ${s.level}/$topTier" else s.rank,
-            Pink, s.progress, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, open == 0, spots[0], { toggle(0) }, go.log, always = { if (resting) WorkoutWindow(Modifier.padding(top = 14.dp)) }, info = { standards = true }, segments = topTier) {
+            Pink, s.progress, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, open == 0, spots[0], { toggle(0) }, go.log, always = { if (resting) WorkoutWindow(Modifier.padding(top = 14.dp)) }, info = ({ standards = true }).takeIf { !glance }, chip = true, segments = topTier) {
             if (!resting) WeekWindow(remember(sets, t, today) { weekStrip(sets, t.gym, today) })
-            Text(s.pr, color = Color.White, fontSize = 14.sp)
+            Text(s.pr, color = Ink, fontSize = 14.sp)
             Text(if (s.ranked) s.basis + if (s.unmapped.isEmpty()) "." else ". ${s.unmapped.size} exercise${if (s.unmapped.size == 1) " isn't" else "s aren't"} matched to a lift yet."
                 else if (s.secondary.isNotEmpty()) "Only secondary sets so far. Your level comes from primary ones. To change a role, tap it in the workout log."
                 else "Your level comes from bench, incline bench, squat, deadlift or RDL, pulldown or row, and overhead press. Log one to get it.", color = Muted, fontSize = 13.sp)
-            QuietButton("Strength Standards", Modifier.fillMaxWidth(), icon = Ico.Trophy) { standards = true }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (!glance) QuietButton("Strength Standards", Modifier.fillMaxWidth(), icon = Ico.Trophy) { standards = true }
+            if (!glance) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MainButton("Open Workout Log", Modifier.weight(1f), onClick = go.log)
                 if (!resting) QuietButton("Rest", icon = Ico.Hourglass) { if (RestTimer.recent) RestTimer.resume() else RestTimer.start(t.restSec, "") }
             }
@@ -127,22 +133,22 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             Fact("Best streak, last 30 days", days(d.bestStepStreak))
             if (sync.live) {
                 Rule()
-                d.stepSources.forEach { Fact(it.app, "%,d until ${clock(it.until)}".format(it.steps), if (it.app == d.stepsFrom) Teal else Color.White) }
+                d.stepSources.forEach { Fact(it.app, "%,d until ${clock(it.until)}".format(it.steps), if (it.app == d.stepsFrom) Teal else Ink) }
                 stepsNote(d)?.let { note ->
                     Text(note, color = if (d.stepsAllowed) Muted else Orange, fontSize = 13.sp)
                     if (!d.stepsAllowed || d.stepsFrom != null) QuietButton(if (d.stepsAllowed) "Open Health Connect" else "Open Settings", Modifier.fillMaxWidth(), icon = Ico.Link) {
-                        if (d.stepsAllowed) openHealthConnect(context) else go.settings()
+                        if (d.stepsAllowed) openHealthConnect(context) else go.settings(SettingsPage.HEALTH)
                     }
                 }
             }
             if (cardio) Activities(d.activities, today)
-            QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
+            if (!glance) QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
         }
         StatCard("Sleep", (if (d.sleepMin > 0) hm(d.sleepMin) else "No sleep recorded") + (d.sleepScore?.let { " • Score $it" } ?: ""),
             if (d.sleepStreak == 0) "No streak" else "${d.sleepStreak}-day streak",
             Violet, 4f * d.sleepMin / t.sleepMin, Glyph.Eye, sleepFlag(d, t), open == 2, spots[2], { toggle(2) }) {
             GaugeWindow("Bedtime window", sleepGauge(t.sleepMin, t.bedTarget, t.wakeTarget, minute), Violet)
-            QuietButton(if (t.bedTarget == null) "Set bedtime" else "Bedtime and reminder", Modifier.fillMaxWidth(), icon = Ico.Clock) { bedtime = true }
+            if (!glance) QuietButton(if (t.bedTarget == null) "Set bedtime" else "Bedtime and reminder", Modifier.fillMaxWidth(), icon = Ico.Clock) { bedtime = true }
             if (d.nights.isEmpty()) Fact("Last 7 nights", "No data")
             else {
                 val balance = sleepBalance(d, t.sleepMin)
@@ -154,10 +160,10 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
                     late > 10 -> ", ${duration(late)} late"
                     late < -10 -> ", ${duration(-late)} early"
                     else -> ", on target"
-                }, if (late != null && late > 30) Orange else Color.White)
+                }, if (late != null && late > 30) Orange else Ink)
                 Fact("Average wake time", d.wake?.let { clock(it) } ?: "No data")
             }
-            QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
+            if (!glance) QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
         }
 
         SectionBar("Body & Nutrition")
@@ -167,9 +173,8 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             Gold, 4f * ratio, Glyph.Flame, nutritionFlag(d, t, minute), open == 3, spots[3], { toggle(3) }) {
             val pending by remember { database(context).food().draftCount() }.collectAsState(0)
             GaugeWindow("Protein window", proteinGauge(d.protein, t.protein, d.kcal, t.kcal), Gold, goal = GoalProgress(d.protein, t.protein))
-            Macro("Carbs", d.carbs, t.carbs, Teal)
-            Macro("Fat", d.fat, t.fat, Violet)
-            Fact(if (room >= 0) "Calories left" else "Over by", "%,d kcal".format(kotlin.math.abs(room)), if (room >= 0) Color.White else Gold)
+            MacroSection(d.protein.toDouble(), d.carbs.toDouble(), d.fat.toDouble(), t, wide = true)
+            Fact(if (room >= 0) "Calories left" else "Over by", "%,d kcal".format(kotlin.math.abs(room)), if (room >= 0) Ink else Gold)
             Fact("7-day average", d.avgKcal?.let { "%,d kcal".format(it) } ?: "No data")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Today's source", Modifier.weight(1f), color = Muted, fontSize = 14.sp)
@@ -182,7 +187,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             }
             if (pending > 0) Text(if (pending == 1) "1 meal is waiting for an estimate and isn't counted yet." else "$pending meals are waiting for an estimate and aren't counted yet.", color = Gold, fontSize = 13.sp)
             // Last, like the main button of every other card
-            MainButton("Open Food Diary", Modifier.fillMaxWidth(), onClick = go.food)
+            if (!glance) MainButton("Open Food Diary", Modifier.fillMaxWidth(), onClick = go.food)
         }
         val fatLine = b.fat?.let {
             val old = daysBetween(it.date, today) > 14
@@ -197,11 +202,11 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             me.anchor?.let { Fact("DEXA anchor", "%.1f%%, ${scanAge(it, today)}".format(it.fat)) }
             bodySync?.let { BodySyncLines(it, today) }
             calibrationNote(b.rawFat, t)?.let { Text("$it, your own calibration", color = Muted, fontSize = 13.sp) }
-            MainButton(if (b.weight == null) "Log weight" else "Open Weight & Body Fat", Modifier.fillMaxWidth(), onClick = go.body)
+            if (!glance) MainButton(if (b.weight == null) "Log weight" else "Open Weight & Body Fat", Modifier.fillMaxWidth(), onClick = go.body)
         }
 
-        SectionBar("Quick launch")
-        AppLaunchers()
+        if (!glance) { SectionBar("Quick launch"); AppLaunchers() }
+    }
     }
     }
     if (standards) StandardsPanel(dao, sets, s, me) { standards = false }
@@ -212,13 +217,13 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
 @Composable
 private fun Activities(all: List<Activity>, today: LocalDate) {
     Rule()
-    Text("Recent activities", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-    if (all.isEmpty()) Text("Nothing in the last 14 days. Allow activities under Connected Apps in Settings if you haven't yet.", color = Muted, fontSize = 13.sp)
+    Text("Recent activities", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+    if (all.isEmpty()) Text("Nothing in the last 14 days. Allow activities under Health Connect in Settings if you haven't yet.", color = Muted, fontSize = 13.sp)
     all.take(5).forEach { a ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(width = 3.dp, height = 30.dp).background(Teal, CircleShape))
             Column(Modifier.weight(1f).padding(start = 11.dp)) {
-                Text(a.name, color = Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(a.name, color = Ink, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val day = a.start.toLocalDate()
                 Text("${dayTitle(day)}, ${clock(a.start.hour * 60 + a.start.minute)}", color = Muted, fontSize = 13.sp)
             }
@@ -241,26 +246,71 @@ fun AppLaunchers() {
 
 fun days(n: Int) = if (n == 1) "1 day" else "$n days"
 
-/** One line until it's opened: an Analyze button and a chevron. The status is already under the name above. */
+/** Everything the coach needs, for its card and its page alike. */
+class CoachDesk(val insights: Map<Mode, Insight>, val hasKey: Boolean, private val d: Day, private val t: Targets, private val sets: List<SetEntry>, private val body: List<BodyEntry>, private val me: Me, private val log: CoachLog,
+    private val live: Boolean, val analyze: (Mode) -> String?, val openSettings: () -> Unit) {
+    fun facts(mode: Mode, today: LocalDate) = if (mode == Mode.Today) todayFacts(d, t) else trainingFacts(sets, t.gym, today)
+    /** The question with the current data, for any AI chat. */
+    fun prompt(question: String, withBody: Boolean): String {
+        val today = LocalDate.now()
+        val now = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
+        return chatPrompt(question, d, t, sets, if (withBody) BodyStats(body, t, today) else null, today, live, now, me.takeIf { withBody }, strength(sets, t.bw, today, me.mapping, me.female), log)
+    }
+}
+
+/** What the coach has said about today or the week, and how to ask it again. `problem` is why the last try didn't start. */
 @Composable
-private fun CoachCard(insights: Map<Mode, Insight>, hasKey: Boolean, facts: (Mode) -> String, today: LocalDate, analyze: (Mode) -> String?, openSettings: () -> Unit, prompt: (String, Boolean) -> String) {
+private fun ColumnScope.CoachAnswer(desk: CoachDesk, mode: Mode, problem: String?) {
+    val today = LocalDate.now()
+    val busy = CoachJob.running != null
+    val insight = desk.insights[mode]
+    val error = problem ?: CoachJob.error?.takeIf { it.first == mode }?.second
+    var copying by remember { mutableStateOf(false) }
+    error?.let { Text(it, color = Orange, fontSize = 14.sp) }
+    CoachJob.running?.let { Text("Reading your ${it.name.lowercase().replace("today", "day")}. You can leave this screen, and it keeps going.", color = Muted, fontSize = 14.sp) }
+    if (insight != null) {
+        Text(if (insight.date == today.toString()) "From " + (if (insight.at == 0L) "today" else clock(java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(insight.at), java.time.ZoneId.systemDefault()).let { it.hour * 60 + it.minute }))
+            else "From ${runCatching { dayTitle(LocalDate.parse(insight.date)).replace("Yesterday", "yesterday") }.getOrDefault(insight.date)}", color = Muted, fontSize = 13.sp)
+        insight.call?.let { c ->
+            val tone = when (c.call) { INCREASE -> Teal; DECREASE -> Orange; else -> Green }
+            Column(Modifier.fillMaxWidth().clip(SmallShape).background(tone.copy(alpha = 0.12f)).border(1.dp, tone.copy(alpha = 0.5f), SmallShape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Calorie Call", color = Muted, fontSize = 13.sp)
+                Text(c.call + if (c.delta.isEmpty()) "" else " ${c.delta}", color = tone, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text(c.why, color = Ink, fontSize = 14.sp, lineHeight = 20.sp)
+                if (c.note.isNotEmpty()) Text(c.note, color = Gold, fontSize = 13.sp)
+            }
+        }
+        insight.plain?.let { Text(it, color = Ink, fontSize = 15.sp, lineHeight = 22.sp) }
+        Bullets("On track", insight.good, Ico.Check, Green)
+        if (mode == Mode.Today) Bullets("Next wins", insight.fixes, Ico.Star, Teal) else Bullets("Adjust", insight.fixes, Ico.Alert, Orange)
+        if (!insight.live) Text("Steps, sleep and food were mock data.", color = Muted, fontSize = 13.sp)
+    } else if (!busy) Text(if (desk.hasKey) if (mode == Mode.Today) "Tap Analyze for what you can still hit today." else "Tap Analyze for your trends and what to adjust next week."
+        else "Set up a free AI in Settings, and the coach, meals and food estimates all use it. Copy prompt works without one.", color = Muted, fontSize = 14.sp)
+    Text(desk.facts(mode, today), color = Muted, fontSize = 13.sp)
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (!desk.hasKey) MainButton("Set Up AI", Modifier.weight(1f), onClick = desk.openSettings)
+        QuietButton("Copy prompt", Modifier.weight(1f), icon = Ico.Copy) { copying = true }
+    }
+    if (copying) CopyPromptPanel(desk::prompt) { copying = false }
+}
+
+/** On the dashboard of the signature look. One line until it's opened: an Analyze button and a chevron. The status is already under the name above. */
+@Composable
+private fun CoachCard(desk: CoachDesk) {
     val busy = CoachJob.running != null
     var open by rememberSaveable { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf(Mode.Today) }
-    val insight = insights[mode]
     var problem by remember { mutableStateOf<String?>(null) }
-    val error = problem ?: CoachJob.error?.takeIf { it.first == mode }?.second
-    var copying by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().card(open)) {
         Row(Modifier.fillMaxWidth().clip(CardShape).clickable(onClickLabel = if (open) "Collapse" else "Expand") { open = !open }.heightIn(min = 58.dp).padding(start = 16.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text("AI Coach", Modifier.weight(1f), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text("AI Coach", Modifier.weight(1f), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             OnLight {
-                Text(if (busy) "Analyzing…" else "Analyze", Modifier.clip(SmallShape).background(if (busy) Track else Pink).clickable(enabled = !busy) {
+                Text(if (busy) "Analyzing…" else "Analyze", Modifier.clip(SmallShape).background(if (busy) Track else Accent).clickable(enabled = !busy) {
                     open = true
                     problem = null
-                    if (hasKey) problem = analyze(mode)
-                }.padding(horizontal = 13.dp, vertical = 8.dp), color = if (busy) Muted else Bg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    if (desk.hasKey) problem = desk.analyze(mode)
+                }.padding(horizontal = 13.dp, vertical = 8.dp), color = if (busy) Muted else textOn(Accent), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.width(8.dp))
             Icon24(if (open) Ico.Up else Ico.Down, if (open) "Collapse coach" else "Expand coach", Muted, 22.dp)
@@ -269,35 +319,34 @@ private fun CoachCard(insights: Map<Mode, Insight>, hasKey: Boolean, facts: (Mod
             Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                 Rule()
                 Segments(Mode.entries.map { it.name }, mode.ordinal, Modifier.width(196.dp), compact = true) { mode = Mode.entries[it]; problem = null }
-                error?.let { Text(it, color = Orange, fontSize = 14.sp) }
-                CoachJob.running?.let { Text("Reading your ${it.name.lowercase().replace("today", "day")}. You can leave this screen, and it keeps going.", color = Muted, fontSize = 14.sp) }
-                if (insight != null) {
-                    Text(if (insight.date == today.toString()) "From " + (if (insight.at == 0L) "today" else clock(java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(insight.at), java.time.ZoneId.systemDefault()).let { it.hour * 60 + it.minute }))
-                        else "From ${runCatching { dayTitle(LocalDate.parse(insight.date)).replace("Yesterday", "yesterday") }.getOrDefault(insight.date)}", color = Muted, fontSize = 13.sp)
-                    insight.call?.let { c ->
-                        val tone = when (c.call) { INCREASE -> Teal; DECREASE -> Orange; else -> Green }
-                        Column(Modifier.fillMaxWidth().clip(SmallShape).background(tone.copy(alpha = 0.12f)).border(1.dp, tone.copy(alpha = 0.5f), SmallShape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Calorie Call", color = Muted, fontSize = 13.sp)
-                            Text(c.call + if (c.delta.isEmpty()) "" else " ${c.delta}", color = tone, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                            Text(c.why, color = Color.White, fontSize = 14.sp, lineHeight = 20.sp)
-                            if (c.note.isNotEmpty()) Text(c.note, color = Gold, fontSize = 13.sp)
-                        }
-                    }
-                    insight.plain?.let { Text(it, color = Color.White, fontSize = 15.sp, lineHeight = 22.sp) }
-                    Bullets("On track", insight.good, Ico.Check, Green)
-                    if (mode == Mode.Today) Bullets("Next wins", insight.fixes, Ico.Star, Teal) else Bullets("Adjust", insight.fixes, Ico.Alert, Orange)
-                    if (!insight.live) Text("Steps, sleep and food were mock data.", color = Muted, fontSize = 13.sp)
-                } else if (!busy) Text(if (hasKey) if (mode == Mode.Today) "Tap Analyze for what you can still hit today." else "Tap Analyze for your trends and what to adjust next week."
-                    else "Add a free Gemini API key in Settings to use the coach. Copy prompt works without one.", color = Muted, fontSize = 14.sp)
-                Text(facts(mode), color = Muted, fontSize = 13.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!hasKey) MainButton("Add key", Modifier.weight(1f), onClick = openSettings)
-                    QuietButton("Copy prompt", Modifier.weight(1f), icon = Ico.Copy) { copying = true }
-                }
+                CoachAnswer(desk, mode, problem)
             }
         }
     }
-    if (copying) CopyPromptPanel(prompt) { copying = false }
+}
+
+/** The coach's own page, in the templates with a bar at the bottom. */
+@Composable
+fun CoachScreen(desk: CoachDesk, back: () -> Unit) {
+    val busy = CoachJob.running != null
+    var mode by rememberSaveable { mutableStateOf(Mode.Today) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    Page({
+        TopBar("Coach", back, "Back to dashboard", root = true)
+        Segments(Mode.entries.map { it.name }, mode.ordinal, Modifier.padding(bottom = 10.dp), compact = true) { mode = Mode.entries[it]; problem = null }
+    }, Tab.COACH, keyboard = false) {
+        Column(Modifier.weight(1f).pageScroll().padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (desk.hasKey) MainButton(if (busy) "Analyzing…" else if (mode == Mode.Today) "Analyze Today" else "Analyze the Week", Modifier.fillMaxWidth(), enabled = !busy) { problem = desk.analyze(mode) }
+            Column(Modifier.fillMaxWidth().card().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { CoachAnswer(desk, mode, problem) }
+        }
+    }
+}
+
+/** What the coach said today, to read in passing. */
+@Composable
+private fun CoachNote(insight: Insight) = Column(Modifier.fillMaxWidth().card().padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    if (insight.fixes.isNotEmpty()) Bullets("Next wins", insight.fixes.take(2), Ico.Star, Teal)
+    else insight.plain?.let { Text(it, color = Ink, fontSize = 15.sp, lineHeight = 21.sp) }
 }
 
 @Composable
@@ -308,7 +357,7 @@ private fun Bullets(title: String, lines: List<String>, icon: Ico, color: Color)
         lines.forEach { line ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.padding(top = 2.dp)) { Icon24(icon, null, color, 17.dp) }
-                Text(line, Modifier.weight(1f), color = Color.White, fontSize = 15.sp, lineHeight = 21.sp)
+                Text(line, Modifier.weight(1f), color = Ink, fontSize = 15.sp, lineHeight = 21.sp)
             }
         }
     }
@@ -328,7 +377,7 @@ private fun CopyPromptPanel(prompt: (String, Boolean) -> String, close: () -> Un
     })) {
         Entry(question, { question = it }, "Your question (optional)", singleLine = false)
         CheckRow("Include weight and body fat", withBody) { withBody = it }
-        Text("Copies your question with today's foods, your last 7 days, walks, workouts, sleep and goals. It works without a Gemini key, and nothing is sent until you paste it somewhere.",
+        Text("Copies your question with today's foods, your last 7 days, walks, workouts, sleep and goals. It works without an API key, and nothing is sent until you paste it somewhere.",
             color = Muted, fontSize = 13.sp)
     }
 }
@@ -346,22 +395,9 @@ private fun WeekDots(values: List<Int>, goal: Int) {
             val now = day == today
             Column(Modifier.width(36.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 val dot = Modifier.size(18.dp)
-                Box(if (v >= goal) dot.background(Teal, CircleShape) else dot.border(2.dp, if (now) Gold else Track, CircleShape))
-                Text(if (now) "Now" else day.dayOfWeek.name.take(1), color = if (now) Color.White else Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                Box(if (v >= goal) dot.background(fillOf(Teal), CircleShape) else dot.border(2.dp, if (now) Gold else Track, CircleShape))
+                Text(if (now) "Now" else day.dayOfWeek.name.take(1), color = if (now) Ink else Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
             }
-        }
-    }
-}
-
-@Composable
-private fun Macro(label: String, grams: Int, goal: Int, color: Color) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.width(60.dp), color = Muted, fontSize = 14.sp)
-        val p = GoalProgress(grams, goal)
-        GoalBar(p, color, modifier = Modifier.weight(1f).height(7.dp), track = Track)
-        Column(Modifier.width(98.dp), horizontalAlignment = Alignment.End) {
-            Text("$grams / $goal g", color = Color.White, fontSize = 14.sp)
-            p.overText("g")?.let { Text(it, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
         }
     }
 }
@@ -370,28 +406,59 @@ private fun Macro(label: String, grams: Int, goal: Int, color: Color) {
 @Composable
 private fun StatCard(
     title: String, line1: String, line2: String, accent: Color, progress: Float, glyph: Glyph, flag: Flag?,
-    selected: Boolean, spot: BringIntoViewRequester, onTap: () -> Unit, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {}, info: (() -> Unit)? = null, segments: Int = 4,
+    selected: Boolean, spot: BringIntoViewRequester, onTap: () -> Unit, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {}, info: (() -> Unit)? = null, chip: Boolean = false, segments: Int = 4,
     detail: @Composable ColumnScope.() -> Unit
 ) {
-    Column(Modifier.bringIntoViewRequester(spot).fillMaxWidth().card(selected).combinedClickable(onClick = onTap, onDoubleClick = onDoubleTap).padding(horizontal = 18.dp, vertical = 20.dp)) {
-        Row(Modifier.heightIn(min = 96.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Only the signature look has cards to open and close
+    val taps = Look.now.signature
+    Column(Modifier.bringIntoViewRequester(spot).fillMaxWidth().card(selected && taps).then(if (taps) Modifier.combinedClickable(onClick = onTap, onDoubleClick = onDoubleTap) else Modifier).padding(horizontal = 18.dp, vertical = if (Look.now.signature) 20.dp else 17.dp)) {
+        val color = if (flag == null) accent else levelColor(flag.level, accent)
+        Row(Modifier.heightIn(min = if (Look.now.signature) 96.dp else 60.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, color = accent, fontSize = 21.sp, fontWeight = FontWeight.Medium)
+                CardTitle(title, accent)
                 if (flag != null) Callout(flag)
-                Text(line1, color = Color.White, fontSize = 16.sp)
-                if (info == null) Text(line2, color = Muted, fontSize = 14.sp)
-                else Row(Modifier.padding(top = 3.dp).clip(SmallShape).background(accent.copy(alpha = 0.14f)).clickable(onClickLabel = "Strength Standards", onClick = info).padding(horizontal = 10.dp, vertical = 7.dp),
+                Lead(line1)
+                if (!chip) Text(line2, color = Muted, fontSize = 14.sp)
+                else Row(Modifier.padding(top = 3.dp).clip(SmallShape).background(accent.copy(alpha = 0.14f)).then(if (info != null) Modifier.clickable(onClickLabel = "Strength Standards", onClick = info) else Modifier).padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text(line2, color = Color.White, fontSize = 14.sp)
-                    Icon24(Ico.Info, "Strength Standards", accent, 17.dp)
+                    Text(line2, color = Ink, fontSize = 14.sp)
+                    if (info != null) Icon24(Ico.Info, "Strength Standards", accent, 17.dp)
                 }
             }
             // The title keeps the card's own color, and the ring carries the warning
-            SegmentedRing(progress, if (flag == null) accent else levelColor(flag.level, accent), glyph, title, mark = flag?.mark, segments = segments)
+            SegmentedRing(progress, color, glyph, title, mark = flag?.mark, segments = segments)
+        }
+        if (Look.now.template == AppTemplate.SWISS) Box(Modifier.padding(top = 14.dp).fillMaxWidth().height(6.dp).background(Track)) {
+            Box(Modifier.fillMaxWidth((progress / segments).coerceIn(0f, 1f)).fillMaxHeight().background(fillOf(color)))
         }
         always()
-        AnimatedVisibility(selected) {
+        AnimatedVisibility(selected || !taps) {
             Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = detail)
         }
     }
+}
+
+@Composable
+private fun CardTitle(title: String, accent: Color) = when (Look.now.template) {
+    AppTemplate.GTA6 -> Text(title, color = accent, fontSize = 21.sp, fontWeight = FontWeight.Medium)
+    AppTemplate.LIQUID_GLASS -> Text(title, color = accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    AppTemplate.SWISS -> Text(title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+    AppTemplate.WARM_PAPER -> Text(title, color = accent, fontSize = 19.sp, fontFamily = TitleFont, fontWeight = FontWeight.SemiBold)
+}
+
+private val leading = Regex("""^\d[\d,.]*(?:h \d+m|h|m| min| lbs|/\d+)?(?= |$)""")
+
+/** The number a line starts with, and the rest. Nothing for a line that starts with a word. */
+fun leadOf(line: String): Pair<String, String>? = leading.find(line)?.value?.let { it to line.removePrefix(it) }
+
+/** A card's main line. Outside the signature look, the number in it is what you see first. */
+@Composable
+private fun Lead(line: String) {
+    val parts = if (Look.now.signature) null else leadOf(line)
+    if (parts == null) { Text(line, color = Ink, fontSize = if (Look.now.signature) 16.sp else 17.sp, fontWeight = if (Look.now.signature) null else FontWeight.Medium); return }
+    val big = if (Look.now.template == AppTemplate.SWISS) 36.sp else 27.sp
+    Text(buildAnnotatedString {
+        withStyle(SpanStyle(fontSize = big, fontWeight = FontWeight.Bold, letterSpacing = if (Look.now.template == AppTemplate.SWISS) (-1.2).sp else (-0.4).sp)) { append(parts.first) }
+        withStyle(SpanStyle(color = Muted, fontSize = 15.sp)) { append(parts.second) }
+    }, color = Ink, lineHeight = big * 1.15f)
 }

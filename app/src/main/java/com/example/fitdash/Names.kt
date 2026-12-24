@@ -165,7 +165,7 @@ private fun writeNames(db: SupportSQLiteDatabase, old: NameState, new: NameState
             rows.chunked(500).forEach { some -> db.execSQL("UPDATE $table SET exercise = ? WHERE id IN (${some.joinToString { "${it.id}" }})", arrayOf(name)) } }
     (old.exercises.keys - new.exercises.keys).forEach { db.execSQL("DELETE FROM Exercise WHERE name = ?", arrayOf(it)) }
     new.exercises.values.filter { old.exercises[it.name] != it }.forEach { e ->
-        db.execSQL("INSERT OR REPLACE INTO Exercise (name, category, favorite, notes, increment, rest, graph) VALUES (?, ?, ?, ?, ?, ?, ?)", arrayOf(e.name, e.category, if (e.favorite) 1 else 0, e.notes, e.increment, e.rest, e.graph)) }
+        db.execSQL("INSERT OR REPLACE INTO Exercise (name, category, favorite, notes, increment, rest, graph) VALUES (?, ?, ?, ?, ?, ?, ?)", arrayOf<Any?>(e.name, e.category, if (e.favorite) 1 else 0, e.notes, e.increment, e.rest, e.graph)) }
     (old.aliases.keys - new.aliases.keys).forEach { db.execSQL("DELETE FROM ExerciseAlias WHERE rawName = ?", arrayOf(it)) }
     new.aliases.values.filter { old.aliases[it.rawName] != it }.forEach { a ->
         db.execSQL("INSERT OR REPLACE INTO ExerciseAlias (rawName, canonicalName, role, source) VALUES (?, ?, ?, ?)", arrayOf(a.rawName, a.canonicalName, a.role?.name, a.source)) }

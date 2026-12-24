@@ -18,6 +18,11 @@
     <!-- For installing an update you've downloaded in the app. Android asks you to allow it, and to confirm each one. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Keeps the rest timer going, with its countdown in the notification shade, while you're in another app or the screen is off -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Lets Android 16 show the time left in the status bar as well -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- The rest timer and the bedtime reminder have to fire on time with the phone locked -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
@@ -83,6 +88,9 @@
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
         </provider>
         <receiver android:name=".RestReceiver" android:exported="false" />
+        <service android:name=".RestService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Counts down the rest between two sets of a workout, started by the user, with the time left and its controls in the notification" />
+        </service>
         <receiver android:name=".BedReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

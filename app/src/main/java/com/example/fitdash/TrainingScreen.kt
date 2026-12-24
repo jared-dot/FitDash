@@ -38,14 +38,17 @@ fun TrainingScreen(dao: SetDao, all: List<SetEntry>, lift: Lift, details: Exerci
     val saved = details ?: Exercise(lift.name, lift.category, lift.favorite)
     val rest = saved.rest ?: t.restSec
 
-    Column(Modifier.fillMaxSize().background(Bg).systemBarsPadding().imePadding().padding(horizontal = 14.dp)) {
-        TopBar(lift.name, back, "Back to workout", dayTitle(date)) {
+    Page({
+        // Changes the moment the last set is ticked off
+        val done = remember(mine, date) { exerciseDone(mine.filter { it.date == date.toString() }) }
+        TopBar(lift.name, back, "Back to workout", if (done) "${dayTitle(date)} • Complete" else dayTitle(date)) {
             IconBtn(Ico.Clock, "Rest timer") { panel = Open.Rest }
             IconBtn(Ico.Trophy, "Personal records") { panel = Open.Records }
             IconBtn(Ico.Info, "Exercise details") { panel = Open.Info }
         }
         Segments(listOf("Track", "History", "Graph"), tab) { tab = it }
         WorkoutWindow(Modifier.padding(top = 12.dp))
+    }) {
         when (tab) {
             0 -> TrackTab(dao, all, mine, lift, date.toString(), movements, won, saved.increment ?: t.increment, rest, slots, open)
             1 -> HistoryTab(dao, all, mine, won, saved.increment ?: t.increment)
@@ -93,17 +96,17 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
         if (next != null) open(next)
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+    Column(Modifier.fillMaxSize().pageScroll().padding(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (partners.size > 1) Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text("Superset ${supersetLetter(group)}", color = supersetColor(group), fontSize = 13.sp, fontWeight = FontWeight.Medium)
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 partners.forEach { name ->
                     val here = name == lift.name
-                    Box(Modifier.weight(1f).fillMaxHeight().clip(SmallShape).background(if (here) Color.White else CardBg)
+                    Box(Modifier.weight(1f).fillMaxHeight().clip(SmallShape).background(if (here) Pick else FieldBg)
                         .border(1.dp, supersetColor(group), SmallShape).clickable(enabled = !here) { open(name) }.padding(horizontal = 8.dp, vertical = 9.dp),
                         contentAlignment = Alignment.Center) {
-                        Text(plainName(name), color = if (here) Bg else Color.White, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2,
+                        Text(plainName(name), color = if (here) textOn(Pick) else Ink, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2,
                             overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                     }
                 }
@@ -141,7 +144,7 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
         else Column(Modifier.card()) {
             today.forEachIndexed { i, set ->
                 if (i > 0) Rule()
-                Box(Modifier.fillMaxWidth().padding(3.dp).clip(SmallShape).background(if (set.id == selectedId) PinkDeep else Color.Transparent)
+                Box(Modifier.fillMaxWidth().padding(3.dp).clip(SmallShape).background(if (set.id == selectedId) AccentDeep else Color.Transparent)
                     .clickable(onClickLabel = "Select set to edit") {
                         if (selectedId == set.id) selectedId = null
                         else { selectedId = set.id; weight = fmt(set.weight); reps = "${set.reps}" }
@@ -169,10 +172,10 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
 /** One set in fixed columns, so weights, reps, trophies and ticks line up on every screen. */
 @Composable
 fun SetLine(set: SetEntry, pr: Boolean, number: Int? = null, onComment: (() -> Unit)? = null, onTick: (() -> Unit)? = null) {
-    val color = if (set.done) Color.White else Muted
+    val color = if (set.done) Ink else Muted
     Column {
         Row(Modifier.fillMaxWidth().heightIn(min = if (onTick != null) 48.dp else 34.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (onComment != null) IconBtn(Ico.Comment, "Comment", if (set.notes.isBlank()) Color(0xFF5A5A66) else Blue, Modifier.size(44.dp), onComment)
+            if (onComment != null) IconBtn(Ico.Comment, "Comment", if (set.notes.isBlank()) Faint else Blue, Modifier.size(44.dp), onComment)
             if (number != null) Text("$number", Modifier.width(22.dp), color = Muted, fontSize = 15.sp, textAlign = TextAlign.Center)
             Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) { if (pr) Icon24(Ico.Trophy, "Personal record", Gold, 20.dp) }
             Text(fmt(set.weight), Modifier.weight(1f), color = color, fontSize = 17.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End)
@@ -193,8 +196,8 @@ private fun HistoryTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, w
     var chosen by remember { mutableStateOf<SetEntry?>(null) }
     var editing by remember { mutableStateOf<SetEntry?>(null) }
     val days = remember(mine) { mine.filter { it.done }.groupBy { it.date }.toList().sortedByDescending { it.first } }
-    if (days.isEmpty()) { Text("No history for this exercise yet.", Modifier.padding(vertical = 24.dp), color = Muted); return }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    if (days.isEmpty()) { Text("No history for this exercise yet.", Modifier.padding(top = pagePad.top).padding(vertical = 24.dp), color = Muted); return }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = pagePad.top + 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(days) { (date, sets) ->
             Column(Modifier.fillMaxWidth().card().padding(horizontal = 14.dp, vertical = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -233,7 +236,7 @@ fun copyToToday(set: SetEntry, all: List<SetEntry>, today: LocalDate): SetEntry 
 private fun SetPanel(set: SetEntry, pr: Boolean, close: () -> Unit, edit: () -> Unit, copy: () -> Unit) {
     Panel(dayTitle(LocalDate.parse(set.date)), close, listOf("Edit Set" to edit, "Copy Set" to copy)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${fmt(set.weight)} lbs × ${set.reps}", Modifier.weight(1f), color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.SemiBold)
+            Text("${fmt(set.weight)} lbs × ${set.reps}", Modifier.weight(1f), color = Ink, fontSize = 27.sp, fontWeight = FontWeight.SemiBold)
             if (pr) Icon24(Ico.Trophy, "Personal record", Gold, 26.dp)
         }
         Rule()
@@ -275,8 +278,8 @@ fun DayPanel(date: LocalDate, all: List<SetEntry>, won: Set<Long>, viewing: Stri
             val here = s.name == viewing
             Column(if (!here) Modifier else Modifier.clip(SmallShape).background(Pink.copy(alpha = 0.12f)).border(1.5.dp, Pink, SmallShape).padding(horizontal = 10.dp, vertical = 9.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(s.name, Modifier.weight(1f), color = Color.White, fontSize = 16.sp, fontWeight = if (here) FontWeight.SemiBold else FontWeight.Medium)
-                    if (here) Text("Viewing", Modifier.background(Pink, SmallShape).padding(horizontal = 8.dp, vertical = 2.dp), color = Bg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(s.name, Modifier.weight(1f), color = Ink, fontSize = 16.sp, fontWeight = if (here) FontWeight.SemiBold else FontWeight.Medium)
+                    if (here) Text("Viewing", Modifier.background(Pink, SmallShape).padding(horizontal = 8.dp, vertical = 2.dp), color = textOn(Pink), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
                 if (showsRole(s, movements)) RoleChip(s) { flip(s) }
                 Box(Modifier.padding(top = 5.dp, bottom = 2.dp).fillMaxWidth().height(2.dp).background(groupColor(categoryOf(s.sets.first().category, s.name))))
@@ -300,11 +303,11 @@ private fun RecordsPanel(mine: List<SetEntry>, close: () -> Unit) {
             if (best != null) Fact("Estimated 1RM", "${e1rmText(best)}, from ${fmt(best.weight)} × ${best.reps}")
             Rule()
             records.forEach { r ->
-                val color = if (r.own) Color.White else Color(0xFF7A7A86)
+                val color = if (r.own) Ink else Dim
                 Row {
                     Text("${r.reps} RM", Modifier.width(64.dp), color = color, fontSize = 15.sp)
                     Text("${fmt(r.weight)} lbs", Modifier.weight(1f), color = color, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text(dayTitle(LocalDate.parse(r.date)), color = if (r.own) Muted else Color(0xFF7A7A86), fontSize = 13.sp)
+                    Text(dayTitle(LocalDate.parse(r.date)), color = if (r.own) Muted else Dim, fontSize = 13.sp)
                 }
             }
             if (records.any { !it.own }) Text("Dimmed records come from a set with more reps.", color = Muted, fontSize = 13.sp)
@@ -321,7 +324,7 @@ fun InfoPanel(saved: Exercise, t: Targets, save: (Exercise) -> Unit, close: () -
     var rest by remember { mutableStateOf(saved.rest?.toString().orEmpty()) }
     var graph by remember { mutableIntStateOf(Metric.entries.indexOfFirst { it.name == saved.graph }.coerceAtLeast(0)) }
     if (!editing) Panel(saved.name, close, listOf("Edit" to { editing = true }, "Close" to close)) {
-        Text(saved.notes.ifBlank { "No notes yet." }, color = if (saved.notes.isBlank()) Muted else Color.White, fontSize = 17.sp)
+        Text(saved.notes.ifBlank { "No notes yet." }, color = if (saved.notes.isBlank()) Muted else Ink, fontSize = 17.sp)
         Info("Weight increment", saved.increment?.let { "${fmt(it)} lbs" } ?: "${fmt(t.increment)} lbs (app default)")
         Info("Rest time", saved.rest?.let { "$it seconds" } ?: "${t.restSec} seconds (app default)")
         Info("Default graph", Metric.entries[graph].label)
@@ -342,7 +345,7 @@ fun InfoPanel(saved: Exercise, t: Targets, save: (Exercise) -> Unit, close: () -
 private fun Info(label: String, value: String) {
     Rule()
     Column {
-        Text(label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Text(value, color = Muted, fontSize = 15.sp)
     }
 }

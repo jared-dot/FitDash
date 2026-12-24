@@ -188,6 +188,8 @@ interface FoodDao {
             log(listOf(entryOf(saved, amount, unit, date, meal, now)))
         }
     }
+    /** Takes a food out of Recent. One of your own stays in My Foods, and any other can be searched for again. What you logged with it stays as it is. */
+    suspend fun forget(food: FoodItem) { if (food.mine) updateFood(food.copy(lastUsed = 0, uses = 0)) else deleteFood(food) }
     @Query("SELECT basis FROM SavedRecipe WHERE id = :id") suspend fun recipeBasis(id: Long): WeightBasis?
     @Query("UPDATE SavedRecipe SET lastUsed = :now, uses = uses + 1 WHERE id = :id") suspend fun usedRecipe(id: Long, now: Long)
 

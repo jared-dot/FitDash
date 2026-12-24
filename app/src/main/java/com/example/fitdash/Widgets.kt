@@ -95,7 +95,9 @@ class WidgetWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
 object Widgets {
     val kinds = listOf(ALL to AllWidget::class.java, 0 to StrengthWidget::class.java, 1 to StepsWidget::class.java, 2 to SleepWidget::class.java, 3 to NutritionWidget::class.java)
-    private val accents = listOf(Pink, Teal, Violet, Gold)
+    // Widgets lie on your wallpaper, so they keep the signature colors in every template
+    private val hues = Night.main
+    private val accents = listOf(hues.pink, hues.teal, hues.violet, hues.gold)
     private val glyphs = listOf(Glyph.Heart, Glyph.Bolt, Glyph.Eye, Glyph.Flame)
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val drawing = Mutex()
@@ -174,11 +176,11 @@ object Widgets {
 
         /** The dashboard's colors, deepened on light glass so they stay readable. */
         fun tone(color: Color) = if (dark) color else when (color) {
-            Pink -> Color(0xFFC03A6B); Teal -> Color(0xFF0B8571); Violet -> Color(0xFF6746CF); Gold -> Color(0xFF9A6A00)
-            Orange -> Color(0xFFBF5300); Red -> Color(0xFFCB2431)
+            hues.pink -> Color(0xFFC03A6B); hues.teal -> Color(0xFF0B8571); hues.violet -> Color(0xFF6746CF); hues.gold -> Color(0xFF9A6A00)
+            hues.orange -> Color(0xFFBF5300); hues.red -> Color(0xFFCB2431)
             else -> color
         }
-        fun hue(kind: Int, flag: Flag?) = tone(if (flag == null) accents[kind] else levelColor(flag.level, Orange))
+        fun hue(kind: Int, flag: Flag?) = tone(if (flag == null) accents[kind] else if (flag.level >= 2) hues.red else hues.orange)
 
         /** The see-through glass: veil, gloss and rim with the same corners, larger on larger widgets. */
         fun RemoteViews.back(glass: Glass): RemoteViews = apply {
@@ -307,7 +309,7 @@ object Widgets {
                 else if (tall || size.height - 16 >= 40 * font + 8) {
                     setViewVisibility(R.id.bar, View.VISIBLE)
                     // Nutrition's bar is protein, so it keeps its own color when calories are over
-                    setImageViewBitmap(R.id.bar, barPicture(s.bar, if (kind == 3) tone(Gold) else color, if (tall) size.width - 28 else size.width * .5f))
+                    setImageViewBitmap(R.id.bar, barPicture(s.bar, if (kind == 3) tone(hues.gold) else color, if (tall) size.width - 28 else size.width * .5f))
                 }
                 opens(kind, s)
             }

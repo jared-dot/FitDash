@@ -109,46 +109,47 @@ fun rememberMinute(): Int {
     return minute
 }
 
-fun tinted(accent: Color) = accent.copy(alpha = 0.2f).compositeOver(CardBg)
+/** A box in a light shade of its color. On glass it stays clear, so the light behind it still comes through. */
+fun tinted(accent: Color) = if (Look.now.glass) accent.copy(alpha = 0.14f) else accent.copy(alpha = if (Look.now.signature) 0.2f else 0.13f).compositeOver(CardBg)
 
 @Composable
-fun WindowBox(title: String, value: String, note: String, accent: Color, valueColor: Color = Color.White, icon: Ico = Ico.Hourglass, bar: @Composable () -> Unit) {
+fun WindowBox(title: String, value: String, note: String, accent: Color, valueColor: Color = Ink, icon: Ico = Ico.Hourglass, bar: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().clip(SmallShape).background(tinted(accent)).padding(horizontal = 12.dp, vertical = 11.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), color = Color.White, fontSize = 15.sp)
+            Text(title, Modifier.weight(1f), color = Ink, fontSize = 15.sp)
             Text(value, Modifier.padding(horizontal = 8.dp), color = valueColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Icon24(icon, null, Color.White, 18.dp)
+            Icon24(icon, null, Ink, 18.dp)
         }
         Spacer(Modifier.height(9.dp))
         bar()
-        Text(note, Modifier.padding(top = 8.dp), color = Color(0xFFD5D5DE), fontSize = 13.sp)
+        Text(note, Modifier.padding(top = 8.dp), color = Soft, fontSize = 13.sp)
     }
 }
 
 /** `goal` is for food, where going over shows as a striped end. */
 @Composable
 fun GaugeWindow(title: String, g: Gauge, accent: Color, icon: Ico = Ico.Hourglass, goal: GoalProgress? = null) =
-    WindowBox(title, g.value, g.note, accent, if (goal?.isOver == true) accent else if (g.level == 0) Color.White else levelColor(g.level, accent), icon) {
+    WindowBox(title, g.value, g.note, accent, if (goal?.isOver == true) accent else if (g.level == 0) Ink else levelColor(g.level, accent), icon) {
         if (goal != null) GoalBar(goal, levelColor(g.level, accent), modifier = Modifier.fillMaxWidth().height(9.dp))
         else Bar(g.fraction, levelColor(g.level, accent), Modifier.fillMaxWidth().height(9.dp), WindowTrack)
     }
 
 @Composable
 fun WeekWindow(week: WeekStrip) =
-    WindowBox("Workout window", week.gauge.value, week.gauge.note, Pink, if (week.gauge.level == 0) Color.White else Orange) {
+    WindowBox("Workout window", week.gauge.value, week.gauge.note, Pink, if (week.gauge.level == 0) Ink else Orange) {
         Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = "Trained ${week.days.count { it }} days this week" },
             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             week.days.forEachIndexed { i, trained ->
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     val segment = Modifier.fillMaxWidth().height(9.dp).clip(CircleShape)
                     Box(when {
-                        trained -> segment.background(Color(0xFFFFD6E5))
-                        i == week.today -> segment.background(WindowTrack).border(1.5.dp, Color.White, CircleShape)
+                        trained -> segment.background(if (Look.now.signature) PinkSoft else fillOf(Pink))
+                        i == week.today -> segment.background(WindowTrack).border(1.5.dp, Ink, CircleShape)
                         // Days gone by without a workout fade out, and days still open stay visible
-                        i < week.today -> segment.background(Color(0x1AFFFFFF))
-                        else -> segment.background(Color(0x59F2A7C3))
+                        i < week.today -> segment.background(Ink.copy(alpha = 0.1f))
+                        else -> segment.background(fillOf(Pink).copy(alpha = 0.35f))
                     })
-                    Text("MTWTFSS"[i].toString(), Modifier.padding(top = 3.dp), color = if (i == week.today) Color.White else Muted, fontSize = 11.sp, textAlign = TextAlign.Center)
+                    Text("MTWTFSS"[i].toString(), Modifier.padding(top = 3.dp), color = if (i == week.today) Ink else Muted, fontSize = 11.sp, textAlign = TextAlign.Center)
                 }
             }
         }
@@ -164,8 +165,8 @@ fun WeightWindow(range: WeightRange?, change: Double?, note: String) =
                 val r = size.height / 2
                 drawRoundRect(WindowTrack, Offset(0f, r - h / 2), Size(size.width, h), CornerRadius(h / 2))
                 val x = r + range.at * (size.width - 2 * r)
-                drawCircle(Color.White, r, Offset(x, r))
-                drawCircle(Blue, r - 3.dp.toPx(), Offset(x, r))
+                drawCircle(Ink, r, Offset(x, r))
+                drawCircle(fillOf(Blue), r - 3.dp.toPx(), Offset(x, r))
             }
             Row(Modifier.fillMaxWidth().padding(top = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("%.1f low".format(range.low), color = Muted, fontSize = 12.sp)

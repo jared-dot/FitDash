@@ -1,10 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="background">#0A0A0D</color>
+    <color name="background_light">#F6F5F3</color>
     <style name="FitDash" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/background</item>
         <item name="android:colorBackground">@color/background</item>
         <item name="android:colorPrimary">@color/background</item>
         <item name="android:colorAccent">#F2A7C3</item>
+    </style>
+    <!-- Only what the app opens on after a light template was chosen. The screens themselves are drawn by Look.kt. -->
+    <style name="FitDash.Light" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/background_light</item>
+        <item name="android:colorBackground">@color/background_light</item>
+        <item name="android:colorPrimary">@color/background_light</item>
+        <item name="android:colorAccent">#0A5BC8</item>
     </style>
 </resources>

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -69,7 +68,7 @@ fun DiagnosticsPanel(close: () -> Unit) {
         else {
             Fact("Last attempt", time(last.at))
             Fact("Last success", SyncLog.workedAt(context)?.let { time(it) } ?: "Never")
-            Fact("Steps permission", if (last.allowed) "Allowed" else "Not allowed", if (last.allowed) Color.White else Orange)
+            Fact("Steps permission", if (last.allowed) "Allowed" else "Not allowed", if (last.allowed) Ink else Orange)
             Fact("Aggregate, midnight to now", n(last.toNow))
             Fact("Aggregate, whole day", n(last.wholeDay))
             Fact("Step records today", n(last.records))
@@ -86,7 +85,7 @@ fun DiagnosticsPanel(close: () -> Unit) {
             }
         }
         if (log.size > 1) {
-            Text("Earlier", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text("Earlier", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             log.drop(1).forEach { Text(attemptText(it), color = Muted, fontSize = 12.sp) }
         }
     }

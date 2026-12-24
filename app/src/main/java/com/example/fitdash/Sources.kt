@@ -62,8 +62,8 @@ fun isPhone(id: String) = id == "android" || id.startsWith("com.android.healthco
 
 /** What the Steps card says about where the number comes from. Null when there's nothing to explain. */
 fun stepsNote(d: Day): String? = when {
-    !d.stepsAllowed -> "Health Connect isn't sharing steps with FitDash. In Settings, tap Allow the rest."
-    d.stepsFailed -> "Steps couldn't be read just now, so this may be behind. Health Connect Diagnostics in Settings says why."
+    !d.stepsAllowed -> "Health Connect isn't sharing steps with FitDash. Open Settings, Health Connect and tap Allow the rest."
+    d.stepsFailed -> "Steps couldn't be read just now, so this may be behind. Sync Diagnostics in Settings says why."
     d.stepsFrom != null -> "Using ${d.stepsFrom}'s own count. Health Connect's combined total is only %,d, because it ranks another source higher or leaves ${d.stepsFrom} out. ".format(d.stepsCombined) +
         "To fix that for every app, open Health Connect, then Manage data, Data sources and priority."
     d.stepSources.isEmpty() && d.steps == 0 -> "No app has sent any steps to Health Connect today. Open Google Health so it can sync."
@@ -80,7 +80,7 @@ fun readingText(r: Reading): String = "${dayTitle(r.at.toLocalDate())}, ${clock(
 
 /** Why there's no recent body fat, and what to do about it. Null when there is one. */
 fun fatNote(s: BodySync, today: LocalDate): String? = when {
-    !s.fatAllowed -> "Health Connect isn't sharing body fat with FitDash. In Settings, tap Allow the rest."
+    !s.fatAllowed -> "Health Connect isn't sharing body fat with FitDash. Open Settings, Health Connect and tap Allow the rest."
     s.fat == null && s.weight == null -> "No weigh-ins in Health Connect for the last 30 days. Turn on Health Connect in the app your scale uses, or type them in."
     s.fat == null -> "${s.weight!!.app} sent your weight on ${dayTitle(s.weight.at.toLocalDate())}, but no app has sent body fat in the last 30 days. " +
         "In that app's Health Connect settings, turn on body fat as well as weight. If it isn't offered, log it here with your weight."

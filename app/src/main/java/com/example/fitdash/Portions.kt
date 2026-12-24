@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -111,12 +110,12 @@ fun PortionSettings(restored: Int) {
     val r = mine ?: return
     fun save(next: PortionReferences) { mine = next; scope.launch { Portions.save(context, next) } }
     Text("For meals you can't weigh. Put your hand or an object next to the food, and the AI measures against it. Everything here is optional.", color = Muted, fontSize = 13.sp)
-    Text("My hand", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+    Text("My hand", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
     Entry(r.palm, { save(r.copy(palm = it)) }, "Palm", placeholder = "9 cm wide, 120 g of cooked chicken")
     Entry(r.fist, { save(r.copy(fist = it)) }, "Fist", placeholder = "Same as 1 cup of cooked rice")
     Entry(r.thumb, { save(r.copy(thumb = it)) }, "Thumb", placeholder = "6 cm long, 1 tablespoon of oil")
     Text("Weigh a palm-sized piece once and note it here. That makes every later estimate better.", color = Muted, fontSize = 13.sp)
-    Text("Usual object in the photo", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+    Text("Usual object in the photo", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
     val choices = listOf<Anchor?>(null) + Anchor.entries
     Picker(choices.map { it?.label ?: "None" }, choices.indexOf(r.anchor)) { save(r.copy(anchor = choices[it], size = "")) }
     if (r.anchor != null && r.anchor != Anchor.HAND) Entry(r.size, { save(r.copy(size = it)) }, if (r.anchor == Anchor.OTHER) "What it is and its size" else "Its size", placeholder = r.anchor.size.ifEmpty { "Blue bowl, 15 cm across" })

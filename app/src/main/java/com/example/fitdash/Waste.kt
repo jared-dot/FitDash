@@ -77,7 +77,7 @@ fun WasteSection(served: Double?, full: Macros, waste: Waste, change: (Waste) ->
     @Composable fun Preview() {
         if (served != null && served > 0 && waste.grams > 0) {
             Text(wasteSum(served, waste, unit), color = Teal, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text(eaten.short(), color = Color.White, fontSize = 13.sp)
+            Text(eaten.short(), color = Ink, fontSize = 13.sp)
         }
     }
     if (!open) {
@@ -86,20 +86,21 @@ fun WasteSection(served: Double?, full: Macros, waste: Waste, change: (Waste) ->
         return
     }
     var text by remember { mutableStateOf(if (waste.grams > 0) fmt(tenth(waste.grams)) else "") }
-    Column(Modifier.fillMaxWidth().glassCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Adjust Leftovers / Bones", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+    Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Adjust Leftovers / Bones", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         if (askServed) {
             var whole by remember { mutableStateOf(served?.let { fmt(tenth(it)) }.orEmpty()) }
             // Follows along when the amount changes, but not while it's being typed
-            LaunchedEffect(served) { if (served != null && number(whole)?.let { abs(it - served) < 0.06 } != true) whole = fmt(tenth(served)) }
-            Entry(whole, { whole = it; change(waste.copy(served = number(it)?.takeIf { g -> g in 0.1..20_000.0 })) }, "Weight as served ($unit)", keyboard = KeyboardType.Decimal)
+            val echo = remember { Echo() }
+            LaunchedEffect(served) { if (served != null && echo.isNew(tenth(served)) && number(whole)?.let { abs(it - served) < 0.06 } != true) whole = fmt(tenth(served)) }
+            Entry(whole, { whole = it; change(waste.copy(served = number(it)?.takeIf { g -> g in 0.1..20_000.0 }?.also { g -> echo.type(tenth(g)) })) }, "Weight as served ($unit)", keyboard = KeyboardType.Decimal)
         }
         Entry(text, { text = it; (if (it.isBlank()) 0.0 else number(it))?.takeIf { g -> g in 0.0..20_000.0 }?.let { g -> change(waste.copy(grams = g)) } }, "Waste / Bones ($unit)", keyboard = KeyboardType.Decimal)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             wasteNotes.forEach { n ->
                 val on = waste.note == n
-                Text(n, Modifier.clip(SmallShape).background(if (on) Color.White else Color.Transparent).border(1.dp, if (on) Color.White else Line, SmallShape).semantics { selected = on }
-                    .clickable(role = Role.Checkbox) { change(waste.copy(note = if (on) null else n)) }.padding(horizontal = 13.dp, vertical = 10.dp), color = if (on) Bg else Color.White, fontSize = 14.sp)
+                Text(n, Modifier.clip(SmallShape).background(if (on) Pick else Color.Transparent).border(1.dp, if (on) Pick else Line, SmallShape).semantics { selected = on }
+                    .clickable(role = Role.Checkbox) { change(waste.copy(note = if (on) null else n)) }.padding(horizontal = 13.dp, vertical = 10.dp), color = if (on) textOn(Pick) else Ink, fontSize = 14.sp)
             }
         }
         Entry(waste.note.orEmpty(), { change(waste.copy(note = it.take(60).ifEmpty { null })) }, "Note, optional")

@@ -9,7 +9,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -45,11 +44,11 @@ private fun LiftBlock(core: Core, lift: LiftLevel?, secondary: SetEntry?, bodywe
     val variant = lift?.variant ?: core.variants.first()
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(core.label, Modifier.weight(1f), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(core.label, Modifier.weight(1f), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Text(lift?.let { tiers[it.level] } ?: if (secondary != null) "Not rated" else "Not logged", color = if (lift == null) Muted else Pink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         }
         if (lift != null) {
-            Text("${e1rmText(lift.set)} e1RM, %.2f× bodyweight".format(lift.raw / bodyweight), color = Color.White, fontSize = 14.sp)
+            Text("${e1rmText(lift.set)} e1RM, %.2f× bodyweight".format(lift.raw / bodyweight), color = Ink, fontSize = 14.sp)
             Text("From ${fmt(lift.set.weight)} lbs × ${lift.set.reps} on ${plainName(lift.set.exercise)}, ${dayTitle(LocalDate.parse(lift.set.date))}", color = Muted, fontSize = 13.sp)
             if (lift.set.rough) Text("Wider error bar, because it's from 10 or more reps.", color = Gold, fontSize = 12.sp)
         }
@@ -59,11 +58,11 @@ private fun LiftBlock(core: Core, lift: LiftLevel?, secondary: SetEntry?, bodywe
                 val target = tierTarget(core, tier, variant, bodyweight, female)
                 val reached = lift != null && lift.level >= tier
                 val next = lift != null && lift.level == tier - 1
-                Row(Modifier.fillMaxWidth().clip(SmallShape).background(if (reached) Pink.copy(alpha = 0.2f) else CardBg)
+                Row(Modifier.fillMaxWidth().clip(SmallShape).background(if (reached) Pink.copy(alpha = if (Look.now.signature) 0.2f else 0.13f) else FieldBg)
                     .border(1.dp, if (next) Pink else Line, SmallShape).padding(horizontal = 11.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(tiers[tier], Modifier.weight(1f), color = if (reached || next) Pink else Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Text("%.2f×".format(target / bodyweight), color = Muted, fontSize = 12.sp)
-                    Text("%.0f lbs".format(target), Modifier.widthIn(min = 72.dp), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
+                    Text("%.0f lbs".format(target), Modifier.widthIn(min = 72.dp), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
                 }
             }
         }
@@ -109,11 +108,11 @@ private fun MergeSuggestions(dao: SetDao, sets: List<SetEntry>) {
     SectionBar("Merge Suggestions")
     if (ideas.isEmpty()) Text("No duplicates to review.", color = Muted, fontSize = 13.sp)
     ideas.forEach { idea ->
-        Column(Modifier.fillMaxWidth().clip(SmallShape).background(CardBg).border(1.dp, Line, SmallShape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(idea.source, color = Color.White, fontSize = 15.sp)
+        Column(Modifier.fillMaxWidth().clip(SmallShape).background(FieldBg).border(1.dp, Line, SmallShape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(idea.source, color = Ink, fontSize = 15.sp)
             Text("${setCount(idea.sourceSets)}, into", color = Muted, fontSize = 12.sp)
             Text(idea.target, color = Pink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Text((if (idea.targetSets == 0) "A cleaner name" else setCount(idea.targetSets)) + if (idea.byGemini) ", Gemini's suggestion" else "", color = Muted, fontSize = 12.sp)
+            Text((if (idea.targetSets == 0) "A cleaner name" else setCount(idea.targetSets)) + if (idea.byGemini) ", suggested by AI" else "", color = Muted, fontSize = 12.sp)
             Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 QuietButton("Keep Separate", Modifier.weight(1f), enabled = !busy) { run { dao.saveChoices(listOf(MergeChoice(source = idea.source, target = idea.target, merged = false, at = System.currentTimeMillis()))) } }
                 MainButton("Merge", Modifier.weight(1f), enabled = !busy) { run { mergeExercises(context, idea.source, idea.target) } }
@@ -125,7 +124,7 @@ private fun MergeSuggestions(dao: SetDao, sets: List<SetEntry>) {
     if (all) choices.forEach { c ->
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
-                Text(c.source, color = Color.White, fontSize = 14.sp)
+                Text(c.source, color = Ink, fontSize = 14.sp)
                 Text((if (c.merged) "Merged into " else "Kept separate from ") + c.target, color = Muted, fontSize = 12.sp)
                 if (!canUndo(c, choices)) Text("Undo the later merge of ${c.target} first.", color = Orange, fontSize = 12.sp)
             }
@@ -158,10 +157,10 @@ fun MappingPanel(dao: SetDao, sets: List<SetEntry>, saved: Map<String, ExerciseM
         if (unknown.isNotEmpty()) {
             SectionBar("To check")
             unknown.forEach { MappingRow(it, null) { editing = it } }
-            if (apiKey(context, "gemini").isBlank()) Text("Tap one to set it. With a Gemini key in Settings, new names are matched for you.", color = Muted, fontSize = 12.sp)
+            if (AiSetup.first(context) == null) Text("Tap one to set it. With an AI Provider in Settings, new names are matched for you.", color = Muted, fontSize = 12.sp)
             else {
-                QuietButton(if (NameCheck.running) "Asking Gemini…" else "Ask Gemini again", Modifier.fillMaxWidth(), enabled = !NameCheck.running) { NameCheck.start(context.applicationContext, dao, again = true) }
-                if (!NameCheck.running && NameCheck.error == null) Text("New names are sent to Gemini once and the answers are saved here. It couldn't place these, so tap one to set it.", color = Muted, fontSize = 12.sp)
+                QuietButton(if (NameCheck.running) "Asking the AI…" else "Ask the AI again", Modifier.fillMaxWidth(), enabled = !NameCheck.running) { NameCheck.start(context.applicationContext, dao, again = true) }
+                if (!NameCheck.running && NameCheck.error == null) Text("New names are sent to your AI once and the answers are saved here. It couldn't place these, so tap one to set it.", color = Muted, fontSize = 12.sp)
             }
             NameCheck.error?.let { Text(it, color = Orange, fontSize = 13.sp) }
         }
@@ -179,10 +178,10 @@ private fun MappingRow(name: String, match: Match?, tap: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(SmallShape).clickable(onClickLabel = "Change mapping", onClick = tap).heightIn(min = 46.dp).padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(name, color = Color.White, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(name, color = Ink, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             match?.variant?.let { Text(it.label + if (it.estimate) ", rated at ${fmt(it.factor)}×" else "", color = Muted, fontSize = 12.sp) }
         }
-        Text(match?.source ?: "Not matched", Modifier.padding(horizontal = 8.dp), color = when (match?.source) { null -> Orange; BY_YOU -> Pink; else -> Muted }, fontSize = 12.sp, textAlign = TextAlign.End)
+        Text(match?.source?.let { if (it == BY_GEMINI) "AI" else it } ?: "Not matched", Modifier.padding(horizontal = 8.dp), color = when (match?.source) { null -> Orange; BY_YOU -> Pink; else -> Muted }, fontSize = 12.sp, textAlign = TextAlign.End)
         Icon24(Ico.Right, null, Muted, 16.dp)
     }
 }

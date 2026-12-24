@@ -202,7 +202,7 @@ object DraftQueue {
                 if (stopped || d == null || d.status != DraftStatus.PENDING) continue
                 val image = d.photo?.let { DraftPhotos.file(app, it) }?.takeIf { it.exists() }?.let { f -> withContext(Dispatchers.IO) { Base64.encodeToString(f.readBytes(), Base64.NO_WRAP) } }
                 if (image == null && d.photo != null && d.note.isBlank()) throw MealProblem("The photo isn't on this phone any more. Add a note about the meal, then try again.")
-                val (ai, reading) = MealAi.estimate(app, image, d.weights)
+                val (ai, reading) = AiSetup.estimate(app, image, d.weights)
                 dao.changeDraft(id) { if (it.status == DraftStatus.PENDING) it.parsed(reading, ai.preset.source) else it }
             } catch (e: CancellationException) {
                 throw e

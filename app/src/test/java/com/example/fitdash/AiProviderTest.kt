@@ -153,6 +153,24 @@ class AiProviderTest {
             try { runBlocking { firstThatWorks(listOf(config(AiProviderPreset.GEMINI, a.url), config(AiProviderPreset.GROQ, b.url))) { readMeal(AiClient.ask(it, "p")) } }; fail() } catch (e: NoFood) { assertTrue(b.asked.isEmpty()) } } }
     }
 
+    @Test fun `the coach uses the same setup as meals`() {
+        val all = listOf(config(AiProviderPreset.GEMINI, AiProviderPreset.GEMINI.url), config(AiProviderPreset.GROQ, AiProviderPreset.GROQ.url))
+        assertEquals("Groq for meals is Groq for the coach", listOf(AiProviderPreset.GROQ to AiProviderPreset.GROQ.model), aiChain(all, AiProviderPreset.GROQ, false, COACH_MODELS).map { it.preset to it.model })
+        assertEquals("Gemini's stronger model goes first", COACH_MODELS, aiChain(all, AiProviderPreset.GEMINI, false, COACH_MODELS).map { it.model })
+        val own = listOf(all[0].copy(model = "my-model"))
+        assertEquals("a model you chose is used for both", listOf("my-model"), aiChain(own, AiProviderPreset.GEMINI, false, COACH_MODELS).map { it.model }); assertEquals(listOf("my-model"), aiChain(own, AiProviderPreset.GEMINI, false).map { it.model })
+        assertTrue(aiChain(all, null, true, COACH_MODELS).isEmpty())
+    }
+
+    @Test fun `any provider can be the coach, even one that thinks out loud`() {
+        Server(200 to says("<think>\nHmm, {what} about sleep?\n</think>\n```json\n{\"status\":\"Healthy\",\"on_track\":[\"Protein is at 98 g.\"],\"fixes\":[\"Walk 20 minutes.\"]}\n```")).use { s ->
+            val (who, answer) = runBlocking { firstThatWorks(listOf(config(AiProviderPreset.OLLAMA, s.url, "")), "Copy prompt still works.") { Coach.parse(AiClient.ask(it, Coach.prompt(Mode.Today, "SLEEP\nlastNight: 7h")), null) } }
+            assertEquals(AiProviderPreset.OLLAMA, who.preset); assertEquals("Healthy", answer.first); assertEquals("+ Protein is at 98 g.\n! Walk 20 minutes.", answer.second)
+            assertTrue("lastNight: 7h" in s.asked.single().second && "TODAY check-in" in s.asked.single().second)
+        }
+        Server(429 to "{}").use { s -> assertTrue(trouble { firstThatWorks(listOf(config(AiProviderPreset.GROQ, s.url)), "Copy prompt still works.") { AiClient.ask(it, "p") } }.message!!.endsWith("Groq's free limit is reached. Try again later. Copy prompt still works.")) }
+    }
+
     @Test fun `what is logged says who estimated it`() {
         assertEquals(listOf("Gemini", "OpenRouter", "Groq", "Ollama"), AiProviderPreset.entries.map { it.source.label }); assertEquals("AI Paste", FoodSource.PASTE.label)
         for (p in AiProviderPreset.entries) { assertTrue(p.source.byAi); assertEquals(p.source, mealEntries(readMeal(meal).items, p.source, "2026-12-23", Meal.Lunch, 1).single().source) }

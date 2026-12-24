@@ -72,9 +72,9 @@ fun weightFlag(b: BodyStats, goal: Double?): Flag? {
 @Composable
 fun Callout(flag: Flag) {
     val color = if (flag.calm) Blue else levelColor(flag.level, Orange)
-    Row(Modifier.background(color.copy(alpha = 0.16f), RoundedCornerShape(6.dp)).padding(start = 6.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
+    Row(Modifier.background(color.copy(alpha = if (Look.now.signature) 0.16f else 0.13f), RoundedCornerShape(6.dp)).padding(start = 6.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        Icon24(when (flag.mark) { Mark.ALARM -> Ico.Alert; Mark.TREND -> Ico.Trend; else -> Ico.Clock }, null, color, 15.dp)
-        Text(flag.label, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Icon24(when (flag.mark) { Mark.ALARM -> Ico.Alert; Mark.TREND -> Ico.Trend; else -> Ico.Clock }, null, onTint(color), 15.dp)
+        Text(flag.label, color = onTint(color), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }

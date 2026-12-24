@@ -20,11 +20,11 @@ import org.json.JSONObject
 /** `source` is the tag on what it estimated. `secret` is where its key is kept. */
 enum class AiProviderPreset(val label: String, val source: FoodSource, val url: String, val model: String, val secret: String, val needsKey: Boolean, val keyPage: String, val hint: String) {
     GEMINI("Gemini (Free Tier)", FoodSource.PHOTO, "https://generativelanguage.googleapis.com/v1beta/openai/", "gemini-3.5-flash-lite", "gemini", true, "aistudio.google.com",
-        "The AI Coach uses this key too. On the free tier, Google may use what you send to improve its products."),
+        "On the free tier, Google may use what you send to improve its products."),
     OPENROUTER("OpenRouter (:free models)", FoodSource.OPENROUTER, "https://openrouter.ai/api/v1/", "inclusionai/ling-3.0-flash-vl:free", "openrouter", true, "openrouter.ai/keys",
         "Pick a model that ends in :free and accepts images. The list is at openrouter.ai/collections/free-models."),
     GROQ("Groq (Free Tier)", FoodSource.GROQ, "https://api.groq.com/openai/v1/", "qwen/qwen3.8-27b", "groq", true, "console.groq.com/keys",
-        "For photos, use a model that can see, such as qwen/qwen3.8-27b. Text models such as openai/gpt-oss-120b only work for meals you describe in the note."),
+        "For photos, use a model that can see, such as qwen/qwen3.8-27b. Text models such as openai/gpt-oss-120b work for the coach, and for meals you describe in the note."),
     OLLAMA("Ollama / Custom", FoodSource.OLLAMA, "", "qwen3-vl:8b", "custom", false, "",
         "Any server that speaks OpenAI's Chat Completions, such as Ollama on your own computer. Over Tailscale the address looks like http://100.x.y.z:11434/v1/. The key can stay blank.");
 
@@ -103,7 +103,8 @@ fun chatAnswer(body: String): String {
         is JSONArray -> (0 until c.length()).mapNotNull { c.optJSONObject(it)?.optString("text") }.joinToString("")
         else -> ""
     }
-    return text.ifBlank { throw AiProblem(AiTrouble.UNREADABLE, "The model sent an empty answer.") }
+    // Some models think out loud first
+    return text.replace(Regex("(?s)^\\s*<think>.*?</think>"), "").trim().ifBlank { throw AiProblem(AiTrouble.UNREADABLE, "The model sent an empty answer.") }
 }
 
 /** What a status means. Servers put very different texts next to them, so the text only decides where the number can't. */
@@ -175,17 +176,17 @@ object AiClient {
  * Asks each provider in turn until one gives an answer that can be used. An answer that's fine but says there's no food in the photo ends it, because
  * another AI would be looking at the same photo. When all of them fail, the message says why for each, and what still works.
  */
-suspend fun <T> firstThatWorks(list: List<AiConfig>, ask: suspend (AiConfig) -> T): Pair<AiConfig, T> {
-    if (list.isEmpty()) throw AiProblem(AiTrouble.BAD_KEY, "No AI is set up. Use Copy Prompt + Paste JSON, or add a free key in Settings under Meal AI Provider.")
+suspend fun <T> firstThatWorks(list: List<AiConfig>, otherwise: String = "Copy Prompt + Paste JSON still works.", ask: suspend (AiConfig) -> T): Pair<AiConfig, T> {
+    if (list.isEmpty()) throw AiProblem(AiTrouble.BAD_KEY, "No AI is set up. Add a free key in Settings under AI Provider. $otherwise")
     val problems = linkedMapOf<AiConfig, IOException>()
     for (c in list) try { return c to ask(c) } catch (e: CancellationException) { throw e } catch (e: NoFood) { throw e } catch (e: IOException) { problems[c] = e }
     val last = problems.values.last()
     val texts = problems.values.mapNotNull { it.message }.distinct()
-    throw AiProblem((last as? AiProblem)?.kind ?: AiTrouble.UNREADABLE, texts.joinToString(" ") + " Copy Prompt + Paste JSON still works.")
+    throw AiProblem((last as? AiProblem)?.kind ?: AiTrouble.UNREADABLE, texts.joinToString(" ") + " $otherwise")
 }
 
-/** The settings behind all of this. Keys are encrypted, and addresses and models are ordinary settings. */
-object MealAi {
+/** The one AI setup that meals, food estimates, the coach and exercise names all use. Keys are encrypted, and addresses and models are ordinary settings. */
+object AiSetup {
     private const val ACTIVE = "ai_provider"
     const val PASTE_ONLY = "PASTE"
 
@@ -203,6 +204,15 @@ object MealAi {
 
     /** The active one if it's set up, and with Auto-Fallback the others that are. */
     fun chain(c: Context): List<AiConfig> = aiChain(AiProviderPreset.entries.map { config(c, it) }, active(c), fallback(c))
+    /** The same for the coach, which has more to think about. */
+    fun coachChain(c: Context): List<AiConfig> = aiChain(AiProviderPreset.entries.map { config(c, it) }, active(c), fallback(c), COACH_MODELS)
+
+    /** The coach had its own Gemini key before there was one setup. If only that one was in use, it becomes the setup. */
+    fun join(c: Context) {
+        if (prefs(c).getBoolean("ai_joined", false)) return
+        if (active(c) == null && apiKey(c, "gemini").isNotBlank()) choose(c, AiProviderPreset.GEMINI)
+        prefs(c).edit().putBoolean("ai_joined", true).apply()
+    }
     /** The one that's asked first, or null when nothing is set up. */
     fun first(c: Context): AiConfig? = chain(c).firstOrNull()
 
@@ -214,12 +224,15 @@ object MealAi {
 
 /** Gemini's own second model is part of its preset, for when the usual one is over its limit or can't be read. */
 const val GEMINI_SPARE = "gemini-helium"
+private val MEAL_MODELS = listOf(AiProviderPreset.GEMINI.model, GEMINI_SPARE)
+/** For the coach, stronger ones first. All had a free tier or free default when this was written. A model you typed in yourself is used for everything. */
+val COACH_MODELS = listOf("gemini-3.8-flash", AiProviderPreset.GEMINI.model, "gemini-flash-latest")
 
-fun aiChain(all: List<AiConfig>, active: AiProviderPreset?, fallback: Boolean): List<AiConfig> {
+fun aiChain(all: List<AiConfig>, active: AiProviderPreset?, fallback: Boolean, geminis: List<String> = MEAL_MODELS): List<AiConfig> {
     if (active == null) return emptyList()
     val own = all.filter { it.preset == active }
     return (own + if (fallback) all.filter { it.preset != active } else emptyList()).filter { it.ready }
-        .flatMap { if (it.preset == AiProviderPreset.GEMINI && it.model == it.preset.model) listOf(it, it.copy(model = GEMINI_SPARE)) else listOf(it) }
+        .flatMap { if (it.preset == AiProviderPreset.GEMINI && it.model == it.preset.model) geminis.map { m -> it.copy(model = m) } else listOf(it) }
 }
 
 /** An API key by name, encrypted. Gemini's used to be kept as plain text and moves over the first time it's read. */
