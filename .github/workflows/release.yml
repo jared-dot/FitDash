@@ -52,8 +52,9 @@ jobs:
             echo "::error::v$VERSION is already published. Raise versionName and versionCode in app/build.gradle.kts first."
             exit 1
           fi
+          # Commits that only matter for building say "Not in the notes" on a line of their own
           last=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty')
-          if [ -n "$last" ] && git rev-parse -q --verify "$last" > /dev/null; then git log "$last"..HEAD --format='%B'; else git log -1 --format=%b; fi > notes.md
+          if [ -n "$last" ] && git rev-parse -q --verify "$last" > /dev/null; then git log "$last"..HEAD --invert-grep --grep='^Not in the notes' --format='%B'; else git log -1 --format=%b; fi > notes.md
           # The mark that asks for the emulator checks is nothing to read about
           sed -i 's/ *\[emulator[^]]*\]//' notes.md
           { echo "## v$VERSION"; cat notes.md; ls -l "FitDash-$VERSION.apk"; } | tee -a "$GITHUB_STEP_SUMMARY"

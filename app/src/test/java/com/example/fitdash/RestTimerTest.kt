@@ -53,7 +53,7 @@ class RestTimerTest {
         RestTimer.start(60, "Squat"); val s = service()
         val end = RestTimer.endsAt
         fun press(action: String) = RestReceiver().onReceive(app, Intent(action))
-        press(RestReceiver.ADD); assertEquals(30_000L, RestTimer.endsAt - end)
+        press(RestReceiver.ADD); assertEquals("give or take the clock moving on meanwhile", 30_000.0, (RestTimer.endsAt - end).toDouble(), 500.0)
         press(RestReceiver.PAUSE); assertTrue(RestTimer.paused)
         shown(RestNotes.RUNNING)!!.let { assertTrue(it.text, it.text.startsWith("Paused with 1:")); assertEquals("nothing is running, so it can be swiped away", 0, it.flags and Notification.FLAG_ONGOING_EVENT); assertEquals("Resume", it.actions[1].title.toString()) }
         assertTrue("and no service is kept", shadowOf(s.get()).isStoppedBySelf); assertFalse("which mustn't take the notification along", shadowOf(s.get()).notificationShouldRemoved)
