@@ -286,6 +286,14 @@ def settings():
     alive('settings')
 
 
+def opened(host):
+    """Whether the last thing Android was asked to open is a page there. It notes that with the address, but only as far as the host."""
+    asked = [x for x in sh("logcat -d -s ActivityTaskManager:I").splitlines() if 'START u0' in x][-3:]
+    print('OPENED', asked)
+    shot('07c_' + host.split('.')[0], log=True)
+    return any('android.intent.action.VIEW' in x and host in x for x in asked)
+
+
 def credits():
     """Who made it, and a link that opens."""
     fresh()
@@ -295,8 +303,7 @@ def credits():
     shot('07b_credits', log=True)
     tap('Support on Ko-fi')
     time.sleep(3)
-    # Android leaves out what comes after the host
-    expect('ko-fi.com/' in sh('dumpsys activity activities'), 'the link opens in the browser')
+    expect(opened('ko-fi.com'), 'the link opens in the browser')
     alive('credits')
 
 
@@ -337,7 +344,7 @@ def update():
     shot('90_update', log=True)
     tap('View Release', scroll=False)
     time.sleep(3)
-    expect('github.com/' in sh('dumpsys activity activities'), 'View Release opens GitHub')
+    expect(opened('github.com'), 'View Release opens GitHub')
     launch()
     tap('Later', scroll=False)
     time.sleep(1)

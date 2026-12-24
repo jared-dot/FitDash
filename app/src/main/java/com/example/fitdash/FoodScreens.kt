@@ -114,8 +114,16 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, wa
         FoodPage.Queue -> { QueueScreen(dao, date, here, aiReady, { open(it, true) }, diary); return }
         FoodPage.Draft -> {
             val close = { page = if (fromQueue && here.size > 1) FoodPage.Queue else FoodPage.Diary }
-            // Nothing to show for a moment while the list loads
-            waiting.firstOrNull { it.id == draftId }?.let { d -> key(d.id) { DraftScreen(dao, d, aiReady, close) } } ?: LaunchedEffect(drafts) { if (drafts != null) close() }
+            val d = waiting.firstOrNull { it.id == draftId }
+            val seen = remember(draftId) { BooleanArray(1) }
+            if (d != null) {
+                SideEffect { seen[0] = true }
+                key(d.id) { DraftScreen(dao, d, aiReady, close) }
+            } else {
+                // A meal that was only just added takes a moment to get into the list. One that was open and is gone now has been logged or discarded.
+                Box(Modifier.fillMaxSize().backdrop())
+                LaunchedEffect(drafts) { if (drafts != null) { if (!seen[0]) delay(2000); close() } }
+            }
             return
         }
         FoodPage.Again -> {
