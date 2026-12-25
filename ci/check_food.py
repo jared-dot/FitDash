@@ -782,6 +782,11 @@ def pieces():
     open_diary()
     tap('Scan Meal')
     time.sleep(1)
+    # The AI is only asked right away about a photo
+    tap('Take Photo', scroll=False)
+    time.sleep(5)
+    tap('Take the picture', scroll=False)
+    time.sleep(4)
     fill_in('Optional Note', 'crab wontons, estimate per 1 pc')
     tap('Estimate with AI', scroll=False)
     expect(review(), 'the estimate arrives')
