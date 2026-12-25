@@ -62,6 +62,7 @@ fun isPhone(id: String) = id == "android" || id.startsWith("com.android.healthco
 
 /** What the Steps card says about where the number comes from. Null when there's nothing to explain. */
 fun stepsNote(d: Day): String? = when {
+    d.stepsDirect != null -> "Today counts ${d.stepsDirect}'s own number, and nothing is added up across sources. You can change which one comes first in Settings, under Apps & Devices."
     !d.stepsAllowed -> "Health Connect isn't sharing steps with FitDash. Open Settings, Health Connect and tap Allow the rest."
     d.stepsFailed -> "Steps couldn't be read just now, so this may be behind. Sync Diagnostics in Settings says why."
     d.stepsFrom != null -> "Using ${d.stepsFrom}'s own count. Health Connect's combined total is only ${"%,d".format(d.stepsCombined)}, because it ranks another source higher or leaves ${d.stepsFrom} out. " +

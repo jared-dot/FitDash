@@ -35,7 +35,7 @@ enum class SettingsPage(val title: String) {
     PROFILE("Profile"), GOALS("Calories & Macros"), WEIGHT("Target Weight"), BODY("Body Profile & DEXA"), STRENGTH("Strength Level"),
     ACTIVITY("Daily & Weekly Goals"), ACTIVE_DAY("Active Day"), SLEEP("Sleep & Bedtime"), WORKOUT("Workout Defaults"), PORTIONS("Portion References"),
     AI("AI Provider"), NO_KEY("Without an API Key"), FOODS("Food Databases"),
-    HEALTH("Health Connect"), SHORTCUTS("App Shortcuts"), WIDGETS("Home Screen Widgets"), BACKUP("Backup & Export")
+    APPS("Apps & Devices"), HEALTH("Health Connect"), GOOGLE("Google Health"), RENPHO("Renpho Health"), SHORTCUTS("App Shortcuts"), WIDGETS("Home Screen Widgets"), BACKUP("Backup & Export")
 }
 
 /** Everything here saves as it is changed. `changed` tells the rest of the app to re-read the settings. `start` is the page to open on, and back leaves from there. */
@@ -51,7 +51,9 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
     var granted by remember { mutableStateOf<Set<String>?>(null) }
     LaunchedEffect(resumes) { granted = runCatching { Health.granted(context) }.getOrDefault(emptySet()) }
     val connect = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted = it; changed() }
-    fun up() { if (page == start) back() else page = SettingsPage.MAIN }
+    // Health Connect can be opened from the list as well as from Apps & Devices, and back leads to where you were
+    var fromApps by rememberSaveable { mutableStateOf(false) }
+    fun up() { if (page == start) back() else { page = if (fromApps) SettingsPage.APPS else SettingsPage.MAIN; fromApps = false } }
     if (page != SettingsPage.MAIN) BackHandler { up() }
     val secretsChanged = { secretEdits++; changed() }
 
@@ -109,6 +111,9 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                     }
                     SettingsPage.NO_KEY -> { NoKeyCard("1. Copy", "Coach: open AI Coach on the dashboard and tap Copy prompt.\nMeals: in the Food Diary, tap Paste AI Log, then Copy Prompt."); NoKeyCard("2. Ask", "Paste it into any AI app, such as Gemini or ChatGPT. For a meal, add the photo."); NoKeyCard("3. Paste", "Copy the whole answer and paste it into Paste AI Log. FitDash reads the numbers out of it, and you check them before anything is saved.") }
                     SettingsPage.FOODS -> Group { FoodSourceSettings(remember(secretEdits) { AiSetup.first(context) != null }, secretsChanged) }
+                    SettingsPage.APPS -> AppsAndDevices(granted, resumes, changed) { fromApps = true; page = it }
+                    SettingsPage.GOOGLE -> GoogleHealthPage(resumes, changed)
+                    SettingsPage.RENPHO -> RenphoPage(granted, resumes) { connect.launch(it) }
                     SettingsPage.HEALTH -> Group { Connections(granted, { connect.launch(it) }, changed, back) }
                     SettingsPage.SHORTCUTS -> AppLaunchers()
                     SettingsPage.WIDGETS -> Group { WidgetSettings(resumes) }
@@ -182,6 +187,7 @@ private fun MainSettings(sets: List<SetEntry>, me: Me, t: Targets, resumes: Int,
     val missing = remember(granted, cardio) { granted?.let { Health.missing(context, it) } }
     var diagnosing by remember { mutableStateOf(false) }
     Rows(
+        { SettingRow("Apps & Devices", detail = "Health Connect, Google Health, Renpho Health") { open(SettingsPage.APPS) } },
         { SettingRow("Health Connect", when { !available -> "Unavailable"; missing == null -> "Checking…"; granted.isNullOrEmpty() -> "Not connected"; !live -> "Sample data"; missing.isEmpty() -> "Connected"; else -> "Partly connected" },
             color = if (available && live && missing?.isEmpty() == true) Green else if (missing == null) Muted else Orange) { open(SettingsPage.HEALTH) } },
         { SettingSwitch("Show Cardio Tracking", "Activities from your Fitbit or watch", cardio) { on ->
@@ -220,13 +226,13 @@ private fun MainSettings(sets: List<SetEntry>, me: Me, t: Targets, resumes: Int,
 
 /** A card of rows with a thin line between them. Nulls are left out. */
 @Composable
-private fun Rows(vararg rows: (@Composable () -> Unit)?) = Column(Modifier.fillMaxWidth().card()) {
+fun Rows(vararg rows: (@Composable () -> Unit)?) = Column(Modifier.fillMaxWidth().card()) {
     rows.filterNotNull().forEachIndexed { i, row -> if (i > 0) Box(Modifier.padding(start = 16.dp)) { Rule() }; row() }
 }
 
 /** What it's called, what it's set to, and an arrow if tapping it leads somewhere. */
 @Composable
-private fun SettingRow(title: String, value: String? = null, detail: String? = null, color: Color = Muted, detailColor: Color = Muted, icon: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) =
+fun SettingRow(title: String, value: String? = null, detail: String? = null, color: Color = Muted, detailColor: Color = Muted, icon: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) =
     Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).heightIn(min = 54.dp).padding(start = 16.dp, end = if (onClick != null) 10.dp else 16.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { icon(); Spacer(Modifier.width(13.dp)) }
         Column(Modifier.weight(1f)) {
@@ -242,7 +248,7 @@ private fun SettingSwitch(title: String, detail: String, on: Boolean, change: (B
 
 /** A row that opens a longer explanation, so the page itself stays short. */
 @Composable
-private fun Help(title: String, text: String) {
+fun Help(title: String, text: String) {
     var open by remember { mutableStateOf(false) }
     ActionRow(Ico.Info, title) { open = true }
     if (open) Panel(title, { open = false }) { Text(text, color = Ink, fontSize = 15.sp, lineHeight = 22.sp) }
@@ -252,7 +258,7 @@ private fun Help(title: String, text: String) {
 private fun NoKeyCard(title: String, text: String) = Group { Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold); Text(text, color = Muted, fontSize = 14.sp, lineHeight = 21.sp) }
 
 @Composable
-private fun Group(content: @Composable ColumnScope.() -> Unit) =
+fun Group(content: @Composable ColumnScope.() -> Unit) =
     Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
 
 // ---- The pages ----

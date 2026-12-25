@@ -194,6 +194,10 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
                 }, if (late != null && late > 30) Orange else Ink)
                 Fact("Average wake time", d.wake?.let { clock(it) } ?: "No data")
             }
+            d.heart?.let { h ->
+                h.resting?.let { Fact("Resting heart rate", "$it bpm" + (d.restingAvg?.let { a -> ", $a on average" } ?: "")) }
+                if (h.low != null && h.high != null) Fact("Heart rate today", "${h.low} to ${h.high} bpm")
+            }
             if (!barred) QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
         }
 

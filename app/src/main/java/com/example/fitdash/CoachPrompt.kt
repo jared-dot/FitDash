@@ -129,6 +129,7 @@ fun movementText(d: Day, t: Targets, today: LocalDate, now: Int?, log: CoachLog)
     d.stepDays.dropLast(1).takeLast(7).let { l -> if (l.any { it > 0 }) appendLine("Steps on the days before today: " + l.mapIndexed { i, n -> "${today.minusDays((l.size - i).toLong()).format(weekday)} ${if (n > 0) "%,d".format(n) else "no data"}" }.joinToString(", ")) }
     append("Sleep last night: " + if (d.sleepMin > 0) "${hm(d.sleepMin)} of ${hm(t.sleepMin)}" + (d.sleepScore?.let { ", score $it" } ?: "") else "no data")
     append(". Sleep goal streak: ${days(d.sleepStreak)}. Average of the last 7 nights: ${d.avgSleep?.let { hm(it) } ?: "no data"}.")
+    d.heart?.resting?.let { append("\nResting heart rate today: $it bpm" + (d.restingAvg?.let { a -> ", $a on average over the last week" } ?: "") + ".") }
     d.sleepDays.takeLast(7).let { l -> if (l.any { it > 0 }) append("\nNights, by the day I woke up: " + l.mapIndexed { i, n -> "${today.minusDays((l.lastIndex - i).toLong()).format(weekday)} ${if (n > 0) hm(n) else "no data"}" }.joinToString(", ")) }
 }
 

@@ -286,6 +286,41 @@ def settings():
     alive('settings')
 
 
+def apps():
+    """The list of connections, and signing in to Google Health with a client ID of your own."""
+    fresh()
+    tap('Settings')
+    tap('Apps & Devices')
+    expect(find('Health Connect') and find('Google Health') and shows('Renpho Health'), 'Apps & Devices lists the three connections')
+    shot('14_apps', log=True)
+    expect(shows('Strava') and shows('Samsung Health'), 'and what is planned')
+    up()
+    tap('Connected', scroll=False)
+    expect(not find('Google Health') and not find('Strava'), 'Connected only has what is connected')
+    tap('All', scroll=False)
+    tap('Renpho Health')
+    expect(shows('Open Renpho Health'), 'Renpho goes through Health Connect')
+    back()
+    tap('Google Health')
+    shot('14_google', log=True)
+    expect(shows('com.example.fitdash') and shows('SHA-1'), 'Google Health shows what its setup needs')
+    # An answer to a sign-in nobody started
+    sh(f"am start -a android.intent.action.VIEW -d '{PKG}:/oauth2redirect?code=x&state=y' {PKG}")
+    time.sleep(2)
+    expect(find('Google Health') and shows('Not connected'), 'a sign-in nobody started is ignored')
+    back()
+    back()
+    up()
+    tap('Liquid Glass')
+    tap('Apps & Devices')
+    time.sleep(1)
+    shot('14_apps_glass', log=True)
+    back()
+    up()
+    tap('GTA 6')
+    alive('Apps & Devices')
+
+
 def opened(host):
     """Whether the last thing Android was asked to open is a page there. It notes that with the address, but only as far as the host."""
     asked = [x for x in sh("logcat -d -s ActivityTaskManager:I").splitlines() if 'START u0' in x][-3:]
@@ -794,7 +829,7 @@ if __name__ == '__main__':
     if sys.argv[2:] != ['setup']:
         skip_setup()
     # Split up, so each part is done within a quarter of an hour
-    parts = {'credits': (credits,), 'update': (update, credits), 'app': (seed, dashboard, strength, history, profile, settings, widgets, reminder),
+    parts = {'credits': (credits,), 'update': (update, credits), 'app': (seed, dashboard, strength, history, profile, settings, apps, widgets, reminder),
              'looks': (seed, macros, looks, exercises),
              'glass': (seed, glass, glass_log),
              'timer': (seed, timer),

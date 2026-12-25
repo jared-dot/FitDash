@@ -1,0 +1,185 @@
+package com.example.fitdash
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+import kotlinx.coroutines.delay
+
+private const val RENPHO = "com.renpho.health"
+/** Apps that could get a connection of their own one day. */
+private val planned = listOf("Strava", "Withings", "Polar Flow", "Garmin Connect", "Samsung Health")
+
+/** One app in the list, in the same card as everything else in the chosen look. */
+@Composable
+private fun AppCard(name: String, color: Color, about: String, status: String, statusColor: Color, open: () -> Unit) =
+    Row(Modifier.fillMaxWidth().card().clickable(role = Role.Button, onClick = open).padding(start = 14.dp, end = 10.dp, top = 13.dp, bottom = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        val fill = fillOf(color)
+        Box(Modifier.size(44.dp).clip(SmallShape).background(fill), contentAlignment = Alignment.Center) { Text(name.take(1), color = textOn(fill), fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        Column(Modifier.weight(1f).padding(horizontal = 13.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(about, color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
+            Text(status, color = statusColor, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
+        }
+        Icon24(Ico.Right, null, Faint, 18.dp)
+    }
+
+/** Everything FitDash can get data from. */
+@Composable
+fun AppsAndDevices(granted: Set<String>?, resumes: Int, changed: () -> Unit, open: (SettingsPage) -> Unit) {
+    val context = LocalContext.current
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val updates = GoogleHealth.updates
+    val renpho = renphoSeen(granted, resumes)
+    val available = Health.available(context)
+    val missing = remember(granted) { Health.missing(context, granted.orEmpty()) }
+    val localOn = available && !granted.isNullOrEmpty()
+    val googleOn = remember(updates) { GoogleHealth.signedIn(context) }
+    val googleError = remember(updates) { GoogleHealth.error(context) }
+
+    Segments(listOf("All", "Connected"), tab) { tab = it }
+    val all = tab == 0
+    if (all || localOn) AppCard("Health Connect", Teal, "Steps, sleep, food, weight and body fat from the apps on this phone",
+        when { !available -> "Unavailable"; granted == null -> "Checking…"; !localOn -> "Not connected"; missing.isEmpty() -> "Connected"; else -> "Connected, but not to ${missing.joinToString(" or ")}" },
+        if (localOn && missing.isEmpty()) Green else if (granted == null) Muted else Orange) { open(SettingsPage.HEALTH) }
+    if (all || googleOn) AppCard("Google Health", Blue, "Steps, sleep, heart rate, weight and body fat straight from your Google account",
+        when { GoogleHealth.running -> "Syncing…"; googleOn && googleError != null -> "Connected, with a problem"; googleOn -> "Connected"; googleError != null -> "Needs a new sign-in"; else -> "Not connected" },
+        if (googleOn && googleError == null) Green else if (googleError != null) Orange else Muted) { open(SettingsPage.GOOGLE) }
+    if (all || renpho != null) AppCard("Renpho Health", Violet, "Weight and body fat from your scale, through Health Connect",
+        if (renpho != null) "Connected. Last weigh-in: ${dayTitle(renpho)}" else "Not set up", if (renpho != null) Green else Muted) { open(SettingsPage.RENPHO) }
+    if (!all && !localOn && !googleOn && renpho == null) Text("Nothing is connected yet. Health Connect is the quickest way to start.", Modifier.padding(horizontal = 4.dp, vertical = 8.dp), color = Muted, fontSize = 14.sp)
+
+    if (googleOn) {
+        GroupTitle("What Comes First")
+        SourceOrder(changed)
+    }
+    if (all) {
+        GroupTitle("Coming Soon")
+        Rows(*planned.map<String, (@Composable () -> Unit)?> { name -> { SettingRow(name, "Planned", color = Faint) } }.toTypedArray())
+        Text("If one of these shares with Health Connect, its data is already here.", Modifier.padding(horizontal = 4.dp), color = Muted, fontSize = 13.sp)
+    }
+}
+
+/** For each kind of data, the source that counts. Heart rate only has one so far, so there's nothing to choose. */
+@Composable
+private fun SourceOrder(changed: () -> Unit) = Group {
+    val context = LocalContext.current
+    HealthKind.entries.forEach { kind ->
+        val from = remember(kind) { HealthSources.all.filter { kind in it.kinds } }
+        if (from.size > 1) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            var first by remember(kind) { mutableStateOf(HealthSources.order(context, kind).first()) }
+            Text(kind.label, color = Ink, fontSize = 15.sp)
+            Segments(from.map { it.name }, from.indexOfFirst { it.id == first }.coerceAtLeast(0), compact = true) { first = from[it].id; HealthSources.choose(context, kind, first); changed() }
+        }
+    }
+    Text("Each day counts from one source only, so nothing is added up twice. The other one fills days the first has nothing for. Heart rate comes from Google Health, and food from your diary and Health Connect.",
+        color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
+}
+
+/** Signing in to Google Health with your own OAuth client, and what came of it. */
+@Composable
+fun GoogleHealthPage(resumes: Int, changed: () -> Unit) {
+    val context = LocalContext.current
+    val updates = GoogleHealth.updates
+    val on = remember(updates) { GoogleHealth.signedIn(context) }
+    val error = remember(updates) { GoogleHealth.error(context) }
+    val at = remember(updates) { GoogleHealth.syncedAt(context) }
+    var client by remember { mutableStateOf(GoogleHealth.client(context)) }
+    var leaving by remember { mutableStateOf(false) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(updates, resumes) { while (true) { now = System.currentTimeMillis(); delay(20_000) } }
+    // The dashboard reads again once something new has arrived
+    LaunchedEffect(on) { if (on) changed() }
+
+    Group {
+        Text(when { GoogleHealth.running -> "Syncing…"; on -> "Connected"; else -> "Not connected" }, color = if (on) Green else Muted, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        if (error != null) Text(error, color = Orange, fontSize = 14.sp, lineHeight = 20.sp)
+        if (on) {
+            Fact("Last sync", at?.let { ago(it, now) } ?: "Not yet")
+            val known = remember(updates) { GoogleHealth.known(context) }
+            Fact("Steps", days(known.steps.count { it.value > 0 }))
+            Fact("Sleep", "${known.sleep.size} ${if (known.sleep.size == 1) "night" else "nights"}")
+            Fact("Heart rate", days(known.heart.size))
+            Fact("Weight and body fat", days((known.weight.keys + known.fat.keys).size))
+            MainButton("Sync Now", Modifier.fillMaxWidth(), enabled = !GoogleHealth.running) { GoogleHealth.syncNow(context.applicationContext) }
+            QuietButton("Disconnect", Modifier.fillMaxWidth(), Orange) { leaving = true }
+            Text("Looks for new data every 15 minutes while FitDash is open. Health Connect still comes first until you change that under Apps & Devices.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
+        } else {
+            Entry(client, { client = it.trim(); GoogleHealth.saveClient(context, client) }, "OAuth Client ID", keyboard = KeyboardType.Uri, placeholder = "….apps.googleusercontent.com")
+            if (client.isNotEmpty() && !validClientId(client)) Text("A client ID ends in .apps.googleusercontent.com.", color = Gold, fontSize = 13.sp)
+            MainButton("Connect Google Health", Modifier.fillMaxWidth(), enabled = validClientId(client) && !GoogleHealth.running) { GoogleHealth.signIn(context.applicationContext) }
+            Text("Your browser asks which account to use and what FitDash may read. The sign-in is encrypted, stays on this phone and is left out of backups.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+    }
+    if (!on) {
+        GroupTitle("One-Time Setup")
+        val sha1 = remember { signingSha1(context) }
+        Group {
+            Text("Google only shares health data with a Google Cloud project, and your own is free.", color = Ink, fontSize = 15.sp, lineHeight = 21.sp)
+            listOf("Create a project in Google Cloud and turn on the Google Health API.",
+                "Under Audience, choose External and add your own Google account as a test user.",
+                "Under Data Access, add the read-only Google Health scopes for activity, sleep, and health metrics.",
+                "Under Clients, create an Android client with the package name and SHA-1 below. In its Advanced Settings, turn on the custom URI scheme.",
+                "Paste its client ID above and connect.").forEachIndexed { i, step ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Text("${i + 1}.", color = Muted, fontSize = 14.sp); Text(step, Modifier.weight(1f), color = Muted, fontSize = 14.sp, lineHeight = 20.sp) }
+            }
+            QuietButton("Open Google Cloud", Modifier.fillMaxWidth(), icon = Ico.Launch) { openLink(context, "https://console.cloud.google.com/apis/library/health.googleapis.com") }
+            Rule()
+            CopyRow("Package name", context.packageName)
+            CopyRow("SHA-1", sha1)
+            Rule()
+            Text("While the project is in Testing, Google ends the sign-in after 7 days. Publishing the project under Audience stops that. For your own use it doesn't need Google's review, so its warning about an unverified app is expected.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+    }
+    if (leaving) ConfirmPanel("Disconnect Google Health?", "FitDash forgets the sign-in and what it read from Google Health. Weigh-ins it already saved stay in your history. Health Connect isn't affected.", "Disconnect", { leaving = false }) {
+        GoogleHealth.disconnect(context.applicationContext); changed()
+    }
+}
+
+@Composable
+private fun CopyRow(label: String, value: String) {
+    val context = LocalContext.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Text(label, color = Muted, fontSize = 13.sp); Text(value.ifEmpty { "Couldn't be read" }, color = Ink, fontSize = 14.sp, lineHeight = 19.sp) }
+        if (value.isNotEmpty()) IconBtn(Ico.Copy, "Copy $label", Muted) { copyText(context, label, value); toast(context, "Copied") }
+    }
+}
+
+/** The day of the last weigh-in a Renpho app put into Health Connect, or null. */
+@Composable
+private fun renphoSeen(granted: Set<String>?, resumes: Int): LocalDate? {
+    val context = LocalContext.current
+    LaunchedEffect(granted, resumes) { if (!granted.isNullOrEmpty()) attempt { Health.readBody(context) } }
+    return Health.scales?.filterKeys { "renpho" in it.lowercase() }?.values?.maxOrNull()?.toLocalDate()
+}
+
+@Composable
+fun RenphoPage(granted: Set<String>?, resumes: Int, ask: (Set<String>) -> Unit) {
+    val context = LocalContext.current
+    val seen = renphoSeen(granted, resumes)
+    val missing = remember(granted) { Health.missing(context, granted.orEmpty()).filter { it == "weight" || it == "body fat" } }
+    Group {
+        Text(if (seen != null) "Connected through Health Connect" else "No Renpho weigh-ins in Health Connect yet", color = if (seen != null) Green else Muted, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        if (seen != null) Fact("Last weigh-in", dayTitle(seen))
+        Text("1. In Renpho Health, tap Me, then Apps, then Health Connect. Allow weight and body fat.", color = Ink, fontSize = 15.sp, lineHeight = 21.sp)
+        MainButton("Open Renpho Health", Modifier.fillMaxWidth()) { openApp(context, RENPHO) }
+        Text(if (missing.isEmpty() && granted != null) "2. FitDash may already read weight and body fat." else "2. Let FitDash read ${missing.joinToString(" and ").ifEmpty { "weight and body fat" }}.", color = Ink, fontSize = 15.sp, lineHeight = 21.sp)
+        if (missing.isNotEmpty() && Health.available(context)) QuietButton("Allow in Health Connect", Modifier.fillMaxWidth()) { ask(Health.permissions(context) + HealthSync.permissions.values) }
+        else QuietButton("Open Health Connect", Modifier.fillMaxWidth(), icon = Ico.Launch) { openHealthConnect(context) }
+        Text("3. Weigh yourself. It shows up with the next sync.", color = Ink, fontSize = 15.sp, lineHeight = 21.sp)
+    }
+    Group { Text("Renpho has no official sign-in for other apps. The unofficial one needs your password and signs you out of Renpho Health on your phone, so FitDash doesn't use it.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp) }
+}

@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.RemoteException
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.HealthConnectFeatures
+import androidx.health.connect.client.changes.DeletionChange
+import androidx.health.connect.client.changes.UpsertionChange
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.BodyFatRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
@@ -15,6 +17,7 @@ import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.AggregateRequest
+import androidx.health.connect.client.request.ChangesTokenRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import androidx.compose.runtime.getValue
@@ -24,6 +27,7 @@ import java.io.IOException
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.Period
 import java.time.ZoneId
 import kotlin.reflect.KClass
@@ -31,10 +35,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 object Health {
     /** The last 30 days as they were last read, for the Progress page. */
     var month by mutableStateOf(Month())
+        private set
+
+    /** What Health Connect itself had at the last read, before other sources are looked at. */
+    val local: SourceData get() = kept?.data?.let { d -> body?.let { d.copy(weight = it.weight, fat = it.fat) } ?: d } ?: SourceData()
+    /** The apps whose weigh-ins are in Health Connect, and when each last sent one. Null until it was looked up. */
+    var scales by mutableStateOf<Map<String, LocalDateTime>?>(null)
         private set
 
     private val stepsPerm = HealthPermission.getReadPermission(StepsRecord::class)
@@ -108,7 +119,15 @@ object Health {
             SyncLog.add(c, SyncAttempt(System.currentTimeMillis(), why, error = "FitDash's own data: ${e.javaClass.simpleName} ${e.message.orEmpty().take(200)}".trim()))
             throw e
         }
-        val day = read(c, goals, why, before)
+        // Sources with their own account answer while Health Connect is read. A slow one is given a moment, and what comes later is there at the next read.
+        val asking = HealthSources.ask(c, fresh)
+        val here = if (granted(c).isEmpty()) null else read(c, goals, why, before, fresh)
+        asking?.let { withTimeoutOrNull(if (fresh) 20_000L else 4_000L) { it.join() } }
+        val others = HealthSources.known(c)
+        val own = here?.data ?: SourceData()
+        val day = if (others.isEmpty()) here?.day ?: Day() else (here?.day ?: Day()).withSources(others + (HealthConnectSource.id to own), { HealthSources.order(c, it) }, goals, LocalDate.now()) { id -> HealthSources.minute(c, id) }
+        val all = if (others.isEmpty()) own else mergeSources(others + (HealthConnectSource.id to own)) { HealthSources.order(c, it) }
+        month = month.copy(steps = all.steps, sleep = all.sleep.mapValues { it.value.minutes })
         HealthCache.save(c, day)
         Widgets.refresh(c, now = true)
         return day
@@ -119,7 +138,7 @@ object Health {
      * It runs apart from the screen, because a month of records takes a moment to go through.
      */
     suspend fun readAll(c: Context, why: String, fresh: Boolean): HealthRead? = withContext(Dispatchers.Default) {
-        if (granted(c).isEmpty()) { HealthCache.clear(c); return@withContext null }
+        if (granted(c).isEmpty() && !HealthSources.anyDirect(c)) { HealthCache.clear(c); return@withContext null }
         val day = sync(c, why, fresh)
         val body = attempt { syncBody(c) }
         HealthRead(day, body.getOrNull(), body.exceptionOrNull())
@@ -128,8 +147,13 @@ object Health {
     /** Reads weight and body fat and keeps what's new. */
     suspend fun syncBody(c: Context): BodySync {
         val dao = database(c).sets()
-        val (readings, found) = readBody(c)
-        val news = bodyUpdates(readings, dao.bodySnapshot())
+        val here = readBody(c)
+        val others = HealthSources.known(c)
+        // One weigh-in per day, so a scale that reaches FitDash along two ways still counts once
+        val all = mergeSources(others + (HealthConnectSource.id to SourceData(weight = here.weight, fat = here.fat))) { HealthSources.order(c, it) }
+        val direct = others.isNotEmpty()
+        val found = BodySync(here.weightAllowed || direct, here.fatAllowed || direct, all.weight.values.maxByOrNull { it.at }, all.fat.values.maxByOrNull { it.at })
+        val news = bodyUpdates(bodyDays(all), dao.bodySnapshot())
         if (news.isNotEmpty()) dao.saveBody(news)
         return found
     }
@@ -167,8 +191,37 @@ object Health {
             picked[today]?.second?.let { appName(c, it) }, combined, toNow, recorded.today)
     }
 
-    /** Each kind of data is read on its own, so trouble with one, such as food, never holds back the others. What fails keeps its last value. */
-    private suspend fun read(c: Context, t: Targets, why: String, before: Day?): Day {
+    // ---- Reading only what changed ----
+
+    /** The last read, and the place in Health Connect's list of changes it belongs to. `key` is everything else the numbers depend on, and `readAt` when each type was last read in full. */
+    private class Kept(val key: List<Any?>, val today: LocalDate, val day: Day, val data: SourceData, val token: String?, val readAt: Map<KClass<out Record>, Long>, val log: SyncAttempt)
+    @Volatile private var kept: Kept? = null
+
+    /** Even without a change, everything is read again after a while. Steps sooner, because a phone's own step counter may not list each change. */
+    private fun shelfLife(type: KClass<out Record>) = if (type == StepsRecord::class) 5 * 60_000L else 30 * 60_000L
+
+    private class News(val token: String, val types: Set<KClass<out Record>>)
+
+    /** What was added, changed or deleted since `token`. Null when Health Connect no longer knows, or when it's so much that reading everything is quicker. */
+    private suspend fun changesSince(client: HealthConnectClient, token: String, all: Set<KClass<out Record>>): News? {
+        var next = token
+        val types = mutableSetOf<KClass<out Record>>()
+        repeat(5) {
+            val r = client.getChanges(next)
+            if (r.changesTokenExpired) return null
+            // A deletion only says which record is gone, not what it was
+            for (change in r.changes) when (change) { is UpsertionChange -> types += change.record::class; is DeletionChange -> types += all; else -> {} }
+            next = r.nextChangesToken
+            if (!r.hasMore) return News(next, types)
+        }
+        return null
+    }
+
+    /**
+     * Each kind of data is read on its own, so trouble with one, such as food, never holds back the others. What fails keeps its last value.
+     * Health Connect says what changed since the last read, and only that is read again. `fresh` reads everything.
+     */
+    private suspend fun read(c: Context, t: Targets, why: String, before: Day?, fresh: Boolean): Kept {
         val today = LocalDate.now()
         val zone = ZoneId.systemDefault()
         // Health Connect rejects reads older than 30 days
@@ -189,28 +242,50 @@ object Health {
         fun last(days: Int, value: (LocalDate) -> Int): List<Int> = (days - 1 downTo 0).map { value(today.minusDays(it.toLong())) }
         fun lastMonth(met: (LocalDate) -> Boolean): List<Boolean> = (29 downTo 0).map { met(today.minusDays(it.toLong())) }
         fun minute(i: Instant): Int = i.atZone(zone).let { it.hour * 60 + it.minute }
-        var day = before ?: Day()
+        val prior = kept?.takeIf { it.today == today }
+        var day = prior?.day ?: before ?: Day()
+        var data = prior?.data ?: SourceData()
         var read = 0
         try {
             val have = part("permissions") { it.permissionController.getGrantedPermissions() } ?: throw first!!
+            val cardio = prefs(c).getBoolean("cardio", false)
             val stepsAllowed = stepsPerm in have
             log = log.copy(allowed = stepsAllowed)
 
-            val steps = if (stepsAllowed) part("steps") { readSteps(c, it, today, zone) { e -> problems += "step records: ${e.javaClass.simpleName} ${e.message.orEmpty().take(140)}".trim() } } else null
+            val needs = listOf<Pair<KClass<out Record>, String>>(StepsRecord::class to stepsPerm, SleepSessionRecord::class to sleepPerm, NutritionRecord::class to foodPerm, WeightRecord::class to weightPerm,
+                BodyFatRecord::class to fatPerm, ExerciseSessionRecord::class to activityPerm)
+            val types: Set<KClass<out Record>> = needs.filter { (type, permission) -> permission in have && (cardio || type != ExerciseSessionRecord::class) }.map { it.first }.toSet()
+            val key = listOf(zone, have, cardio, t)
+            val base = prior?.takeIf { !fresh && it.key == key }
+            val news = if (base?.token == null) null else attempt { connected(c) { changesSince(it, base.token, types) } }.getOrNull()
+            // A new place in the list is marked before reading, so whatever arrives meanwhile counts as a change next time. Without one, everything is read, as always.
+            val token = news?.token ?: if (types.isEmpty()) null else attempt { connected(c) { it.getChangesToken(ChangesTokenRequest(types)) } }.getOrNull()
+            val now = System.currentTimeMillis()
+            val readAt: MutableMap<KClass<out Record>, Long> = if (news == null) mutableMapOf() else base!!.readAt.filterKeys { it !in news.types }.toMutableMap()
+            fun current(type: KClass<out Record>) = now - (readAt[type] ?: 0L) in 0 until shelfLife(type)
+            if (WeightRecord::class !in readAt) { body = null; readAt[WeightRecord::class] = now }
+            if (BodyFatRecord::class !in readAt) { body = null; readAt[BodyFatRecord::class] = now }
+
+            val same = stepsAllowed && current(StepsRecord::class)
+            val steps = if (stepsAllowed && !same) part("steps") { readSteps(c, it, today, zone) { e -> problems += "step records: ${e.javaClass.simpleName} ${e.message.orEmpty().take(140)}".trim() } } else null
             if (steps != null) {
                 read++
+                readAt[StepsRecord::class] = now
                 fun on(d: LocalDate) = steps.days[d] ?: 0
-                month = month.copy(steps = steps.days)
+                data = data.copy(steps = steps.days)
                 val met = lastMonth { on(it) >= t.steps }
                 day = day.copy(steps = on(today), stepStreak = currentStreak(met), bestStepStreak = longestStreak(met), stepDays = last(8) { on(it) },
                     stepSources = steps.sources, stepsFrom = steps.from, stepsCombined = steps.combined, stepsAllowed = true, stepsFailed = false)
                 log = log.copy(toNow = steps.toNow, wholeDay = steps.combined, records = steps.records, shown = day.steps, sources = steps.sources.joinToString { "${it.app} ${it.steps}" })
-            } else if (!stepsAllowed) day = day.copy(steps = 0, stepStreak = 0, bestStepStreak = 0, stepDays = emptyList(), stepSources = emptyList(), stepsFrom = null, stepsCombined = 0, stepsAllowed = false, stepsFailed = false)
+            } else if (same) {
+                read++
+                log = base!!.log.copy(at = log.at, why = why, error = "")
+            } else if (!stepsAllowed) { data = data.copy(steps = emptyMap()); day = day.copy(steps = 0, stepStreak = 0, bestStepStreak = 0, stepDays = emptyList(), stepSources = emptyList(), stepsFrom = null, stepsCombined = 0, stepsAllowed = false, stepsFailed = false) }
             else day = day.copy(stepsAllowed = true, stepsFailed = true)
 
             // Runs to midnight tonight, so an entry that covers the whole day is counted in full
             val range = TimeRangeFilter.between(from.atStartOfDay(), today.plusDays(1).atStartOfDay())
-            if (foodPerm in have) part("nutrition") { client ->
+            if (foodPerm in have) if (current(NutritionRecord::class)) read++ else part("nutrition") { client ->
                 // Meals FitDash wrote are in Health Connect too, and are counted from the diary instead. The totals don't say which apps they're from, but the records do.
                 val (sources, shared) = foodRecords(c, client, range, today.minusDays(7), zone)
                 val others = otherApps(sources.keys, c.packageName)
@@ -222,12 +297,13 @@ object Health {
                 fun fat(d: LocalDate): Int = food[d]?.get(NutritionRecord.TOTAL_FAT_TOTAL)?.inGrams?.toInt() ?: 0
                 val newest = (sources - c.packageName).maxByOrNull { it.value }?.let { FoodEntry(appName(c, it.key), it.value.atZone(zone).toLocalDateTime()) }
                 read++
+                readAt[NutritionRecord::class] = now
                 month = month.copy(food = food.keys.associateWith { kcal(it) to protein(it) })
                 day = day.copy(kcal = kcal(today), logStreak = currentStreak(lastMonth { kcal(it) > 0 }), protein = protein(today), carbs = carbs(today), fat = fat(today),
                     kcalDays = last(8) { kcal(it) }, proteinDays = last(8) { protein(it) }, carbDays = last(8) { carbs(it) }, fatDays = last(8) { fat(it) }, food = newest, sharedFoods = shared,
                     foodDaysAgo = (0..29).filter { kcal(today.minusDays(it.toLong())) > 0 })
             }
-            if (sleepPerm in have) part("sleep") { client ->
+            if (sleepPerm !in have) data = data.copy(sleep = emptyMap()) else if (current(SleepSessionRecord::class)) read++ else part("sleep") { client ->
                 // Sleep counts toward the day you woke up. If two apps logged a night, use the one with more sleep.
                 val sleep = client.readRecords(ReadRecordsRequest(SleepSessionRecord::class, TimeRangeFilter.between(from.atStartOfDay(zone).toInstant(), Instant.now()))).records
                     .groupBy { it.endTime.atZone(zone).toLocalDate() }
@@ -236,15 +312,16 @@ object Health {
                 // Bedtimes come from each day's longest session, so naps don't skew them
                 val main = (0L..6L).mapNotNull { sleep[today.minusDays(it)]?.maxByOrNull { s -> asleep(s) } }
                 read++
-                month = month.copy(sleep = sleep.keys.associateWith { on(it) })
+                readAt[SleepSessionRecord::class] = now
+                data = data.copy(sleep = sleep.mapValues { (d, night) -> night.maxBy { asleep(it) }.let { SleepNight(on(d), minute(it.startTime), minute(it.endTime)) } })
                 // Last night is over once it has been recorded, so a short night ends the streak
                 day = day.copy(sleepMin = on(today), sleepStreak = currentStreak(lastMonth { on(it) >= t.sleepMin }, todayOpen = on(today) == 0), sleepDays = last(7) { on(it) },
                     beds = main.map { minute(it.startTime) }, bed = averageClock(main.map { minute(it.startTime) }, 12 * 60), wake = averageClock(main.map { minute(it.endTime) }, 18 * 60))
             }
-            if (activityPerm in have && prefs(c).getBoolean("cardio", false)) part("activities") { day = day.copy(activities = readActivities(c, it, zone)) }
+            if (activityPerm in have && cardio && !current(ExerciseSessionRecord::class)) part("activities") { day = day.copy(activities = readActivities(c, it, zone)); readAt[ExerciseSessionRecord::class] = now }
             // Nothing at all came back: say so instead of showing old numbers as new
             if (read == 0) first?.let { throw it }
-            return day
+            return Kept(key, today, day, data, token, readAt, log).also { kept = it }
         } finally {
             SyncLog.add(c, log.copy(error = problems.joinToString("; ")))
         }
@@ -332,22 +409,27 @@ object Health {
      * Weigh-ins from the last 30 days, one per day, keeping the latest reading of each day. Weight and body fat are read
      * separately, so either one can arrive without the other.
      */
-    suspend fun readBody(c: Context): Pair<List<BodyEntry>, BodySync> {
+    suspend fun readBody(c: Context): BodyRead {
+        if (!available(c)) return BodyRead(LocalDate.now(), false, false)
         val client = HealthConnectClient.getOrCreate(c)
         val have = client.permissionController.getGrantedPermissions()
         val zone = ZoneId.systemDefault()
+        // Still there while the list of changes has nothing about weight or body fat
+        body?.takeIf { it.today == LocalDate.now() && it.weightAllowed == weightPerm in have && it.fatAllowed == fatPerm in have && System.currentTimeMillis() - it.at < 30 * 60_000L }?.let { return it }
         val range = TimeRangeFilter.between(LocalDate.now().minusDays(29).atStartOfDay(zone).toInstant(), LocalDate.now().plusDays(1).atStartOfDay(zone).toInstant())
         fun reading(value: Double, at: Instant, id: String) = Reading(value, at.atZone(zone).toLocalDateTime(), appName(c, id))
         val weights = if (weightPerm in have) client.readRecords(ReadRecordsRequest(WeightRecord::class, range)).records
             .map { reading(it.weight.inPounds, it.time, it.metadata.dataOrigin.packageName) }.sortedBy { it.at } else emptyList()
         val fats = if (fatPerm in have) client.readRecords(ReadRecordsRequest(BodyFatRecord::class, range)).records
             .map { reading(it.percentage.value, it.time, it.metadata.dataOrigin.packageName) }.filter { it.value > 0 }.sortedBy { it.at } else emptyList()
-        val weightOn = weights.associateBy { it.at.toLocalDate() }
-        val fatOn = fats.associateBy { it.at.toLocalDate() }
-        return (weightOn.keys + fatOn.keys).sorted().map { day ->
-            BodyEntry(day.toString(), weightOn[day]?.let { Math.round(it.value * 10) / 10.0 }, fatOn[day]?.value, SYNCED)
-        } to BodySync(weightPerm in have, fatPerm in have, weights.lastOrNull(), fats.lastOrNull())
+        scales = (weights + fats).groupBy { it.app }.mapValues { (_, l) -> l.maxOf { it.at } }
+        return BodyRead(LocalDate.now(), weightPerm in have, fatPerm in have, weights.associateBy { it.at.toLocalDate() }, fats.associateBy { it.at.toLocalDate() }).also { body = it }
     }
+
+    /** The latest weight and body fat of each day in Health Connect. */
+    class BodyRead(val today: LocalDate, val weightAllowed: Boolean, val fatAllowed: Boolean, val weight: Map<LocalDate, Reading> = emptyMap(), val fat: Map<LocalDate, Reading> = emptyMap(),
+        val at: Long = System.currentTimeMillis())
+    @Volatile private var body: BodyRead? = null
 }
 
 /** Synced readings to save. What you typed in stays as it is, and a sync only fills in what's missing from that day. */

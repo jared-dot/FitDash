@@ -58,7 +58,7 @@ Snap the plate, scan the barcode or the Nutrition Facts label, search millions o
 
 <img src="docs/health.webp" width="100%" alt="Sleep, steps and a weight trend">
 
-Your watch, your scale and your other apps already share with Health Connect. FitDash picks it all up from there, and can send your meals and workouts back.
+Your watch, your scale and your other apps already share with Health Connect. FitDash picks it all up from there, and can send your meals and workouts back. Rather skip the middleman? Connect Google Health directly under Apps & Devices.
 
 ## Off the app, still on it
 
@@ -92,6 +92,7 @@ The countdown stays in your notification shade with its own buttons. Glass widge
 - Imports MyFitnessPal exports
 
 **Body and habits**
+- Apps & Devices: Health Connect by default, Google Health directly with your own free OAuth client, and Renpho scales through Health Connect. You pick which one comes first, and nothing is counted twice
 - Weight and body fat trends, DEXA scans, and a weekly check on whether your pace fits your goal
 - Steps judged by the hours you're really up, sleep debt, and a bedtime reminder
 
