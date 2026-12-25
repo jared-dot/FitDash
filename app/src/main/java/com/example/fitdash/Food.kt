@@ -41,7 +41,9 @@ data class FoodItem(
     val perServing: Boolean = false, val servingGrams: Double? = null, val servingText: String = "", val ml: Boolean = false,
     /** Made or edited by you, so it shows under My Foods and no database result replaces it. */
     val mine: Boolean = false, val note: String = "",
-    val lastUsed: Long = 0, val uses: Int = 0, val lastAmount: Double? = null, val lastUnit: FoodUnit? = null
+    val lastUsed: Long = 0, val uses: Int = 0, val lastAmount: Double? = null, val lastUnit: FoodUnit? = null,
+    /** Everything it can be counted in as JSON, when that's more than its one serving. The one in use is in `servingText` and `servingGrams`. */
+    val servings: String? = null
 ) {
     val macros get() = Macros(kcal, protein ?: 0.0, carbs ?: 0.0, fat ?: 0.0)
     val complete get() = protein != null && carbs != null && fat != null
@@ -49,10 +51,15 @@ data class FoodItem(
 
     val units: List<FoodUnit> get() = if (perServing) listOf(FoodUnit.SERVING) else listOfNotNull(FoodUnit.SERVING.takeIf { servingGrams != null }, FoodUnit.HUNDRED, FoodUnit.GRAM)
 
+    /** The same with every unit of its own, for the list to pick from. */
+    val sizes: List<Size> get() = if (servings == null || perServing) units.map { Size(it) } else sizesOf(readServings(servings))
+    fun sizeLabel(s: Size): String = if (s.serving != null) s.label else unitLabel(s.unit)
+
     fun unitLabel(unit: FoodUnit): String = when (unit) {
         FoodUnit.GRAM -> "1 $g"
         FoodUnit.HUNDRED -> "100 $g"
         FoodUnit.SERVING -> {
+            counted?.let { return Size(FoodUnit.SERVING, it).label }
             val weight = servingGrams?.let { "${fmt(tenth(it))} $g" }
             // Many labels already say the weight, such as "1 cup (150 g)"
             if (servingText.isBlank()) "1 serving" + (weight?.let { " ($it)" } ?: "")
@@ -75,7 +82,7 @@ data class FoodItem(
     fun amountText(amount: Double, unit: FoodUnit): String = when (unit) {
         FoodUnit.GRAM -> "${fmt(amount)} $g"
         FoodUnit.HUNDRED -> "${fmt(amount * 100)} $g"
-        FoodUnit.SERVING -> if (amount == 1.0) unitLabel(unit) else "${fmt(amount)} × ${unitLabel(unit)}"
+        FoodUnit.SERVING -> counted?.let { countText(amount, it) } ?: if (amount == 1.0) unitLabel(unit) else "${fmt(amount)} × ${unitLabel(unit)}"
     }
 }
 
@@ -104,7 +111,9 @@ data class FoodLogEntry(
     /** What you typed along with the meal for the AI, so another estimate starts from the same words. */
     val mealNote: String? = null,
     /** The meal's photo, by its file name in the app's own folder. Foods from one meal share it. Null when there was none, or it isn't kept any more. */
-    val localImageUri: String? = null
+    val localImageUri: String? = null,
+    /** What the food can be counted in as JSON, and which of those `amount` is in. Null for entries in grams, or with a label's own serving. */
+    val servings: String? = null, val counted: String? = null
 ) {
     /** Null for entries without a weight. */
     val served get() = originalGrams ?: grams
@@ -261,7 +270,8 @@ interface FoodDao {
 
 fun entryOf(food: FoodItem, amount: Double, unit: FoodUnit, date: String, meal: Meal, now: Long): FoodLogEntry = food.macros(amount, unit).let { m ->
     FoodLogEntry(date = date, meal = meal, name = food.name, brand = food.brand, source = food.source, foodId = food.id.takeIf { it > 0 }, amount = amount, unit = unit,
-        amountText = food.amountText(amount, unit), grams = food.grams(amount, unit), kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat, note = food.note, at = now) }
+        amountText = food.amountText(amount, unit), grams = food.grams(amount, unit), kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat, note = food.note, at = now,
+        servings = food.servings, counted = food.counted?.label.takeIf { unit == FoodUnit.SERVING }) }
 
 fun ingredientOf(food: FoodItem, amount: Double, unit: FoodUnit): RecipeIngredient = food.macros(amount, unit).let { m ->
     RecipeIngredient(recipeId = 0, position = 0, foodId = food.id.takeIf { it > 0 }, name = food.name, amountText = food.amountText(amount, unit), grams = food.grams(amount, unit),
@@ -273,6 +283,9 @@ fun foodOf(e: FoodLogEntry): FoodItem {
     val serving = if (e.unit == FoodUnit.SERVING) e.amountText.substringAfter(" × ") else ""
     fun food(m: Macros, perServing: Boolean, grams: Double?) = FoodItem(name = e.name, brand = e.brand, source = e.source, kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat,
         perServing = perServing, servingGrams = grams, servingText = serving, ml = e.amountText.endsWith(" ml") || serving.endsWith("ml)"), note = e.note)
+    // Its own units come along, also while it's in grams, so it can always go back to pieces
+    val own = if (e.grams == null || e.grams <= 0 || e.recipeId != null) emptyList() else readServings(e.servings)
+    if (own.isNotEmpty()) return food(e.logged * (100 / e.grams!!), false, null).copy(servings = e.servings, ml = false).having(Size(FoodUnit.SERVING, own.firstOrNull { it.label == e.counted } ?: own.first()))
     return if (e.grams == null || e.grams <= 0 || e.recipeId != null) food(e.logged * (1 / one), true, e.grams?.div(one))
         else food(e.logged * (100 / e.grams), false, if (e.unit == FoodUnit.SERVING) e.grams / one else null)
 }

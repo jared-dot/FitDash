@@ -459,18 +459,18 @@ def dexa_data():
     alive('opening data from a DEXA build')
     expect(find('Settings') and not find('Your data is from a newer FitDash'), 'it opens')
     shot('60_dexa_data')
-    expect(sql('PRAGMA user_version') == '11' and sql('SELECT count(*) FROM SetEntry') == sets, 'with every set')
+    expect(sql('PRAGMA user_version') == '12' and sql('SELECT count(*) FROM SetEntry') == sets, 'with every set')
     expect(sql('SELECT date,weight,round(fat,1),lean FROM BodyScan') == '2026-10-10|152.6|27.8|105.4' and sql('SELECT boneLbs FROM BodyScanInPounds') == '4.9', 'and the scan, with its bone kept for the next DEXA build')
     # Something from the future is left alone
     sh(f'am force-stop {PKG}')
-    sql('PRAGMA user_version=12')
+    sql('PRAGMA user_version=13')
     sh(f'chown $(stat -c %u:%g {DATA}/databases) {DB}*')
     launch()
     expect(find('Your data is from a newer FitDash'), 'data from a later version is explained')
     shot('61_newer_data')
     alive('data from a later version')
     sh(f'am force-stop {PKG}')
-    sql('PRAGMA user_version=11')
+    sql('PRAGMA user_version=12')
     sh(f'chown $(stat -c %u:%g {DATA}/databases) {DB}*')
     launch()
     expect(find('Settings'), 'and is still there for the version it belongs to')
@@ -802,7 +802,7 @@ if __name__ == '__main__':
              'meals': (seed, check_food.diary, check_food.drafts, check_food.references, check_food.again),
              'data': (seed, check_food.diary, check_food.scanner, check_food.sharing, check_food.imports),
              'scan': (seed, dexa_data, check_food.labels, check_food.usda),
-             'ai': (seed, check_food.angles, check_food.background),
+             'ai': (seed, check_food.angles, check_food.pieces, check_food.background),
              'setup': (check_setup.guide,)}
     for part in parts[sys.argv[2]] if len(sys.argv) > 2 else dict.fromkeys(sum((parts[p] for p in ('app', 'looks', 'glass', 'food', 'meals', 'data')), ())):
         try:

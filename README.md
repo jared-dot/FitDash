@@ -85,6 +85,7 @@ The countdown stays in your notification shade with its own buttons. Glass widge
 - Nutrition Facts scanner for American and Canadian labels. It reads them on your phone, without a connection and without AI
 - Meal photos estimated against a scale, your hand or an object, and always yours to check before they count
 - One photo for a quick scan, or up to three angles when a bowl or a piled plate needs depth
+- Counted the way you eat it: by the piece, slice, wing, scoop or cup, with 100 g and 1 g always there
 - Bones and leftovers weighed after the meal, without taking off what the estimate had left out already
 - AI work that goes on in the background, with a queue for each day
 - Quick Add, recipes, copied meals, pending meals, leftovers and bones

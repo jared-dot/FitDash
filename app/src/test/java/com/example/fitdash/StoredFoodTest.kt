@@ -54,7 +54,7 @@ class StoredFoodTest {
     @Test fun `a recent food is added with the amount on screen`() {
         val dao = reload()
         assertEquals("it starts at last time's 2 g", 2.0 to FoodUnit.GRAM, rice.usual)
-        compose.setContent { AppTheme { FoodSheet(rice, rice.usual, Meal.Lunch, "Add", { closed = true }) { a, u, m, _, _ -> dao.logFood(rice, a, u, day, m!!, 5); true } } }
+        compose.setContent { AppTheme { FoodSheet(rice, rice.usual, Meal.Lunch, "Add", { closed = true }) { _, a, u, m, _, _ -> dao.logFood(rice, a, u, day, m!!, 5); true } } }
         compose.onNode(hasSetTextAction() and hasText("2")).performTextReplacement("200")
         compose.onNodeWithText("295").assertExists()
         compose.onNodeWithText("Add").performClick()
@@ -69,7 +69,7 @@ class StoredFoodTest {
         runBlocking { dao.log(listOf(entryOf(rice, 250.0, FoodUnit.GRAM, day, Meal.Lunch, 5).withWaste(30.0, "Leftover"), entryOf(rice, 100.0, FoodUnit.GRAM, day, Meal.Dinner, 6))) }
         val before = runBlocking { reload().entries(day).first() }.first()
         val now = db!!.food()
-        compose.setContent { AppTheme { FoodSheet(foodOf(before), before.amount to before.unit, before.meal, "Save", { closed = true }, logged = before) { a, u, m, w, weighed -> now.updateEntry(before.edited(a, u, m!!, w, weighed)) == 1 } } }
+        compose.setContent { AppTheme { FoodSheet(foodOf(before), before.amount to before.unit, before.meal, "Save", { closed = true }, logged = before) { f, a, u, m, w, weighed -> now.updateEntry(before.edited(a, u, m!!, w, weighed, f)) == 1 } } }
         compose.onNode(hasSetTextAction() and hasText("250")).performTextReplacement("280")
         compose.onNodeWithText("Save").performClick()
         compose.waitUntil(10_000) { closed }
@@ -77,6 +77,21 @@ class StoredFoodTest {
         assertEquals(listOf(before.id, 5L, "280 g", 280.0, 30.0, "Leftover"), listOf(e.id, e.at, e.amountText, e.originalGrams, e.wasteGrams, e.wasteNote)); assertEquals(413.0, e.kcal, 1e-6); assertEquals(413.0 * 250 / 280, e.macros.kcal, 1e-6)
         assertEquals("the other one is left alone", 100.0, other.amount, 0.0)
         assertEquals("the day follows", 413.0 * 250 / 280 + 147.5, runBlocking { db!!.food().totalsNow() }.single().kcal, 1e-6)
+    }
+
+    @Test fun `pieces are counted, saved and still pieces after a restart`() {
+        val dao = reload()
+        val wontons = MealItem(0, "Wontons", MealPart.OTHER, 216.0, Macros(624.0, 24.0, 60.0, 32.0), Confidence.Medium, servings = listOf(Serving("pc", 18.0), Serving("plate", 216.0)), unit = FoodUnit.SERVING, counted = "pc")
+        runBlocking { dao.log(mealEntries(listOf(wontons), FoodSource.OPENROUTER, day, Meal.Lunch, 5)) }
+        val before = runBlocking { reload().entries(day).first() }.single()
+        assertEquals(listOf("12 pcs (216 g)", "pc", 12.0), listOf(before.amountText, before.counted, before.amount))
+        val now = db!!.food()
+        compose.setContent { AppTheme { FoodSheet(foodOf(before), before.amount to before.unit, before.meal, "Save", { closed = true }, logged = before) { f, a, u, m, w, weighed -> now.updateEntry(before.edited(a, u, m!!, w, weighed, f)) == 1 } } }
+        compose.onNode(hasSetTextAction() and hasText("12")).performTextReplacement("5")
+        compose.onNodeWithText("Save").performClick()
+        compose.waitUntil(10_000) { closed }
+        val e = runBlocking { reload().entries(day).first() }.single()
+        assertEquals(listOf("5 pcs (90 g)", "pc", 5.0, before.servings), listOf(e.amountText, e.counted, e.amount, e.servings)); assertEquals(260.0, e.kcal, 1e-6); assertEquals("the day follows", 260.0, runBlocking { db!!.food().totalsNow() }.single().kcal, 1e-6)
     }
 
     @Test fun `servings persist too`() {
@@ -91,7 +106,7 @@ class StoredFoodTest {
     }
 
     @Test fun `a sheet that can't save stays open and says so`() {
-        compose.setContent { AppTheme { FoodSheet(rice, rice.usual, Meal.Lunch, "Add", { closed = true }) { _, _, _, _, _ -> saved("a test") { error("disk full") } } } }
+        compose.setContent { AppTheme { FoodSheet(rice, rice.usual, Meal.Lunch, "Add", { closed = true }) { _, _, _, _, _, _ -> saved("a test") { error("disk full") } } } }
         compose.onNodeWithText("Add").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("couldn't be saved", substring = true).assertExists(); assertFalse(closed)
@@ -115,7 +130,7 @@ class StoredFoodTest {
             }
             val now = openDatabase(app, "old.db")
             val e = runBlocking { now.food().entries(day).first() }.single()
-            assertEquals("from version $version with $columns", listOf("Cooked White Rice", 413.0, 280.0, if (columns.isEmpty()) 0.0 else 30.0), listOf(e.name, tenth(e.kcal), e.originalGrams, e.wasteGrams)); assertNull(e.localImageUri); assertEquals("nobody said anything about bones", listOf(null, null, null), listOf(e.inedibleGrams, e.wasteKind, e.mealNote))
+            assertEquals("from version $version with $columns", listOf("Cooked White Rice", 413.0, 280.0, if (columns.isEmpty()) 0.0 else 30.0), listOf(e.name, tenth(e.kcal), e.originalGrams, e.wasteGrams)); assertNull(e.localImageUri); assertEquals("nobody said anything about bones", listOf(null, null, null, null, null), listOf(e.inedibleGrams, e.wasteKind, e.mealNote, e.servings, e.counted))
             now.close()
         }
         app.deleteDatabase("old.db")
@@ -138,7 +153,7 @@ class StoredFoodTest {
         assertEquals("Cooked White Rice", runBlocking { now.food().entries(day).first() }.single().name)
         now.close()
         android.database.sqlite.SQLiteDatabase.openDatabase(path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { raw ->
-            assertEquals(11, raw.version)
+            assertEquals(12, raw.version)
             // Bone and the exact pounds wait here for the next DEXA build
             raw.rawQuery("SELECT boneLbs FROM BodyScanInPounds WHERE id = 3", null).use { q -> assertTrue(q.moveToFirst()); assertEquals(4.9, q.getDouble(0), 0.0) }
         }
@@ -147,7 +162,7 @@ class StoredFoodTest {
 
     @Test fun `data from a version that doesn't exist yet is left alone`() {
         app.deleteDatabase("workouts.db"); assertFalse("a new phone", madeByNewer(app))
-        for ((version, newer) in listOf(9 to false, 10 to false, 11 to false, 12 to true)) {
+        for ((version, newer) in listOf(9 to false, 10 to false, 11 to false, 12 to false, 13 to true)) {
             app.openOrCreateDatabase("workouts.db", Context.MODE_PRIVATE, null).use { it.version = version }
             assertEquals("version $version", newer, madeByNewer(app))
         }

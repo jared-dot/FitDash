@@ -61,7 +61,7 @@ fun MealDraft.stopped(): MealDraft = copy(asked = null)
 /** An estimate arrived, by either way. The scale still outranks it. */
 fun MealDraft.parsed(reading: MealReading, from: FoodSource): MealDraft {
     check(status != DraftStatus.LOGGED) { "This meal is already in the diary" }
-    val held = if (food != null) asOne(reading, food, weights, left) else holdToScale(reading, weights)
+    val held = if (food != null) asOne(reading, food, weights, left) else holdToScale(reading, weights).asAsked(note)
     return copy(status = DraftStatus.PARSED, answer = mealJson(held.items, held.assumptions, held.cutOff, held.notice), source = from, error = null, asked = null)
 }
 

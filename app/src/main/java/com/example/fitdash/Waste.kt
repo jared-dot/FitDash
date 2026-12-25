@@ -69,10 +69,11 @@ fun FoodLogEntry.withWaste(grams: Double, note: String? = null, kind: WasteKind?
 
 /**
  * The entry with another amount, meal or adjustment. The numbers follow the amount at the same rate per gram, and the waste comes off again. `waste` has the
- * bones for the new amount. `weighed` says whether the amount is from a scale, and null leaves that as it was. Everything else about the entry stays.
+ * bones for the new amount. `weighed` says whether the amount is from a scale, and null leaves that as it was. `food` is the entry's own with the unit that was
+ * picked. Everything else about the entry stays.
  */
-fun FoodLogEntry.edited(amount: Double, unit: FoodUnit, meal: Meal, waste: Waste, weighed: Boolean? = null): FoodLogEntry =
-    entryOf(foodOf(this), amount, unit, date, meal, at).copy(id = id, foodId = foodId, recipeId = recipeId, run = run, confidence = confidence, localImageUri = localImageUri, mealNote = mealNote,
+fun FoodLogEntry.edited(amount: Double, unit: FoodUnit, meal: Meal, waste: Waste, weighed: Boolean? = null, food: FoodItem = foodOf(this)): FoodLogEntry =
+    entryOf(food, amount, unit, date, meal, at).copy(id = id, foodId = foodId, recipeId = recipeId, run = run, confidence = confidence, localImageUri = localImageUri, mealNote = mealNote,
         basis = when (weighed) { null -> basis; true -> WeightBasis.SCALE_GRAMS; false -> basis.takeIf { it != WeightBasis.SCALE_GRAMS } })
         .let { it.copy(originalGrams = it.grams ?: waste.served) }.withWaste(waste)
 

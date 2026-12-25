@@ -343,14 +343,21 @@ fun readEstimate(text: String, asked: String, source: FoodSource = FoodSource.GE
     val grams = o.number("grams")?.takeIf { it in 1.0..3000.0 }
     val x = if (grams == null) 1.0 else 100 / grams
     if (grams != null && m[0]!! * x > 950) throw java.io.IOException("The AI's numbers didn't make sense. Try again.")
-    return FoodItem(name = o.optString("name").trim().take(80).ifEmpty { asked }, source = source, kcal = m[0]!! * x, protein = m[1]!! * x, carbs = m[2]!! * x, fat = m[3]!! * x,
+    val food = FoodItem(name = o.optString("name").trim().take(80).ifEmpty { asked }, source = source, kcal = m[0]!! * x, protein = m[1]!! * x, carbs = m[2]!! * x, fat = m[3]!! * x,
         perServing = grams == null, servingGrams = grams, servingText = o.optString("serving").trim().take(60), note = o.optString("assumptions").trim().take(200))
+    if (grams == null) return food
+    // Read by the same rules as a meal. It starts with as many as the serving has, or as you asked for.
+    val counted = MealItem(0, food.name, MealPart.OTHER, grams, Macros(m[0]!!, m[1]!!, m[2]!!, m[3]!!), Confidence.Medium).counting(o.apply { remove("countToLog") })
+    val one = counted.serving ?: return food
+    val whole = counted.macros * (100 / counted.grams)
+    return food.copy(kcal = whole.kcal, protein = whole.protein, carbs = whole.carbs, fat = whole.fat, servings = servingsJson(counted.servings), lastAmount = counted.amount, lastUnit = FoodUnit.SERVING).having(Size(FoodUnit.SERVING, one))
 }
 
 /** Asks whichever AI is set up for meals. Gemini's keep the label they've always had in search results. */
 suspend fun estimateFood(c: Context, dish: String): FoodItem = firstThatWorks(AiSetup.chain(c)) { ai ->
     readEstimate(AiClient.ask(ai, """Estimate the nutrition of one typical serving of this food, as it's usually cooked at home or served: "${dish.replace('"', '\'')}"
-Reply with JSON only: {"name": "Chicken Adobo", "serving": "1 cup with sauce", "grams": 240, "calories": 0, "protein": 0, "carbs": 0, "fat": 0, "assumptions": ""}
+Reply with JSON only: {"name": "Chicken Adobo", "serving": "1 cup with sauce", "unitLabel": "cup", "estimatedCount": 1, "gramsPerUnit": 240, "caloriesPerUnit": 0, "proteinPerUnit": 0, "carbsPerUnit": 0, "fatPerUnit": 0, "grams": 240, "calories": 0, "protein": 0, "carbs": 0, "fat": 0, "otherUnits": ["bowl = 350"], "assumptions": ""}
 grams is the weight of that serving. calories are kcal and the rest grams, all for the whole serving, and calories have to agree with the macros. If the text gives an amount, use that amount as the serving.
+unitLabel is what it's counted in, for one of them: "pc" for things that come in pieces, their own word such as "slice", "wing" or "egg", or "tbsp", "cup", "scoop" or "bowl". If the text names a unit, use that one. estimatedCount is how many the serving has, gramsPerUnit what one weighs, and the PerUnit numbers are for one. otherUnits has up to 2 more that make sense, with their grams.
 assumptions: under 20 words on what you assumed, such as the cut of meat, oil, or no rice."""), dish, if (ai.preset == AiProviderPreset.GEMINI) FoodSource.GEMINI else ai.preset.source)
 }.second

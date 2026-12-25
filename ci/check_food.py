@@ -656,8 +656,10 @@ class SlowAi(http.server.BaseHTTPRequestHandler):
             return
         time.sleep(self.wait)
         ate = 'After I ate' in prompt
+        wontons = {'assumptions': 'Crab and cream cheese, deep fried.', 'items': [{'name': 'Fried Crab and Cheese Wonton', 'category': 'other', 'unitLabel': 'pc', 'estimatedCount': 12, 'gramsPerUnit': 18, 'caloriesPerUnit': 52,
+            'proteinPerUnit': 2, 'carbsPerUnit': 5, 'fatPerUnit': 2.7, 'grams': 216, 'inedible': 0, 'calories': 624, 'protein': 24, 'carbs': 60, 'fat': 32.4, 'countToLog': 12, 'otherUnits': ['plate = 216'], 'confidence': 'medium', 'assumptions': 'Medium size'}]}
         meal = {'assumptions': 'Fried, with bone.', 'items': [{'name': 'Chicken Wings', 'category': 'meat', 'grams': 200 if ate else 280, 'inedible': 80, 'calories': 460 if ate else 450, 'protein': 50, 'carbs': 5, 'fat': 26, 'confidence': 'high', 'assumptions': 'Skin eaten'}]}
-        body = json.dumps({'choices': [{'message': {'content': json.dumps(meal)}}]}).encode()
+        body = json.dumps({'choices': [{'message': {'content': json.dumps(wontons if 'wonton' in prompt else meal)}}]}).encode()
         try:
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
@@ -772,9 +774,64 @@ def angles():
     server.server_close()
 
 
+def pieces():
+    """Twelve wontons in the photo, and a note that asks for one. The stand-in AI doesn't listen to it, so the app has to. Then what was eaten is counted."""
+    server = slow_ai()
+    SlowAi.wait = 2
+    SlowAi.asked.clear()
+    open_diary()
+    tap('Scan Meal')
+    time.sleep(1)
+    fill_in('Optional Note', 'crab wontons, estimate per 1 pc')
+    tap('Estimate with AI', scroll=False)
+    expect(review(), 'the estimate arrives')
+    expect('countToLog' in SlowAi.asked[-1] and 'unitLabel' in SlowAi.asked[-1], 'the AI was asked for a unit')
+    expect(shows('1 pc (~18 g)') and shows('1 pc is 52 kcal', False), 'the review shows what one piece is')
+    expect(find('52 kcal'), 'and one is what gets logged')
+    shot('80_one_piece', log=True)
+    fill_in('Amount', '5')
+    time.sleep(1)
+    expect(find('260 kcal'), 'five are five times as much')
+    tap('Confirm & Log to', exact=False, scroll=False)
+    time.sleep(2)
+    last = "SELECT amount,unit,amountText,round(grams,3),round(kcal,3),counted FROM FoodLogEntry WHERE name LIKE 'Fried Crab%' ORDER BY id DESC LIMIT 1"
+    expect(sql(last) == '5.0|SERVING|5 pcs (90 g)|90.0|260.0|pc', f'the diary has five pieces: {sql(last)}')
+
+    tap('Fried Crab and Cheese Wonton')
+    time.sleep(1)
+    expect(shows('1 pc is 52 kcal', False) and shows('Weighed on a scale'), 'the food opens in pieces')
+    shot('81_pieces', log=True)
+    tap('1 pc (~18 g)')
+    time.sleep(1)
+    expect(find('1 plate (~216 g)') and find('100 g') and find('1 g'), 'every unit is on the list')
+    shot('82_units', log=True)
+    tap('1 g', scroll=False)
+    time.sleep(1)
+    expect(find('90'), 'as much food as before, in grams')
+    tap('Save', scroll=False)
+    time.sleep(2)
+    expect(sql(last) == '90.0|GRAM|90 g|90.0|260.0|', f'saved in grams: {sql(last)}')
+    tap('Fried Crab and Cheese Wonton')
+    time.sleep(1)
+    tap('1 g')
+    time.sleep(1)
+    tap('1 pc (~18 g)', scroll=False)
+    time.sleep(1)
+    tap('More', scroll=False)
+    time.sleep(1)
+    tap('Save', scroll=False)
+    time.sleep(2)
+    expect(sql(last) == '6.0|SERVING|6 pcs (108 g)|108.0|312.0|pc', f'back in pieces, and one more: {sql(last)}')
+    alive('counting pieces')
+    server.shutdown()
+    server.server_close()
+
+
 def background():
     """Asks a slow AI, leaves the app, and finds the answer on the right day. Then the bones of that meal are weighed."""
     server = slow_ai()
+    SlowAi.wait = 8
+    SlowAi.asked.clear()
 
     def draft(note):
         open_diary()

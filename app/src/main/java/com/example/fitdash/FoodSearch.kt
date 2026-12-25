@@ -203,7 +203,7 @@ private fun better(a: FoodItem, b: FoodItem): FoodItem {
     val (win, lose) = if (a.mine || (!b.mine && known(a) >= known(b))) a to b else b to a
     val serving = if (win.servingGrams == null && win.servingText.isBlank() && win.perServing == lose.perServing) lose else win
     val used = if (a.id > 0) a else b
-    return win.copy(id = used.id, barcode = win.barcode ?: lose.barcode, brand = win.brand.ifBlank { lose.brand }, servingGrams = serving.servingGrams, servingText = serving.servingText,
+    return win.copy(id = used.id, barcode = win.barcode ?: lose.barcode, brand = win.brand.ifBlank { lose.brand }, servingGrams = serving.servingGrams, servingText = serving.servingText, servings = serving.servings,
         lastUsed = used.lastUsed, uses = used.uses, lastAmount = used.lastAmount, lastUnit = used.lastUnit)
 }
 

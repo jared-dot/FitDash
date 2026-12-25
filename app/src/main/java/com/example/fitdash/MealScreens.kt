@@ -110,6 +110,7 @@ fun Weights(w: WeightFields, one: Boolean = false) {
         else w.portions.forEach { (part, text) -> Entry(text.value, { text.value = it }, when (part) { MealPart.MEAT -> "Meat, such as 1 palm"; MealPart.VEG -> "Vegetables, such as 1 fist"; else -> "Soup or sauce, such as 2 thumbs" }) }
     }
     Entry(w.note.value, { w.note.value = it }, "Optional Note", placeholder = "Fat trimmed, soy and vinegar base, no rice")
+    Text("Counting pieces? Say so here, such as \"per 1 pc\" or \"I ate 3 slices\".", color = Muted, fontSize = 13.sp)
     if (w.wrong) Text("Weights should be plain numbers in grams.", color = Red, fontSize = 13.sp)
 }
 
@@ -193,7 +194,7 @@ fun PasteMealScreen(dao: FoodDao, date: String, meal: Meal, back: () -> Unit) {
     var reading by remember { mutableStateOf<MealReading?>(null) }
     fun read(text: String) {
         problem = null
-        try { reading = holdToScale(readMeal(text), fields.weights) } catch (e: MealProblem) { problem = e.message }
+        try { reading = holdToScale(readMeal(text), fields.weights).asAsked(fields.note.value) } catch (e: MealProblem) { problem = e.message }
     }
     reading?.let { r ->
         ReviewMeal(r, FoodSource.PASTE, r.meal ?: slot, "Log to", fields.weights.reference, { reading = null }, said = fields.note.value) { items, to, recipe -> 
@@ -290,7 +291,7 @@ fun ReviewMeal(reading: MealReading, source: FoodSource, meal: Meal, action: Str
             if (reading.assumptions.isNotBlank()) Text("Assumed: ${reading.assumptions}", color = Violet, fontSize = 14.sp)
             reading.warnings.forEach { Text(it, color = Orange, fontSize = 14.sp) }
             if (replacing != null) Text("In your diary now: ${replacing.macros.short()}", color = Ink, fontSize = 14.sp)
-            Text("These are AI estimates. Changing the grams scales the rest of that food with it.", color = Muted, fontSize = 13.sp)
+            Text(if (items.any { it.serving != null }) "These are AI estimates. Set how many you ate, or pick another unit, and the numbers follow. Grams is what they weigh together." else "These are AI estimates. Changing the grams scales the rest of that food with it.", color = Muted, fontSize = 13.sp)
             items.forEachIndexed { i, item -> key(item.key) { ItemCard(item, said, { items[i] = it }) { items.removeAt(i) } } }
             if (replacing == null) QuietButton("Add a Row", Modifier.fillMaxWidth(), icon = Ico.Plus) { items.add(MealItem((items.maxOfOrNull { it.key } ?: 0) + 1, "", MealPart.OTHER, 100.0, Macros(), Confidence.High, typed = true)) }
             if (replacing == null) CheckRow("Save as Recipe", keep, "Log this dish again later with one tap") { keep = it }
@@ -346,8 +347,17 @@ private fun ItemCard(item: MealItem, said: String, change: (MealItem) -> Unit, r
             IconBtn(Ico.Trash, "Delete ${item.name}", Muted, onClick = remove)
         }
         Entry(item.name, { change(item.copy(name = it)) }, "Food")
+        if (item.servings.isNotEmpty()) {
+            val sizes = sizesOf(item.servings)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                NumberField("Amount", item.amount, Modifier.weight(1f)) { if (it > 0) change(item.amounting(it)) }
+                Picker(sizes.map { it.label }, sizes.indexOf(item.size), Modifier.weight(1.5f).padding(top = 6.dp)) { change(item.inUnit(sizes[it])) }
+            }
+            item.one?.let { Text("1 ${item.counted} is ${it.short()}", color = Muted, fontSize = 13.sp) }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NumberField("Grams", item.grams, Modifier.weight(1f)) { if (it > 0) change(item.withGrams(it)) }
+            // In grams the amount above is the weight already
+            if (item.servings.isEmpty() || item.serving != null) NumberField("Grams", item.grams, Modifier.weight(1f)) { if (it > 0) change(item.withGrams(it)) }
             NumberField("Calories", item.macros.kcal, Modifier.weight(1f)) { change(item.copy(macros = item.macros.copy(kcal = it))) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

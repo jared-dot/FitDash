@@ -195,9 +195,9 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, wa
         }
     }
     editing?.let { e ->
-        FoodSheet(foodOf(e), e.amount to e.unit, e.meal, "Save", { editing = null }, delete = { remove(e) }, logged = e, again = { left -> editing = null; againLeft = left; againId = e.id; page = FoodPage.Again }) { a, u, m, w, weighed ->
+        FoodSheet(foodOf(e), e.amount to e.unit, e.meal, "Save", { editing = null }, delete = { remove(e) }, logged = e, again = { left -> editing = null; againLeft = left; againId = e.id; page = FoodPage.Again }) { f, a, u, m, w, weighed ->
             // One row, by its id. The diary, the totals and Health Connect all follow the database.
-            saved("the change to ${e.name}") { dao.updateEntry(e.edited(a, u, m ?: e.meal, w, weighed)) == 1 }
+            saved("the change to ${e.name}") { dao.updateEntry(e.edited(a, u, m ?: e.meal, w, weighed, f)) == 1 }
         }
     }
     copying?.let { m -> CopyMealPanel(dao, iso, m, { copying = null }) { copyFrom(it, m, "That meal") } }
@@ -436,7 +436,7 @@ private fun AddFoodScreen(dao: FoodDao, foods: List<FoodItem>, recipes: List<Rec
         }
     }
     chosen?.let { f ->
-        FoodSheet(f, f.usual, if (mealChanged == null) null else meal, "Add", { chosen = null }, edit = { chosen = null; editing = f }) { a, u, m, _, _ -> if (m != null) mealChanged?.invoke(m); pick(f, a, u); true }
+        FoodSheet(f, f.usual, if (mealChanged == null) null else meal, "Add", { chosen = null }, edit = { chosen = null; editing = f }) { picked, a, u, m, _, _ -> if (m != null) mealChanged?.invoke(m); pick(picked, a, u); true }
     }
     editing?.let { f ->
         FoodEditor(f, { editing = null; reading = null }, if (f.id > 0) ({ scope.launch { dao.deleteFood(f) } }) else null, reading) { done -> scope.launch { chosen = dao.keep(done.copy(mine = true)) } }
@@ -512,17 +512,21 @@ private fun SourceStates(states: Map<FoodSource, SourceState>) {
  * a food that's in the diary already, which can also lose its bones or be estimated `again`. The last value for `done` says if it was weighed, or null.
  * The sheet only closes once `done` says it's saved. */
 @Composable
-fun FoodSheet(food: FoodItem, start: Pair<Double, FoodUnit>, meal: Meal?, action: String, close: () -> Unit, delete: (() -> Unit)? = null, edit: (() -> Unit)? = null, logged: FoodLogEntry? = null, again: ((Waste) -> Unit)? = null, done: suspend (Double, FoodUnit, Meal?, Waste, Boolean?) -> Boolean) {
+fun FoodSheet(food: FoodItem, start: Pair<Double, FoodUnit>, meal: Meal?, action: String, close: () -> Unit, delete: (() -> Unit)? = null, edit: (() -> Unit)? = null, logged: FoodLogEntry? = null, again: ((Waste) -> Unit)? = null, done: suspend (FoodItem, Double, FoodUnit, Meal?, Waste, Boolean?) -> Boolean) {
     val context = LocalContext.current
+    // The food itself, in whichever of its units is picked
+    var item by remember { mutableStateOf(food) }
     var unit by remember { mutableStateOf(start.second.takeIf { it in food.units } ?: food.units.first()) }
+    // The field shows two decimals. This is the amount behind it until you type one, so going to grams and back to pieces ends up exactly where it began.
+    var exact by remember { mutableDoubleStateOf(start.first) }
     var text by remember { mutableStateOf(fmt(start.first)) }
     var into by remember { mutableStateOf(meal) }
-    val amount = number(text)?.takeIf { it > 0 && it <= 100_000 }
-    val full = food.macros(amount ?: 0.0, unit)
+    val amount = (if (text == fmt(exact)) exact else number(text))?.takeIf { it > 0 && it <= 100_000 }
+    val full = item.macros(amount ?: 0.0, unit)
     var waste by remember { mutableStateOf(logged?.waste ?: Waste()) }
     // A food without a weight keeps what you typed for one portion, so it follows the amount
     var each by remember { mutableStateOf(logged?.served?.div(start.first.takeIf { it > 0 } ?: 1.0)) }
-    val known = food.grams(amount ?: 0.0, unit)
+    val known = item.grams(amount ?: 0.0, unit)
     val served = known ?: each?.times(amount ?: 0.0)
     // Bones the numbers leave out grow and shrink with the portion they're in
     val left = if (logged?.inedibleGrams != null) waste.copy(inedible = logged.inedibleGrams).sized(logged.served, served) else waste
@@ -540,7 +544,7 @@ fun FoodSheet(food: FoodItem, start: Pair<Double, FoodUnit>, meal: Meal?, action
         saving = true
         scope.launch {
             // Finishes even if the sheet is swiped away meanwhile
-            val ok = withContext(NonCancellable) { done(amount, unit, into, left.copy(served = served), weighed.takeIf { estimate }) }
+            val ok = withContext(NonCancellable) { done(item, amount, unit, into, left.copy(served = served), weighed.takeIf { estimate }) }
             saving = false
             failed = !ok
             if (ok) close()
@@ -559,18 +563,30 @@ fun FoodSheet(food: FoodItem, start: Pair<Double, FoodUnit>, meal: Meal?, action
         } }
         if (logged != null) Text("Update Weight / Size", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         Stepper("Amount", text, { typed(it) }, KeyboardType.Decimal) { up ->
-            val step = if (unit == FoodUnit.GRAM) 10.0 else 0.5
+            val step = if (unit == FoodUnit.GRAM) 10.0 else if (unit == FoodUnit.SERVING && item.counted?.measure == false) 1.0 else 0.5
             typed(fmt(((amount ?: 0.0) + if (up) step else -step).coerceAtLeast(if (unit == FoodUnit.GRAM) 1.0 else 0.5)))
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Serving", color = Muted, fontSize = 14.sp)
-            Picker(food.units.map { food.unitLabel(it) }, food.units.indexOf(unit)) { i ->
-                // Keeps the same weight, so 1 serving of 150 g becomes 150 x 1 g
-                val next = food.units[i]
-                val grams = food.grams(amount ?: 1.0, unit)
-                val each = food.grams(1.0, next)
-                if (grams != null && each != null && each > 0) text = fmt(tenth(grams / each).coerceAtLeast(0.1))
-                unit = next
+            val sizes = item.sizes
+            Picker(sizes.map { item.sizeLabel(it) }, sizes.indexOfFirst { it.unit == unit && (it.serving == null || it.serving.label == item.counted?.label) }) { i ->
+                // Keeps the same weight, so 5 pieces of 18 g become 90 x 1 g, and 5 pieces again
+                val next = item.having(sizes[i])
+                val grams = item.grams(amount ?: 1.0, unit)
+                val each = next.grams(1.0, sizes[i].unit)
+                if (grams != null && each != null && each > 0) { exact = grams / each; text = fmt(exact) }
+                item = next
+                unit = sizes[i].unit
+            }
+            item.counted?.takeIf { unit == FoodUnit.SERVING }?.let { one ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("1 ${one.label} is ${item.macros(1.0, FoodUnit.SERVING).short()}", Modifier.weight(1f), color = Muted, fontSize = 13.sp)
+                    // Weighing one of them beats any estimate, and the rest of the food stays as it is per gram
+                    key(one.label) {
+                        var heavy by remember { mutableStateOf(fmt(tenth(one.grams))) }
+                        Entry(heavy, { heavy = it; number(it)?.takeIf { g -> g in 0.1..5000.0 }?.let { g -> item = item.oneWeighs(g); if (logged?.basis == WeightBasis.REFERENCE_ESTIMATE) weighed = true } }, "Each (g)", Modifier.width(104.dp), KeyboardType.Decimal)
+                    }
+                }
             }
         }
         if (estimate) CheckRow("Weighed on a scale", weighed, if (logged.basis == WeightBasis.REFERENCE_ESTIMATE) "Changes its badge from Ref Est. to Scale" else null) { weighed = it }
@@ -624,8 +640,10 @@ private fun FoodEditor(food: FoodItem, close: () -> Unit, delete: (() -> Unit)?,
     }
     val ready = name.isNotBlank() && energy != null && wrong == null
     Panel(if (read != null) "Review & Save Food" else if (food.source.byAi) "Check the estimate" else if (food.id > 0) "Edit Food" else "New Food", close, listOfNotNull("Cancel" to close, delete?.let { "Delete" to { it(); close() } }, "Save" to if (!ready) null else ({
-        save(food.copy(name = name.trim(), brand = brand.trim(), kcal = energy * x, protein = macros[0]?.times(x), carbs = macros[1]?.times(x), fat = macros[2]?.times(x),
-            perServing = serving && weight == null, servingGrams = weight, servingText = label.trim(), lastAmount = null, lastUnit = null))
+        val next = food.copy(name = name.trim(), brand = brand.trim(), kcal = energy * x, protein = macros[0]?.times(x), carbs = macros[1]?.times(x), fat = macros[2]?.times(x),
+            perServing = serving && weight == null, lastAmount = null, lastUnit = null).served(label.trim(), weight)
+        // A new estimate starts with as many as you asked about
+        save(if (food.id == 0L && next.servings != null) next.copy(lastAmount = food.lastAmount, lastUnit = food.lastUnit) else next)
         close()
     }))) {
         if (food.source.byAi) Text("This is an AI estimate, not a database entry. Check it before saving to My Foods." + if (food.note.isBlank()) "" else " It assumed: ${food.note}", color = Violet, fontSize = 14.sp)

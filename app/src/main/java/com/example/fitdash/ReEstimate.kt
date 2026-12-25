@@ -43,8 +43,12 @@ fun asOne(reading: MealReading, name: String, w: MealWeights, left: Waste = Wast
     val all = reading.items
     val item = MealItem(0, name, all.maxBy { it.macros.kcal }.part, all.sumOf { it.grams }, all.map { it.macros }.total(), all.maxOf { it.confidence },
         all.map { it.assumptions }.filter { it.isNotBlank() }.distinct().joinToString(" ").take(160), inedible = all.mapNotNull { it.inedible }.takeIf { it.isNotEmpty() }?.sum())
+        // Several foods in one answer have no single unit
+        .let { x -> all.singleOrNull()?.let { x.copy(servings = it.servings, unit = it.unit, counted = it.counted, whole = it.whole) } ?: x }
     val grams = w.meat?.takeIf { it > 0 }
-    val sized = if (left.grams > 0) item.ate(left, grams) else item.withBonesIn().let { if (grams != null) it.weighed(grams) else it }
+    // The weight is either for what's logged or for everything there was, whichever the answer comes closer to
+    fun MealItem.held(g: Double) = if (whole != null && abs(whole - g) < abs(this.grams - g)) weighed(this.grams * g / whole) else weighed(g)
+    val sized = (if (left.grams > 0) item.ate(left, grams) else item.withBonesIn().let { if (grams != null) it.held(grams) else it }).asAsked(w.note, weighed = grams != null)
     return reading.copy(items = listOf(if (grams != null) sized.copy(basis = WeightBasis.SCALE_GRAMS)
         else sized.copy(basis = WeightBasis.REFERENCE_ESTIMATE.takeIf { w.reference != null }, confidence = maxOf(item.confidence, Confidence.Medium))))
 }
@@ -67,12 +71,20 @@ private fun MealItem.ate(left: Waste, served: Double?): MealItem {
     val eaten = netGrams(whole, w)!!
     // An answer that repeats the whole weight still has the numbers it was asked for, which are for what was eaten
     val own = if (eaten <= 0 || abs(grams - whole) <= whole * 0.02) macros else macros * (eaten / grams)
-    return copy(grams = whole, macros = if (eaten <= 0) own else own * ((whole - bones) / eaten)).leaving(w)
+    // As many as were eaten weigh what's gone from the plate and their own bones. What was left makes up the rest of the portion.
+    val n = serving?.let { amount } ?: 0.0
+    val each = if (n > 0 && eaten > 0) (eaten + bones) / n else 0.0
+    return copy(grams = whole, macros = if (eaten <= 0) own else own * ((whole - bones) / eaten), whole = null,
+        servings = if (each <= 0) servings else servings.map { if (it.label == counted && !it.measure) it.copy(grams = each) else it }).leaving(w)
 }
+
+/** An answer without units leaves the entry's own. There are still as many pieces, so a new weight is about what one weighs. */
+private fun MealItem.countedLike(e: FoodLogEntry): MealItem = if (servings.isNotEmpty() || e.servings == null) this else
+    copy(servings = readServings(e.servings).map { if (it.label == e.counted && !it.measure && e.amount > 0) it.copy(grams = grams / e.amount) else it }, unit = if (e.counted != null) e.unit else FoodUnit.GRAM, counted = e.counted)
 
 /** The entry with a new estimate in it. Same row, day and time, so nothing is added twice here or in Health Connect. */
 fun FoodLogEntry.reestimated(x: MealItem, from: FoodSource, into: Meal, photo: String?, said: String = ""): FoodLogEntry =
-    mealEntries(listOf(x), from, date, into, at, photo, said).single().copy(id = id, run = run)
+    mealEntries(listOf(x.countedLike(this)), from, date, into, at, photo, withoutPortion(said)).single().copy(id = id, run = run)
 
 /** `left` is what was typed under Adjust Leftovers / Bones, saved or not. `asked` gets the draft that's being estimated. */
 @Composable
@@ -80,7 +92,7 @@ fun ReEstimateScreen(dao: FoodDao, e: FoodLogEntry, aiReady: Boolean, left: Wast
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // A weight that was judged from a photo isn't worth repeating
-    val fields = rememberWeights(MealWeights(meat = e.served?.takeIf { e.basis == WeightBasis.SCALE_GRAMS || !e.source.byAi }, note = e.mealNote ?: e.note))
+    val fields = rememberWeights(MealWeights(meat = e.served?.takeIf { e.basis == WeightBasis.SCALE_GRAMS || !e.source.byAi }, note = portionNote(e)))
     var leftText by rememberSaveable { mutableStateOf(if (left.grams > 0) fmt(tenth(left.grams)) else "") }
     var kind by rememberSaveable { mutableStateOf(left.kind ?: if (left.bones >= 1 || mentionsBones("${e.name}. ${e.mealNote.orEmpty()} ${e.note}")) WasteKind.BONES else WasteKind.BOTH) }
     var leftNote by rememberSaveable { mutableStateOf(left.note.orEmpty()) }

@@ -236,7 +236,7 @@ suspend fun latestWeight(dao: SetDao): Double? = timeline(dao.bodySnapshot(), da
         BodyScan::class, BodyProfile::class, ExerciseMapping::class, ExerciseAlias::class, MergeChoice::class,
         FoodItem::class, FoodLogEntry::class, SavedRecipe::class, RecipeIngredient::class, MealDraft::class,
         WorkoutDetail::class, PastActivity::class, HealthWrite::class, ImportedRecord::class, ImportRun::class],
-    version = 11, exportSchema = false
+    version = 12, exportSchema = false
 )
 abstract class Db : RoomDatabase() {
     abstract fun sets(): SetDao
@@ -263,7 +263,8 @@ private val addPhotoIfMissing = object : Migration(8, 9) {
     }
 }
 
-private fun addBreakdown(db: SupportSQLiteDatabase) = versionEleven.forEach { if (!db.hasColumn(it.first, it.second)) db.execSQL(addColumn(it)) }
+private fun SupportSQLiteDatabase.addMissing(columns: List<Triple<String, String, String>>) = columns.forEach { if (!hasColumn(it.first, it.second)) execSQL(addColumn(it)) }
+private fun addBreakdown(db: SupportSQLiteDatabase) = db.addMissing(versionEleven)
 /** Version 11 adds what a food's numbers leave out. Version 10 is only in the DEXA builds, so there is a way up from both. */
 private val addBonesLeftOut = object : Migration(9, 11) {
     override fun migrate(db: SupportSQLiteDatabase) = addBreakdown(db)
@@ -275,8 +276,12 @@ private val addBonesLeftOut = object : Migration(9, 11) {
 private val addBonesAfterDexa = object : Migration(10, 11) {
     override fun migrate(db: SupportSQLiteDatabase) { (listOf("DROP TABLE IF EXISTS `BodyScanInPounds`") + dexaScansAside).forEach { db.execSQL(it) }; addBreakdown(db) }
 }
+/** Version 12 adds pieces, slices and cups. */
+private val addServings = object : Migration(11, 12) {
+    override fun migrate(db: SupportSQLiteDatabase) = db.addMissing(versionTwelve)
+}
 /** This version's own format. Anything above it is from a later one. */
-private const val READS_UP_TO = 11
+private const val READS_UP_TO = 12
 
 private const val FILE = "workouts.db"
 /** Whether the data was saved by a later FitDash in a format this one doesn't know. It's left alone then. */
@@ -289,7 +294,7 @@ private val opening = Any()
 fun database(context: Context): Db = instance ?: synchronized(opening) { instance ?: openDatabase(context, FILE).also { instance = it } }
 /** Any version from 1 on is brought up to date without losing anything. */
 fun openDatabase(context: Context, name: String): Db = Room.databaseBuilder(context, Db::class.java, name)
-    .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste, addPhotoIfMissing, addBonesLeftOut, addBonesAfterDexa).build()
+    .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste, addPhotoIfMissing, addBonesLeftOut, addBonesAfterDexa, addServings).build()
 
 fun parseCsv(text: String, by: Char = ','): List<List<String>> {
     val rows = mutableListOf<List<String>>()
