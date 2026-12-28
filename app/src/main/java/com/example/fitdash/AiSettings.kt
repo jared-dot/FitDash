@@ -68,6 +68,10 @@ fun ProviderFields(p: AiProviderPreset, version: Int, simple: Boolean = false, c
     if (wrong != null) Text(wrong, color = Orange, fontSize = 13.sp)
     if (!simple) Entry(model, { model = it; save() }, "Model ID", placeholder = p.model)
     if (!simple && (url != p.url || model != p.model) && p.url.isNotEmpty()) QuietButton("Use the Usual Address and Model", Modifier.fillMaxWidth()) { url = p.url; model = p.model; save() }
+    if (p.keyPage.isNotEmpty()) {
+        Text("1. Open the page below and sign in.\n2. Create an API key and copy it.\n3. Paste it here. It's saved by itself.\n4. Test the connection.", color = Ink, fontSize = 14.sp, lineHeight = 21.sp)
+        QuietButton("Get an API Key", Modifier.fillMaxWidth(), icon = Ico.Launch) { openLink(context, "https://${p.keyPage}") }
+    } else if (!simple) Text("1. Install Ollama on your computer and download a model that can see images.\n2. Let other devices reach it, for example over Tailscale.\n3. Type its address and the model's name above.\n4. Test the connection.", color = Ink, fontSize = 14.sp, lineHeight = 21.sp)
     KeyEntry(p.secret, if (p.needsKey) "${p.short} API key" else "API key, optional", version) { result = null; changed() }
     Text((if (p.keyPage.isEmpty()) "" else "Get a free key at ${p.keyPage}. ") + p.hint, color = Muted, fontSize = 13.sp)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -85,6 +89,9 @@ fun ProviderFields(p: AiProviderPreset, version: Int, simple: Boolean = false, c
         result?.let { (label, _) -> Badge(label, if (label == "OK") Green else Orange) }
     }
     result?.second?.let { Text(it, color = Orange, fontSize = 13.sp) }
+    var removing by remember { mutableStateOf(false) }
+    if (!simple && remember(version, result) { SecretBox.get(context, p.secret) }.isNotEmpty()) QuietButton("Remove This Key", Modifier.fillMaxWidth(), Red) { removing = true }
+    if (removing) ConfirmPanel("Remove the ${p.short} key?", "FitDash forgets it on this phone. To make it useless everywhere, delete it on ${p.keyPage.ifEmpty { "your server" }} as well.", "Remove", { removing = false }) { SecretBox.put(context, p.secret, ""); result = null; changed() }
 }
 
 /** Whether FitDash keeps a small copy of meal photos for a week. */

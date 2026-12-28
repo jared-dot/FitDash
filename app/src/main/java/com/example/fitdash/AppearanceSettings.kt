@@ -22,7 +22,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -42,7 +41,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.isSystemInDarkTheme
 import kotlinx.coroutines.launch
 
-/** Template, light or dark, and accent. Everything on screen follows right away. `short` leaves out the accent and has bigger pictures, for the setup guide. */
+/** Template, light or dark, and colors. Everything on screen follows right away. `short` leaves out the colors and has bigger pictures, for the setup guide. */
 @Composable
 fun AppearancePicker(short: Boolean = false) {
     val context = LocalContext.current
@@ -68,19 +67,25 @@ fun AppearancePicker(short: Boolean = false) {
             }
         }
         Segments(ThemeMode.entries.map { it.label }, now.usedMode.ordinal, enabled = !locked, compact = true) { i -> scope.launch { store.setMode(ThemeMode.entries[i]) } }
-        if (!short) Row(Modifier.fillMaxWidth().alpha(if (locked) 0.35f else 1f), horizontalArrangement = Arrangement.SpaceBetween) {
-            AccentPreset.entries.forEach { a ->
-                val color = a.shade(Look.now.dark, Look.now.glass)
-                val on = !locked && a == now.usedAccent
-                Box(Modifier.size(44.dp).clip(CircleShape).semantics { selected = on; contentDescription = "${a.label} accent" }.clickable(!locked, role = Role.RadioButton) { scope.launch { store.setAccent(a) } }, contentAlignment = Alignment.Center) {
-                    if (on) Box(Modifier.size(38.dp).border(2.dp, Ink, CircleShape))
-                    Box(Modifier.size(28.dp).background(color, CircleShape))
+        if (!short) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Colors", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            (listOf(null) + PalettePreset.entries).chunked(3).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { p ->
+                        val on = p == now.palette
+                        val shown = palette(now.copy(palette = p, accent = if (p == null) null else now.accent), system)
+                        Column(Modifier.weight(1f).clip(SmallShape).background(shown.card).border(if (on) 2.dp else 1.dp, if (on) Focus else Line, SmallShape).semantics { selected = on; contentDescription = "${p?.label ?: "Original"} colors" }
+                            .clickable(role = Role.RadioButton) { scope.launch { store.setPalette(p) } }.padding(horizontal = 6.dp, vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) { shown.fills.run { listOf(shown.accent, pink, teal, violet, gold, blue) }.distinct().take(5).forEach { Box(Modifier.size(11.dp).background(it, CircleShape)) } }
+                            Text(p?.label ?: "Original", color = shown.ink, fontSize = 12.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+                        }
+                    }
                 }
             }
         }
         if (locked) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon24(Ico.Lock, null, Muted, 15.dp)
-            Text("Faithful dark palette", color = Muted, fontSize = 13.sp)
+            Text(if (now.palette == null) "Faithful dark palette" else "Always dark", color = Muted, fontSize = 13.sp)
         }
     }
 }

@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
-enum class Glyph { Heart, Bolt, Eye, Flame, Scale }
+enum class Glyph { Heart, Bolt, Eye, Flame, Scale, Drop, Clock, Leaf }
 
 /** progress counts filled segments, out of `segments`. `words` replaces those numbers when it's read out. `mark` tints the icon and adds a badge. */
 @Composable
@@ -126,6 +126,27 @@ private fun DrawScope.symbol(glyph: Glyph, ink: Color) {
             val line = Stroke(x(2.5f))
             drawRoundRect(ink, Offset(x(21f), x(21f)), Size(x(26f), x(26f)), CornerRadius(x(6f)), line)
             drawArc(ink, 180f, 180f, true, Offset(x(27f), x(26f)), Size(x(14f), x(14f)), style = line)
+        }
+        Glyph.Drop -> {
+            p.moveTo(x(34f), x(20f))
+            p.cubicTo(x(34f), x(20f), x(24f), x(31f), x(24f), x(38f))
+            p.cubicTo(x(24f), x(44f), x(28f), x(48f), x(34f), x(48f))
+            p.cubicTo(x(40f), x(48f), x(44f), x(44f), x(44f), x(38f))
+            p.cubicTo(x(44f), x(31f), x(34f), x(20f), x(34f), x(20f))
+            p.close()
+            drawPath(p, ink)
+        }
+        Glyph.Clock -> {
+            drawCircle(ink, x(13f), center, style = Stroke(x(2.5f)))
+            p.moveTo(x(34f), x(27f)); p.lineTo(x(34f), x(34f)); p.lineTo(x(39f), x(37f))
+            drawPath(p, ink, style = Stroke(x(2.5f)))
+        }
+        Glyph.Leaf -> {
+            p.moveTo(x(23f), x(46f))
+            p.cubicTo(x(20f), x(28f), x(32f), x(21f), x(46f), x(22f))
+            p.cubicTo(x(47f), x(37f), x(38f), x(47f), x(26f), x(42f))
+            drawPath(p, ink, style = Stroke(x(2.5f)))
+            drawLine(ink, Offset(x(24f), x(46f)), Offset(x(38f), x(30f)), x(2.5f))
         }
         Glyph.Eye -> {
             p.moveTo(x(21f), x(34f))

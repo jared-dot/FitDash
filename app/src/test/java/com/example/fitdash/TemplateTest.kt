@@ -60,14 +60,18 @@ class TemplateTest {
         runBlocking { store.setTemplate(AppTemplate.GTA6); store.setMacroMode(MacroMode.GOAL) }
         compose.setContent { AppTheme { Column { AppearancePicker(); MacroSection(185.0, 127.0, 77.0, targetsOf(162, 153, 60), wide = true) } } }
         assertEquals(Night, Look.now)
-        compose.onNodeWithText("Faithful dark palette").assertExists(); compose.onNodeWithText("Light").assertIsNotEnabled(); compose.onNodeWithContentDescription("Coral accent").assertIsNotEnabled()
+        compose.onNodeWithText("Faithful dark palette").assertExists(); compose.onNodeWithText("Light").assertIsNotEnabled(); compose.onNodeWithContentDescription("Ocean colors").performClick(); compose.waitUntil(5_000) { Look.now != Night }
+        assertTrue("the signature look takes other colors and stays what it is", Look.now.signature && Look.now.dark && Look.now.card == Night.card)
 
         compose.onNodeWithText("Swiss Editorial").performClick()
         compose.waitUntil(5_000) { Look.now.template == AppTemplate.SWISS }
         compose.onNodeWithText("Light").performClick(); compose.waitUntil(5_000) { !Look.now.dark }
-        compose.onNodeWithContentDescription("Coral accent").performClick(); compose.waitUntil(5_000) { Look.now.accent == AccentPreset.CORAL.onLight }
+        compose.onNodeWithContentDescription("Sunset colors").performClick()
+        fun sunset(t: AppTemplate) = palette(Appearance(t, ThemeMode.LIGHT, palette = PalettePreset.SUNSET), false)
+        compose.waitUntil(5_000) { Look.now == sunset(AppTemplate.SWISS) }
         compose.onNodeWithText("Liquid Glass").performClick(); compose.waitUntil(5_000) { Look.now.glass }
-        assertEquals("mode and accent carry over", AccentPreset.CORAL.onLight, Look.now.accent)
+        compose.waitUntil(5_000) { Look.now == sunset(AppTemplate.LIQUID_GLASS) }
+        compose.onNodeWithContentDescription("Original colors").performClick(); compose.waitUntil(5_000) { Look.now == palette(Appearance(AppTemplate.LIQUID_GLASS, ThemeMode.LIGHT), false) }
 
         compose.onNodeWithText("185 g / 162").assertExists()
         compose.onNodeWithContentDescription("Show Remaining").performClick()
@@ -131,7 +135,7 @@ class TemplateTest {
         runBlocking { lookStore(app).setTemplate(AppTemplate.SWISS) }
         compose.waitUntil(5_000) { !Look.now.signature }
         compose.onNodeWithContentDescription("Collapse Strength", useUnmergedTree = true).assertDoesNotExist(); compose.onNodeWithText("Open Workout Log").assertExists()
-        assertEquals(setOf(1, 3), foldedCards("1,3")); assertEquals(setOf(0), foldedCards(" 0,9,x")); assertTrue(foldedCards(null).isEmpty() && foldedCards("").isEmpty())
+        assertEquals(setOf(1, 3), foldedCards("1,3")); assertEquals(setOf(0), foldedCards(" 0,99,x")); assertTrue(foldedCards(null).isEmpty() && foldedCards("").isEmpty())
     }
 
     @Test fun `weighed bones don't come off twice, and leftovers do come off`() {

@@ -94,7 +94,7 @@ fun highsAndLows(rates: List<Pair<String, Stretch>>): String? {
 
 /** How the last week or month went, against the one before. */
 @Composable
-fun ProgressScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, body: List<BodyEntry>, diary: List<DayFood>, me: Me, t: Targets, day: Day, live: Boolean, syncedAt: Long, openBody: () -> Unit, back: () -> Unit) {
+fun ProgressScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, body: List<BodyEntry>, diary: List<DayFood>, me: Me, t: Targets, day: Day, live: Boolean, syncedAt: Long, openBody: () -> Unit, back: () -> Unit, go: (Place) -> Unit) {
     val scope = rememberCoroutineScope()
     val today = LocalDate.now()
     val yesterday = today.minusDays(1)
@@ -134,7 +134,9 @@ fun ProgressScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, body
                     Rule()
                     gains.take(3).forEach { g -> Fact(g.name, "+${fmt(tenth(g.gain))} lbs, now ${fmt(tenth(g.e1rm))}", Green) }
                     Caption("Best estimated one-rep max, against the 90 days before")
+                    if (gains.size > 3) Caption("And ${gains.size - 3} more")
                 } else Caption("No new bests in these days")
+                QuietButton("View All Records", Modifier.fillMaxWidth(), icon = Ico.Trophy) { go(Place.RECORDS) }
             }
             TrendCard("Calories", Gold, kcal.now?.let { "%,.0f".format(it) }, "kcal a day", kcal.change?.let { compare(it, "%,.0f", before) }, good = null, empty = "No food logged in these days") {
                 Bars(kcal.bars, Gold, t.kcal.toDouble(), "Calories each day")
@@ -167,6 +169,8 @@ fun ProgressScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, body
                 Row(verticalAlignment = Alignment.CenterVertically) { Text("Strength Standards", Modifier.weight(1f), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold); Icon24(Ico.Right, null, Faint, 18.dp) }
                 Text(if (s.ranked) "${s.rank}, level ${s.level} of $topTier. ${s.basis}." else "No level yet. Log a core lift to get one.", color = Muted, fontSize = 13.sp)
             }
+            GroupTitle("Look Closer")
+            Rows(*listOf(Place.MUSCLES, Place.CONSISTENCY, Place.LOAD, Place.OUTLOOK, Place.MEASURES, Place.PHOTOS, Place.REPORTS, Place.YEAR).map { p -> @Composable { SettingRow(p.title, detail = p.about) { go(p) } } }.toTypedArray())
             if (!live) Caption("Steps, sleep and calories are sample data until you connect Health Connect.")
         }
     }
@@ -197,11 +201,11 @@ private fun TrendCard(title: String, color: Color, value: String?, unit: String,
     }
 
 @Composable
-private fun Caption(text: String) = Text(text, color = Muted, fontSize = 13.sp)
+fun Caption(text: String) = Text(text, color = Muted, fontSize = 13.sp)
 
 /** One bar a day, oldest first, with a dashed line for the goal. A day without data is a dot on the ground. */
 @Composable
-private fun Bars(values: List<Double?>, tint: Color, goal: Double?, said: String) {
+fun Bars(values: List<Double?>, tint: Color, goal: Double?, said: String) {
     val fill = fillOf(tint)
     val quiet = Track
     val line = Muted

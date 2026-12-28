@@ -153,7 +153,7 @@ class StoredFoodTest {
         assertEquals("Cooked White Rice", runBlocking { now.food().entries(day).first() }.single().name)
         now.close()
         android.database.sqlite.SQLiteDatabase.openDatabase(path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { raw ->
-            assertEquals(12, raw.version)
+            assertEquals(13, raw.version)
             // Bone and the exact pounds wait here for the next DEXA build
             raw.rawQuery("SELECT boneLbs FROM BodyScanInPounds WHERE id = 3", null).use { q -> assertTrue(q.moveToFirst()); assertEquals(4.9, q.getDouble(0), 0.0) }
         }
@@ -162,7 +162,7 @@ class StoredFoodTest {
 
     @Test fun `data from a version that doesn't exist yet is left alone`() {
         app.deleteDatabase("workouts.db"); assertFalse("a new phone", madeByNewer(app))
-        for ((version, newer) in listOf(9 to false, 10 to false, 11 to false, 12 to false, 13 to true)) {
+        for ((version, newer) in listOf(9 to false, 10 to false, 11 to false, 12 to false, 13 to false, 14 to true)) {
             app.openOrCreateDatabase("workouts.db", Context.MODE_PRIVATE, null).use { it.version = version }
             assertEquals("version $version", newer, madeByNewer(app))
         }

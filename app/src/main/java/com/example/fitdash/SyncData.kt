@@ -11,7 +11,9 @@ data class WorkoutDetail(@PrimaryKey val date: String, val start: Long? = null, 
 @Entity
 data class PastActivity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0, val date: String, val name: String, val start: Long? = null, val minutes: Int, val kcal: Double? = null,
-    val notes: String = "", val app: String = "", val run: Long = 0
+    val notes: String = "", val app: String = "", val run: Long = 0,
+    /** Meters, meters climbed and beats a minute, each only when it was measured or typed in. */
+    val distance: Double? = null, val climb: Double? = null, val pulse: Int? = null
 )
 
 /** Something FitDash has put into Health Connect, and what it said, so only changes are sent again. */
@@ -35,6 +37,7 @@ interface SyncDao {
     @Query("SELECT * FROM PastActivity ORDER BY date, start, id") fun activities(): Flow<List<PastActivity>>
     @Query("SELECT * FROM PastActivity ORDER BY date, start, id") suspend fun activitiesNow(): List<PastActivity>
     @Insert suspend fun addActivities(activities: List<PastActivity>)
+    @Update suspend fun updateActivity(activity: PastActivity)
     @Delete suspend fun deleteActivity(activity: PastActivity)
 
     @Query("SELECT * FROM HealthWrite") suspend fun written(): List<HealthWrite>

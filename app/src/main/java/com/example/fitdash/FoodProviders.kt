@@ -83,7 +83,8 @@ fun offFood(o: JSONObject): FoodItem? {
     val code = o.optString("code").takeIf { it.isNotBlank() }
     return FoodItem(name = name, brand = offBrand(o), barcode = code, source = FoodSource.OFF, sourceId = code.orEmpty(), kcal = kcal, protein = protein, carbs = carbs, fat = fat,
         servingGrams = o.number("serving_quantity")?.takeIf { it in 0.5..3000.0 }, servingText = o.optString("serving_size").takeIf { it != "null" }.orEmpty().trim().replace(Regex("(\\d)\\.0+(?=\\D|$)"), "$1"),
-        ml = "ml" in listOf(o.optString("serving_quantity_unit"), o.optString("product_quantity_unit")).map { it.lowercase() })
+        ml = "ml" in listOf(o.optString("serving_quantity_unit"), o.optString("product_quantity_unit")).map { it.lowercase() },
+        nutrients = offNutrition(n).json(), ingredients = listOf("ingredients_text_en", "ingredients_text").firstNotNullOfOrNull { k -> o.optString(k).trim().takeIf { it.isNotEmpty() && it != "null" } }?.take(2000), allergens = offAllergens(o))
 }
 
 fun offSearch(text: String): List<FoodItem> = json(text).optJSONArray("hits")?.objects().orEmpty().mapNotNull { offFood(it) }
@@ -114,7 +115,8 @@ fun usdaSearch(text: String): List<FoodItem> = json(text).optJSONArray("foods")?
     val size = f.number("servingSize")?.takeIf { it > 0 && unit in setOf("g", "grm", "gm", "ml", "mlt") }
     FoodItem(name = calm(name), brand = calm(f.optString("brandName").ifBlank { f.optString("brandOwner") }), barcode = f.optString("gtinUpc").takeIf { it.isNotBlank() }, source = FoodSource.USDA, sourceId = f.optString("fdcId"),
         kcal = kcal, protein = protein, carbs = carbs, fat = fat, servingGrams = size ?: measure?.number("gramWeight"),
-        servingText = if (size != null) f.optString("householdServingFullText").trim() else measure?.optString("disseminationText").orEmpty().trim(), ml = size != null && unit.startsWith("ml"))
+        servingText = if (size != null) f.optString("householdServingFullText").trim() else measure?.optString("disseminationText").orEmpty().trim(), ml = size != null && unit.startsWith("ml"),
+        nutrients = usdaNutrition { of(it) }.json(), ingredients = f.optString("ingredients").trim().takeIf { it.isNotEmpty() && it != "null" }?.take(2000))
 }
 
 private val fatSecretLine = Regex("Per (.+?) - Calories: ([\\d.,]+)\\s*kcal \\| Fat: ([\\d.,]+)\\s*g \\| Carbs: ([\\d.,]+)\\s*g \\| Protein: ([\\d.,]+)\\s*g")
@@ -173,7 +175,7 @@ class OpenFoodFacts(private val c: Context) : FoodSearchProvider {
     private val searches = CallLimit(8, 60_000)
     private val lookups = CallLimit(14, 60_000)
     private val headers = mapOf("User-Agent" to whoAsks, "Accept" to "application/json")
-    private val fields = "code,product_name,product_name_en,brands,nutriments,serving_size,serving_quantity,serving_quantity_unit,product_quantity_unit"
+    private val fields = "code,product_name,product_name_en,brands,nutriments,serving_size,serving_quantity,serving_quantity_unit,product_quantity_unit,ingredients_text,ingredients_text_en,allergens_tags,traces_tags"
 
     override fun state() = if (!sourceOn(c, source)) SourceState.Off else if (!searches.open()) SourceState.RateLimited else SourceState.Ready
     private suspend fun get(url: String, limit: CallLimit): HttpAnswer {

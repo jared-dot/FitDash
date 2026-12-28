@@ -54,7 +54,7 @@ fun QuickAddPanel(date: String, meal: Meal, old: FoodLogEntry?, close: () -> Uni
             Entry(fat, { fat = it }, "Fat (g)", Modifier.weight(1f), KeyboardType.Decimal)
         }
         Entry(name, { name = it }, "Name (optional)")
-        Picker(Meal.entries.map { it.name }, into.ordinal) { into = Meal.entries[it] }
+        MealPicker(into) { into = it }
         Text(if (kcal.isBlank() && entry != null) "Your macros come to ${"%,.0f".format(entry.kcal)} kcal." else "Macros are optional. Without calories, they're worked out from the macros.", color = Muted, fontSize = 13.sp)
     }
     LaunchedEffect(Unit) { if (old == null) runCatching { first.requestFocus() } }

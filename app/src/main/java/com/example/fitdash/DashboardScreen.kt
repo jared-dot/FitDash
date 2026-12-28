@@ -65,7 +65,7 @@ fun ago(then: Long, now: Long): String {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<BodyEntry>, me: Me, bodySync: BodySync?, d: Day, t: Targets, status: Pair<String, Color>,
-    cardio: Boolean, desk: CoachDesk, sync: Sync, changed: () -> Unit, jump: Int?, landed: () -> Unit, go: Go) {
+    cardio: Boolean, desk: CoachDesk, sync: Sync, changed: () -> Unit, jump: Int?, landed: () -> Unit, go: Go, w: World, openHub: () -> Unit) {
     val context = LocalContext.current
     val today = LocalDate.now()
     // With a bar at the bottom, the coach has a tab of its own, and what only leads to other apps is left out
@@ -78,19 +78,23 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
     var bedtime by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
-    // The cards that are folded up, which only the signature look can do. They stay that way until they're opened again.
+    // The cards that are folded up. They stay that way until they're opened again.
     var folded by remember { mutableStateOf(foldedCards(prefs(context).getString("folded", null))) }
     fun fold(card: Int, shut: Boolean) {
         folded = if (shut) folded + card else folded - card
         prefs(context).edit().putString("folded", folded.sorted().joinToString(",")).apply()
     }
-    fun foldOf(card: Int): Fold? = if (barred) null else Fold(card !in folded) { fold(card, card !in folded) }
+    fun foldOf(card: Int): Fold? = Fold(card !in folded) { fold(card, card !in folded) }
     // How far down each card starts, kept up to date as the cards grow and shrink
-    val tops = remember { IntArray(5) }
+    val tops = remember { IntArray(DashCard.entries.size) }
+    val cards = dashCards(context)
+    val extra = rememberCardFacts(cards, today)
+    var quick by remember { mutableStateOf(false) }
     // Going to a card also opens it
-    suspend fun show(card: Int) { if (!barred && card in folded) fold(card, false); scroll.animateScrollTo(tops[card], tween(520, easing = FastOutSlowInEasing)) }
+    suspend fun show(card: Int) { if (cards.none { it.id == card }) return; if (card in folded) fold(card, false); scroll.animateScrollTo(tops[card], tween(520, easing = FastOutSlowInEasing)) }
     LaunchedEffect(jump) {
-        if (jump == null || jump !in tops.indices) return@LaunchedEffect
+        if (jump == null) return@LaunchedEffect
+        if (cards.none { it.id == jump }) { landed(); return@LaunchedEffect }
         delay(450)
         show(jump)
         // Opened from a widget, the cards above may still be filling up and push this one down
@@ -122,24 +126,31 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
                     else -> minute.let { "Synced ${ago(sync.at, System.currentTimeMillis())}" }
                 }, color = Muted, fontSize = 13.sp)
             }
+            LoneBtn(Ico.Plus, "Quick actions", Ink) { quick = true }
+            Spacer(Modifier.width(6.dp))
             if (sync.live) LoneBtn(Ico.Refresh, "Sync now", if (sync.busy) Faint else Ink) { if (!sync.busy) sync.now() }
             Spacer(Modifier.width(6.dp))
             OnLight {
                 Avatar(name, 52.dp, Modifier.semantics { contentDescription = "Settings" }.clip(CircleShape).clickable { go.settings(SettingsPage.MAIN) }) }
         }
-        AtAGlance(listOf(
-            Glance("Strength", if (s.ranked) "Level ${s.level}" else "${s.weekSessions}/${t.gym}", s.within, Pink, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }),
-            Glance("Steps", "%,d".format(d.steps), d.steps / t.steps.toFloat(), Teal, Glyph.Bolt, stepsFlag(d, t, minute)),
-            Glance("Sleep", if (d.sleepMin > 0) hm(d.sleepMin) else "–", d.sleepMin / t.sleepMin.toFloat(), Violet, Glyph.Eye, sleepFlag(d, t)),
-            Glance("Nutrition", "%,d".format(d.kcal), d.kcal / t.kcal.toFloat(), Gold, Glyph.Flame, nutritionFlag(d, t, minute)),
-            Glance("Weight", b.weight?.let { "%.1f".format(it.value) } ?: "–", b.progress, Blue, Glyph.Scale, weightFlag(b, t.goalWeight)))) { scope.launch { show(it) } }
+        val glances = mapOf(
+            DashCard.STRENGTH to Glance("Strength", if (s.ranked) "Level ${s.level}" else "${s.weekSessions}/${t.gym}", s.within, Pink, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }),
+            DashCard.STEPS to Glance("Steps", "%,d".format(d.steps), d.steps / t.steps.toFloat(), Teal, Glyph.Bolt, stepsFlag(d, t, minute)),
+            DashCard.SLEEP to Glance("Sleep", if (d.sleepMin > 0) hm(d.sleepMin) else "–", d.sleepMin / t.sleepMin.toFloat(), Violet, Glyph.Eye, sleepFlag(d, t)),
+            DashCard.NUTRITION to Glance("Nutrition", "%,d".format(d.kcal), d.kcal / t.kcal.toFloat(), Gold, Glyph.Flame, nutritionFlag(d, t, minute)),
+            DashCard.WEIGHT to Glance("Weight", b.weight?.let { "%.1f".format(it.value) } ?: "–", b.progress, Blue, Glyph.Scale, weightFlag(b, t.goalWeight)))
+        AtAGlance(cards.map { card -> glances[card] ?: glanceOf(card, extra, d, t, context).let { (value, share) -> Glance(if (card == DashCard.NUTRIENTS) "Micros" else card.title, value, share,
+            when (card) { DashCard.WATER -> Blue; DashCard.MACROS -> Pink; DashCard.HABITS -> Teal; DashCard.RECOVERY -> Violet; else -> Gold }, when (card) { DashCard.WATER -> Glyph.Drop; DashCard.MACROS -> Glyph.Bolt; DashCard.RECOVERY -> Glyph.Heart; DashCard.FASTING -> Glyph.Clock; else -> Glyph.Leaf }, null) } }) { i -> scope.launch { show(cards[i].id) } }
         SyncBanner(sync)
         UpdateBanner()
         if (!barred) CoachCard(desk)
         else desk.insights[Mode.Today]?.takeIf { it.date == today.toString() && it.live == sync.live }?.let { CoachNote(it) }
 
-        SectionBar("Fitness")
-        StatCard("Strength", "${s.weekSessions}/${t.gym} workouts this week",
+        cards.forEachIndexed { at, card ->
+        // A heading wherever the next cards are about something else
+        if (at == 0 || cards[at - 1].section != card.section) SectionBar(card.section)
+        when (card) {
+        DashCard.STRENGTH -> StatCard("Strength", "${s.weekSessions}/${t.gym} workouts this week",
             if (s.ranked) "${s.rank} • Level ${s.level}/$topTier" else s.rank,
             Pink, s.within * 4, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, { tops[0] = it }, foldOf(0), go.log, always = { if (resting) WorkoutWindow(if (barred) Modifier.padding(top = 14.dp) else Modifier.padding(top = 2.dp, bottom = 10.dp)) }, info = { standards = true }, chip = true, way = s.way) {
             if (!resting) WeekWindow(remember(sets, t, today) { weekStrip(sets, t.gym, today) })
@@ -153,6 +164,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
                 if (!resting) QuietButton("Rest", icon = Ico.Hourglass) { if (RestTimer.recent) RestTimer.resume() else RestTimer.start(t.restSec, "") }
             }
         }
+        DashCard.STEPS -> {
         val hit = d.steps >= t.steps
         val streak = if (d.stepStreak == 0) "No streak" else "${d.stepStreak}-day streak"
         StatCard("Steps", "%,d / %,d".format(d.steps, t.steps), if (hit) "$streak, goal hit today" else "$streak, today in progress",
@@ -173,9 +185,9 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
                 }
             }
             if (cardio) Activities(d.activities, today)
-            if (!barred) QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
         }
-        StatCard("Sleep", (if (d.sleepMin > 0) hm(d.sleepMin) else "No sleep recorded") + (d.sleepScore?.let { " • Score $it" } ?: ""),
+        }
+        DashCard.SLEEP -> StatCard("Sleep", (if (d.sleepMin > 0) hm(d.sleepMin) else "No sleep recorded") + (d.sleepScore?.let { " • Score $it" } ?: ""),
             if (d.sleepStreak == 0) "No streak" else "${d.sleepStreak}-day streak",
             Violet, 4f * d.sleepMin / t.sleepMin, Glyph.Eye, sleepFlag(d, t), { tops[2] = it }, foldOf(2)) {
             GaugeWindow("Bedtime window", sleepGauge(t.sleepMin, t.bedTarget, t.wakeTarget, minute), Violet)
@@ -194,14 +206,13 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
                 }, if (late != null && late > 30) Orange else Ink)
                 Fact("Average wake time", d.wake?.let { clock(it) } ?: "No data")
             }
+            recoveryFacts(d).forEach { (name, value) -> Fact(name, value) }
             d.heart?.let { h ->
-                h.resting?.let { Fact("Resting heart rate", "$it bpm" + (d.restingAvg?.let { a -> ", $a on average" } ?: "")) }
                 if (h.low != null && h.high != null) Fact("Heart rate today", "${h.low} to ${h.high} bpm")
             }
-            if (!barred) QuietButton("Open Google Health", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
+            QuietButton("Sleep Details", Modifier.fillMaxWidth()) { w.go(Place.SLEEP) }
         }
-
-        SectionBar("Body & Nutrition")
+        DashCard.NUTRITION -> {
         val ratio = d.kcal / t.kcal.toFloat()
         val room = t.kcal - d.kcal
         StatCard("Nutrition", "%,d / %,d kcal".format(d.kcal, t.kcal), if (d.logStreak == 0) "No logging streak" else "${d.logStreak}-day logging streak",
@@ -225,6 +236,8 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             // Last, like the main button of every other card
             MainButton("Open Food Diary", Modifier.fillMaxWidth(), onClick = go.food)
         }
+        }
+        DashCard.WEIGHT -> {
         val fatLine = b.fat?.let {
             val old = daysBetween(it.date, today) > 14
             "%.1f%% body fat".format(it.value) + if (b.rawFat?.source == DEXA) " (DEXA)" else if (old) " (${dayTitle(it.date)})" else " (estimate)"
@@ -240,16 +253,22 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             calibrationNote(b.rawFat, t)?.let { Text("$it, your own calibration", color = Muted, fontSize = 13.sp) }
             MainButton(if (b.weight == null) "Log weight" else "Open Weight & Body Fat", Modifier.fillMaxWidth(), onClick = go.body)
         }
+        }
+        else -> ExtraCard(card, extra, d, t, w, { tops[card.id] = it }, foldOf(card.id))
+        }
+        }
 
         if (!barred) {
             SectionBar("Quick launch")
             AppLaunchers()
+            TrackersCard(openHub)
             // The other looks have Progress on their bar
             ProgressCard(go.progress)
-        }
+        } else TrackersCard(openHub)
     }
     }
     }
+    if (quick) QuickActionsPanel(w) { quick = false }
     if (standards) StandardsPanel(dao, sets, s, me) { standards = false }
     if (bedtime) Panel("Bedtime", { bedtime = false }) { BedtimeSettings(t, changed) }
 }
@@ -277,10 +296,6 @@ private fun Activities(all: List<Activity>, today: LocalDate) {
 fun AppLaunchers() {
     val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            QuietButton("MyFitnessPal", Modifier.weight(1f), icon = Ico.Launch) { openApp(context, MYFITNESSPAL) }
-            QuietButton("Google Health", Modifier.weight(1f), icon = Ico.Launch) { openApp(context, GOOGLE_HEALTH) }
-        }
         QuietButton("Health Connect", Modifier.fillMaxWidth(), icon = Ico.Launch) { openHealthConnect(context) }
     }
 }
@@ -464,7 +479,7 @@ private class Glance(val title: String, val value: String, val share: Float, val
 @Composable
 private fun AtAGlance(all: List<Glance>, open: (Int) -> Unit) {
     // Large text needs more room than a fifth of the screen
-    val across = if (LocalDensity.current.fontScale > 1.15f) 3 else all.size
+    val across = if (LocalDensity.current.fontScale > 1.15f) 3 else if (all.size > 5) (all.size + 1) / 2 else all.size
     Column(Modifier.fillMaxWidth().card().padding(horizontal = 4.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         all.withIndex().chunked(across).forEach { row ->
             Row(Modifier.fillMaxWidth()) {
@@ -483,7 +498,7 @@ private fun AtAGlance(all: List<Glance>, open: (Int) -> Unit) {
 }
 
 /** The numbers of the cards that are folded, from how they're saved: "1,3". */
-fun foldedCards(saved: String?): Set<Int> = saved.orEmpty().split(",").mapNotNull { it.trim().toIntOrNull() }.filter { it in 0..4 }.toSet()
+fun foldedCards(saved: String?): Set<Int> = saved.orEmpty().split(",").mapNotNull { it.trim().toIntOrNull() }.filter { DashCard.of(it) != null }.toSet()
 
 private const val FOLD_MS = 280
 

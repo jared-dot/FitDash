@@ -84,7 +84,7 @@ private fun MealItem.countedLike(e: FoodLogEntry): MealItem = if (servings.isNot
 
 /** The entry with a new estimate in it. Same row, day and time, so nothing is added twice here or in Health Connect. */
 fun FoodLogEntry.reestimated(x: MealItem, from: FoodSource, into: Meal, photo: String?, said: String = ""): FoodLogEntry =
-    mealEntries(listOf(x.countedLike(this)), from, date, into, at, photo, withoutPortion(said)).single().copy(id = id, run = run)
+    mealEntries(listOf(x.countedLike(this)), from, date, into, at, photo, withoutPortion(said)).single().copy(id = id, run = run, scan = scan)
 
 /** `left` is what was typed under Adjust Leftovers / Bones, saved or not. `asked` gets the draft that's being estimated. */
 @Composable

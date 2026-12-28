@@ -1,11 +1,15 @@
 """Prints which parts of the app to try on emulators, from [emulator] or [emulator: ai scan] in the commit message, as the build's matrix."""
 import json, os, re
 
-PARTS = ['app', 'looks', 'glass', 'food', 'meals', 'data', 'scan', 'ai', 'setup', 'update', 'timer']
+PARTS = ['app', 'looks', 'glass', 'food', 'meals', 'data', 'scan', 'ai', 'setup', 'update', 'timer', 'trackers']
 # The timer lives by Android's rules for background work, and those change with every version
 VERSIONS = {'timer': [33, 34, 35, 36]}
 
-asked = re.search(r'\[emulator(?::([a-z ,]*))?\]', os.environ.get('MESSAGE', ''))
+message = os.environ.get('MESSAGE', '')
+# Typed in when the workflow is started by hand
+if os.environ.get('ASKED'):
+    message = f"[emulator: {os.environ['ASKED']}]"
+asked = re.search(r'\[emulator(?::([a-z ,]*))?\]', message)
 if os.environ.get('ALL') == 'true' or asked and not (asked[1] or '').strip():
     parts = PARTS
 else:

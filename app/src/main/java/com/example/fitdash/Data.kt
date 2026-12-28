@@ -24,7 +24,11 @@ data class SetEntry(
     @ColumnInfo(defaultValue = "AUTO") val roleFrom: RoleFrom = RoleFrom.AUTO,
     val rawName: String? = null,
     /** When it was ticked off, in milliseconds. Null for imported sets and ones filled in for another day. */
-    val at: Long? = null
+    val at: Long? = null,
+    /** How hard it was, from 1 to 10, where 10 is nothing left. Reps in reserve are the same number counted the other way: 10 minus this. */
+    val rpe: Double? = null,
+    /** Warm-ups are kept with the rest, but never count as working sets. */
+    @ColumnInfo(defaultValue = "0") val warmup: Boolean = false
 ) {
     val e1rm get() = weight * repFactor(reps)
     val key get() = listOf(date, exercise, weight, reps, notes)
@@ -34,7 +38,9 @@ data class SetEntry(
 @Entity
 data class Exercise(
     @PrimaryKey val name: String, val category: String, val favorite: Boolean = false,
-    val notes: String = "", val increment: Double? = null, val rest: Int? = null, val graph: String? = null
+    val notes: String = "", val increment: Double? = null, val rest: Int? = null, val graph: String? = null,
+    /** The rep range to progress in. The weight goes up once every set reaches the top of it. */
+    val repLow: Int? = null, val repHigh: Int? = null
 )
 
 @Entity
@@ -235,13 +241,16 @@ suspend fun latestWeight(dao: SetDao): Double? = timeline(dao.bodySnapshot(), da
     entities = [SetEntry::class, Exercise::class, Routine::class, RoutineDay::class, RoutineExercise::class, BodyEntry::class,
         BodyScan::class, BodyProfile::class, ExerciseMapping::class, ExerciseAlias::class, MergeChoice::class,
         FoodItem::class, FoodLogEntry::class, SavedRecipe::class, RecipeIngredient::class, MealDraft::class,
-        WorkoutDetail::class, PastActivity::class, HealthWrite::class, ImportedRecord::class, ImportRun::class],
-    version = 12, exportSchema = false
+        WorkoutDetail::class, PastActivity::class, HealthWrite::class, ImportedRecord::class, ImportRun::class,
+        Tracked::class, DailyMetric::class, Med::class, Fast::class, ProgressPhoto::class, Program::class, ProgramDay::class, PlannedMeal::class, ShoppingItem::class],
+    version = 13, exportSchema = false
 )
+@TypeConverters(MealText::class)
 abstract class Db : RoomDatabase() {
     abstract fun sets(): SetDao
     abstract fun food(): FoodDao
     abstract fun sync(): SyncDao
+    abstract fun track(): TrackDao
 }
 
 /** Version 7 adds the food diary and what Health Connect sync and imports need. Version 6 is only in the DEXA build, so there is a way up from both. */
@@ -280,8 +289,12 @@ private val addBonesAfterDexa = object : Migration(10, 11) {
 private val addServings = object : Migration(11, 12) {
     override fun migrate(db: SupportSQLiteDatabase) = db.addMissing(versionTwelve)
 }
+/** Version 13 adds everything in Track.kt, nutrients and photo scans for foods, effort and warm-ups for sets, and more about recipes and activities. */
+private val addTracking = object : Migration(12, 13) {
+    override fun migrate(db: SupportSQLiteDatabase) { db.addMissing(versionThirteenColumns); versionThirteen.forEach { db.execSQL(it) } }
+}
 /** This version's own format. Anything above it is from a later one. */
-private const val READS_UP_TO = 12
+private const val READS_UP_TO = 13
 
 private const val FILE = "workouts.db"
 /** Whether the data was saved by a later FitDash in a format this one doesn't know. It's left alone then. */
@@ -291,10 +304,10 @@ fun madeByNewer(context: Context): Boolean = context.getDatabasePath(FILE).let {
 @Volatile private var instance: Db? = null
 private val opening = Any()
 /** One for the whole app. Widgets and workers ask from threads of their own, and two at once would get in each other's way. */
-fun database(context: Context): Db = instance ?: synchronized(opening) { instance ?: openDatabase(context, FILE).also { instance = it } }
+fun database(context: Context): Db = instance ?: synchronized(opening) { instance ?: openDatabase(context, FILE).also { Meals.load(context); instance = it } }
 /** Any version from 1 on is brought up to date without losing anything. */
 fun openDatabase(context: Context, name: String): Db = Room.databaseBuilder(context, Db::class.java, name)
-    .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste, addPhotoIfMissing, addBonesLeftOut, addBonesAfterDexa, addServings).build()
+    .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste, addPhotoIfMissing, addBonesLeftOut, addBonesAfterDexa, addServings, addTracking).build()
 
 fun parseCsv(text: String, by: Char = ','): List<List<String>> {
     val rows = mutableListOf<List<String>>()

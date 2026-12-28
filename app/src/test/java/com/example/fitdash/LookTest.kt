@@ -75,8 +75,9 @@ class LookTest {
     private fun surfaces(p: Palette): List<Color> = listOf(p.bg, p.card, p.raised)
 
     @Test fun `text is readable in every template, mode and accent`() {
-        for (t in AppTemplate.entries) for (dark in listOf(true, false)) for (a in AccentPreset.entries) {
-            val p = palette(Appearance(t, if (dark) ThemeMode.DARK else ThemeMode.LIGHT, a), dark)
+        for (t in AppTemplate.entries) for (dark in listOf(true, false)) for (a in AccentPreset.entries + PalettePreset.entries) {
+            val mode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT
+            val p = palette(if (a is PalettePreset) Appearance(t, mode, palette = a) else Appearance(t, mode, a as AccentPreset), dark)
             Look.show(p)
             for (s in surfaces(p)) {
                 for ((name, c) in mapOf("ink" to p.ink, "soft" to p.soft, "muted" to p.muted, "accent" to p.accent) + p.main.run { mapOf("pink" to pink, "teal" to teal, "violet" to violet, "gold" to gold, "blue" to blue, "orange" to orange, "red" to red, "green" to green) })

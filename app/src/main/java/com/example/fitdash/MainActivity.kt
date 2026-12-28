@@ -32,10 +32,22 @@ class MainActivity : ComponentActivity() {
     /** The draft a notification leads to, and whether it leads to the coach. */
     private var wantedDraft by mutableStateOf<Long?>(null)
     private var wantedCoach by mutableStateOf(false)
+    /** Where a shortcut, a widget or a reminder leads, such as "food:scan" or "place:WATER". */
+    private var wantedPlace by mutableStateOf<String?>(null)
+    /** What a tag or a link asks to have logged, until you've said yes. */
+    private var asksToLog by mutableStateOf<QuickLog?>(null)
     private fun readCard(intent: Intent?) {
         wantedCard = intent?.getIntExtra(Widgets.CARD, -1)?.takeIf { it >= 0 }
         intent?.getLongExtra(AiNotes.DRAFT, -1)?.takeIf { it >= 0 }?.let { wantedDraft = it }
         if (intent?.getBooleanExtra(AiNotes.COACH_CARD, false) == true) wantedCoach = true
+        intent?.getStringExtra(Quick.OPEN)?.let { wantedPlace = it }
+        intent?.dataString?.takeIf { it.startsWith("fitdash://") }?.let { link -> HealthSync.scope.launch {
+            val q = attempt { describeQuick(applicationContext, link) }.getOrNull()
+            // You touched the tag yourself, so that's the yes. A link can come from anywhere, so it asks first.
+            val touched = intent.action == android.nfc.NfcAdapter.ACTION_NDEF_DISCOVERED
+            if (q != null && touched) attempt { logQuick(applicationContext, q) }
+            runOnUiThread { if (q == null) toast(this@MainActivity, "That isn't something FitDash can log any more.") else if (touched) toast(this@MainActivity, "Logged ${q.text}") else asksToLog = q }
+        } }
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); readCard(intent) }
 
@@ -48,6 +60,7 @@ class MainActivity : ComponentActivity() {
         if (RestTimer.running || RestTimer.paused) RestService.sync(this)
         if (savedInstanceState == null) readCard(intent)
         Widgets.schedule(this)
+        Reminders.schedule(this)
         if (madeByNewer(this)) { setContent { AppTheme { NewerData() } }; return }
         val dao = database(applicationContext).sets()
         val allSets = dao.all()
@@ -127,11 +140,16 @@ class MainActivity : ComponentActivity() {
                 val eaten by remember(iso) { database(applicationContext).food().entriesBetween("${LocalDate.parse(iso).minusDays(7)}", iso) }.collectAsState(emptyList())
                 val exercises by remember { dao.exercises() }.collectAsState(emptyList())
                 val pending by remember(iso) { database(applicationContext).food().draftCount(iso) }.collectAsState(0)
-                val log = remember(eaten, reported, pending, sets, details, exercises, cardio) {
+                val tracks = remember { database(applicationContext).track() }
+                val daily by remember { tracks.daily() }.collectAsState(emptyList())
+                val water by remember(iso) { tracks.since(TrackKind.WATER, "${LocalDate.parse(iso).minusDays(7)}") }.collectAsState(emptyList())
+                val caffeine by remember(iso) { tracks.since(TrackKind.CAFFEINE, "${LocalDate.parse(iso).minusDays(7)}") }.collectAsState(emptyList())
+                val log = remember(eaten, reported, pending, sets, details, exercises, cardio, daily, water, caffeine) {
                     val items = foodItems(eaten, reported.sharedFoods)
                     val byDate = details.associateBy { it.date }
                     CoachLog(items.filter { it.date == iso }, pending, workoutMinutes(workoutParts(sets, byDate, java.time.Instant.now(), java.time.ZoneId.systemDefault())), cardio,
-                        items.filter { it.date < iso }, byDate, exercises.associate { it.name to it.notes })
+                        items.filter { it.date < iso }, byDate, exercises.associate { it.name to it.notes },
+                        trackedText(sets, daily, water, waterGoal(applicationContext), caffeine, eaten, nutrientGoals(applicationContext), volumeRules(applicationContext), t, LocalDate.now()))
                 }
                 // The food diary comes before Health Connect on every date it has something for
                 val food by myFood.collectAsState(emptyList())
@@ -154,10 +172,22 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(guide) {
                     if (guide != null && guide?.completed == null) if (alreadyUsed(p, dao.snapshot().size, dao.bodySnapshot().size)) setup.finish() else setup.begin()
                 }
+                var foodStart by rememberSaveable { mutableStateOf<String?>(null) }
+                // The page behind All Trackers that's open, and where it was opened from
+                var place by rememberSaveable { mutableStateOf(Place.WATER) }
+                var placeFrom by rememberSaveable { mutableStateOf("hub") }
+                fun goTo(p: Place) { if (screen != "place") placeFrom = screen; place = p; screen = "place" }
                 val card = wantedCard
                 LaunchedEffect(card) { if (card != null) screen = "home" }
                 val draft = wantedDraft
                 LaunchedEffect(draft) { if (draft != null) screen = "food" }
+                val lead = wantedPlace
+                LaunchedEffect(lead) {
+                    if (lead == null) return@LaunchedEffect
+                    if (lead.startsWith("food:")) { foodStart = lead.removePrefix("food:"); screen = "food" } else if (lead == "log") screen = "log"
+                    else Place.entries.firstOrNull { it.name == lead.removePrefix("place:") }?.let { place = it; placeFrom = "home"; screen = "place" }
+                    wantedPlace = null
+                }
                 // The signature look has the coach on the dashboard
                 LaunchedEffect(wantedCoach) { if (wantedCoach) { screen = if (Look.now.signature) "home" else "coach"; wantedCoach = false } }
                 // A newer version introduces itself on the dashboard, so it never covers a set or a meal you're in the middle of
@@ -186,17 +216,21 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val desk = CoachDesk(insights, aiReady, day, t, sets, body, me, log, live, analyze) { settings(SettingsPage.AI) }
+                val world = World(dao, sets, raw, body, food, me, t, day, movements, live, changed, { screen = "log" }, { foodStart = it ?: "diary"; screen = "food" }, openBody, settings, { goTo(it) })
+                asksToLog?.let { q -> ConfirmPanel("Add ${q.text}?", "A link asked FitDash to log this for today.", "Add", { asksToLog = null }) { keep { logQuick(applicationContext, q) } } }
                 if (screen != "home") BackHandler { screen = "home" }
                 CompositionLocalProvider(LocalGoTo provides { tab, again -> if (again) Again.taps++ else screen = tab.screen }) { when (screen) {
                     "log" -> LogScreen(dao, sets, t, movements, home)
                     "body" -> BodyScreen(dao, raw, me, health.body.takeIf { live }, t, changed) { screen = bodyFrom }
-                    "food" -> NutritionScreen(reported, t, live, aiReady, draft, { wantedDraft = null }, home)
-                    "progress" -> ProgressScreen(dao, sets, raw, body, food, me, t, day, live, health.syncedAt, openBody, home)
+                    "food" -> NutritionScreen(reported, t, live, aiReady, draft, { wantedDraft = null }, foodStart, { foodStart = null }, home)
+                    "progress" -> ProgressScreen(dao, sets, raw, body, food, me, t, day, live, health.syncedAt, openBody, home) { goTo(it) }
                     "coach" -> CoachScreen(desk, home)
                     "settings" -> SettingsScreen(dao, sets, raw, me, t, resumes, settingsPage, changed, { settingsPage = SettingsPage.MAIN; screen = "import" }, { scope.launch { setup.begin() } }, home)
                     "import" -> ImportScreen { screen = "settings" }
+                    "hub" -> HubScreen(world, home)
+                    "place" -> key(place) { PlaceScreen(place, world) { screen = placeFrom.takeIf { it != "place" } ?: "hub" } }
                     else -> DashboardScreen(dao, name, sets, body, me, health.body.takeIf { live }, day, t, shown, cardio, desk,
-                        Sync(live, asked, health.syncedAt, health.trouble) { asked = true; syncs++ }, changed, card, { wantedCard = null }, Go({ screen = "log" }, openBody, settings, { screen = "food" }, { screen = "progress" }))
+                        Sync(live, asked, health.syncedAt, health.trouble) { asked = true; syncs++ }, changed, card, { wantedCard = null }, Go({ screen = "log" }, openBody, settings, { screen = "food" }, { screen = "progress" }), world) { screen = "hub" }
                 } }
             }
         }

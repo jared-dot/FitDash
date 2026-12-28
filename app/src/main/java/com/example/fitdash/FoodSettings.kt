@@ -31,6 +31,7 @@ fun FoodSourceSettings(aiReady: Boolean, changed: () -> Unit) {
         val scope = rememberCoroutineScope()
         var checking by remember { mutableStateOf(false) }
         var checked by remember { mutableStateOf<SourceState?>(null) }
+        QuietButton("Get a Free USDA Key", Modifier.fillMaxWidth(), icon = Ico.Launch) { openLink(context, "https://fdc.nal.usda.gov/api-key-signup") }
         KeyEntry("usda", "USDA API key, optional") { checked = null; tick++ }
         val now = state(FoodSource.USDA)
         val own = usda.hasKey
@@ -52,9 +53,24 @@ fun FoodSourceSettings(aiReady: Boolean, changed: () -> Unit) {
     Rule()
     SourceRow("FatSecret", "Restaurant and branded foods. Needs your own free developer account.", FoodSource.FATSECRET, state(FoodSource.FATSECRET)) { tick++; changed() }
     if (sourceOn(context, FoodSource.FATSECRET)) {
+        Text("1. Register for a free Basic account and create an application.\n2. Copy its Consumer Key and Consumer Secret from the account page.\n3. Paste both here and check them.", color = Ink, fontSize = 14.sp, lineHeight = 21.sp)
+        QuietButton("Open FatSecret Platform", Modifier.fillMaxWidth(), icon = Ico.Launch) { openLink(context, "https://platform.fatsecret.com") }
         KeyEntry("fatsecret_id", "Client ID / Consumer Key") { tick++ }
         KeyEntry("fatsecret_consumer", "Consumer Secret (works on any network)") { tick++ }
         KeyEntry("fatsecret_client", "Client Secret (OAuth 2.0)") { tick++ }
+        val work = rememberCoroutineScope()
+        var asking by remember { mutableStateOf(false) }; var said by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+        QuietButton(if (asking) "Checking…" else "Check FatSecret", Modifier.fillMaxWidth(), enabled = !asking, icon = Ico.Refresh) {
+            asking = true
+            work.launch {
+                delay(600)
+                val source = FoodSources.remotes(context).first { it.source == FoodSource.FATSECRET }
+                said = if (source.state() == SourceState.KeyMissing) "Paste the key and a secret first." to false
+                    else try { source.search("apple"); "FatSecret answers. Your key works." to true } catch (e: SourceProblem) { "${e.state.label}: ${e.message}" to false }
+                asking = false; tick++
+            }
+        }
+        said?.let { (text, ok) -> Text(text, color = if (ok) Green else Orange, fontSize = 13.sp) }
         Text("From platform.fatsecret.com. One secret is enough. The Consumer Secret suits a phone best, because FatSecret only accepts the Client Secret from IP addresses you've listed in your account.", color = Muted, fontSize = 13.sp)
     }
     Rule()

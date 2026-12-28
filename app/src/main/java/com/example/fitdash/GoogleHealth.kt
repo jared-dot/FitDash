@@ -81,7 +81,22 @@ fun googleHeart(rollup: String, resting: String): Map<LocalDate, HeartDay> {
     return (days.keys + rest.keys).associateWith { (days[it] ?: HeartDay()).copy(resting = rest[it]) }
 }
 
-private class SleepStretch(val start: Instant, val end: Instant, val minutes: Int)
+private class SleepStretch(val start: Instant, val end: Instant, val minutes: Int, val stages: Map<String, Int>)
+
+/** exercise, dataPoints. What wasn't measured stays out. */
+fun googleActivities(pages: List<String>, zone: ZoneId): List<Activity> = pages.flatMap { JSONObject(it).list("dataPoints") }.mapNotNull { it.optJSONObject("exercise") }.mapNotNull { e ->
+    val span = e.optJSONObject("interval") ?: return@mapNotNull null
+    val start = span.instant("startTime") ?: return@mapNotNull null
+    val end = span.instant("endTime")?.takeIf { it > start } ?: return@mapNotNull null
+    val m = e.optJSONObject("metricsSummary")
+    val name = e.optString("displayName").ifBlank { e.optString("exerciseType").lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() } }.ifBlank { "Workout" }
+    Activity(name, start.atZone(zone).toLocalDateTime(), Duration.between(start, end).toMinutes().toInt().coerceAtLeast(1), "Google Health", m?.num("distanceMillimeters")?.div(1000)?.takeIf { it >= 50 }, m?.num("caloriesKcal")?.takeIf { it >= 1 },
+        m?.num("elevationGainMillimeters")?.div(1000)?.takeIf { it >= 1 }, m?.num("averageHeartRateBeatsPerMinute")?.roundToInt()?.takeIf { it > 0 })
+}
+
+/** A daily summary's dataPoints, as one number per day. */
+fun googleDaily(text: String, type: String, value: String): Map<LocalDate, Double> =
+    JSONObject(text).list("dataPoints").mapNotNull { it.optJSONObject(type) }.mapNotNull { r -> r.civilDay()?.let { d -> r.num(value)?.takeIf { it > 0 }?.let { d to it } } }.toMap()
 
 /** sleep, dataPoints:reconcile. Naps count too, but a stretch that two trackers recorded counts once, as the longer one. */
 fun googleSleep(pages: List<String>, zone: ZoneId): Map<LocalDate, SleepNight> {
@@ -89,14 +104,18 @@ fun googleSleep(pages: List<String>, zone: ZoneId): Map<LocalDate, SleepNight> {
         val span = s.optJSONObject("interval") ?: return@mapNotNull null
         val start = span.instant("startTime") ?: return@mapNotNull null
         val end = span.instant("endTime")?.takeIf { it > start } ?: return@mapNotNull null
-        val awake = s.list("stages").filter { it.optString("type") == "AWAKE" }.sumOf { x -> x.instant("startTime")?.let { a -> x.instant("endTime")?.let { b -> Duration.between(a, b).toMinutes() } } ?: 0L }
-        val asleep = s.optJSONObject("summary")?.num("minutesAsleep")?.roundToInt() ?: (Duration.between(start, end).toMinutes() - awake).toInt()
-        SleepStretch(start, end, asleep)
+        val stages = s.list("stages").groupBy { it.optString("type") }.mapValues { (_, l) ->
+            l.sumOf { x -> x.instant("startTime")?.let { a -> x.instant("endTime")?.let { b -> Duration.between(a, b).toMinutes() } } ?: 0L }.toInt() }
+        val asleep = s.optJSONObject("summary")?.num("minutesAsleep")?.roundToInt() ?: (Duration.between(start, end).toMinutes() - (stages["AWAKE"] ?: 0)).toInt()
+        SleepStretch(start, end, asleep, stages)
     }.filter { it.minutes > 0 }
     val kept = mutableListOf<SleepStretch>()
     for (s in sessions.sortedByDescending { it.minutes }) if (kept.none { s.start < it.end && s.end > it.start }) kept += s
     fun minute(i: Instant) = i.atZone(zone).let { it.hour * 60 + it.minute }
-    return kept.groupBy { it.end.atZone(zone).toLocalDate() }.mapValues { (_, day) -> day.maxBy { it.minutes }.let { SleepNight(day.sumOf { s -> s.minutes }, minute(it.start), minute(it.end)) } }
+    return kept.groupBy { it.end.atZone(zone).toLocalDate() }.mapValues { (_, day) ->
+        fun stage(name: String): Int? = day.mapNotNull { it.stages[name] }.takeIf { it.isNotEmpty() }?.sum()
+        day.maxBy { it.minutes }.let { SleepNight(day.sumOf { s -> s.minutes }, minute(it.start), minute(it.end), stage("DEEP"), stage("REM"), stage("LIGHT"), stage("AWAKE")) }
+    }
 }
 
 /** weight or body-fat, dataPoints. The latest reading of each day. */
@@ -231,10 +250,21 @@ object GoogleHealth : HealthSourceProvider {
                 val steps = part(HealthKind.STEPS, old.steps) { googleSteps(daily(c, "steps", since, today)) }
                 val sleep = part(HealthKind.SLEEP, old.sleep) { googleSleep(pages(c, "sleep/dataPoints:reconcile", "sleep.interval.civil_end_time >= \"$since\"", 25), zone) }
                 // Heart rate can be asked for two weeks at a time. The resting one comes newest first.
-                val heart = part(HealthKind.HEART, old.heart) { googleHeart(daily(c, "heart-rate", today.minusDays(13), today), call(c, "$GOOGLE_API/daily-resting-heart-rate/dataPoints?pageSize=14")) }
+                val heart = part(HealthKind.HEART, old.heart) { googleHeart(daily(c, "heart-rate", today.minusDays(13), today), call(c, "$GOOGLE_API/daily-resting-heart-rate/dataPoints?pageSize=30")) }
                 val weight = part(HealthKind.BODY, old.weight) { googleWeights(pages(c, "weight/dataPoints", "weight.sample_time.physical_time >= \"$sinceTime\"", 1000).first(), zone) }
                 val fat = part(HealthKind.BODY, old.fat) { googleFat(pages(c, "body-fat/dataPoints", "body_fat.sample_time.physical_time >= \"$sinceTime\"", 1000).first(), zone) }
-                val data = SourceData(steps, sleep, heart, weight, fat)
+                // Daily summaries, newest first. An account whose watch doesn't measure one gets an empty list.
+                suspend fun daily14(type: String, key: String, value: String, last: Map<LocalDate, Double>) =
+                    part(HealthKind.HEART, last) { googleDaily(call(c, "$GOOGLE_API/$type/dataPoints?pageSize=30"), key, value) }
+                fun before(value: (Recovery) -> Double?) = old.recovery.mapNotNull { (d, r) -> value(r)?.let { d to it } }.toMap()
+                val hrv = daily14("daily-heart-rate-variability", "dailyHeartRateVariability", "averageHeartRateVariabilityMilliseconds", before { it.hrv?.toDouble() })
+                val spo2 = daily14("daily-oxygen-saturation", "dailyOxygenSaturation", "averagePercentage", before { it.spo2 })
+                val breathing = daily14("daily-respiratory-rate", "dailyRespiratoryRate", "breathsPerMinute", before { it.breathing })
+                // These two depend on the watch and on what the sign-in covers, so an account without them isn't told off
+                val vo2 = if (HealthKind.HEART in may || HealthKind.STEPS in may) attempt { googleDaily(call(c, "$GOOGLE_API/daily-vo2-max/dataPoints?pageSize=30"), "dailyVo2Max", "vo2Max") }.getOrDefault(before { it.vo2 }) else emptyMap()
+                val activities = if (HealthKind.STEPS in may) attempt { googleActivities(pages(c, "exercise/dataPoints", "exercise.interval.civil_start_time >= \"${today.minusDays(13)}\"", 25), zone) }.getOrDefault(old.activities) else emptyList()
+                val recovery = (hrv.keys + spo2.keys + breathing.keys + vo2.keys).associateWith { Recovery(null, hrv[it]?.roundToInt(), spo2[it], breathing[it], vo2[it]) }
+                val data = SourceData(steps, sleep, heart, weight, fat, recovery, activities)
                 // Disconnected while it was reading
                 if (!store(c).contains("google_asked")) return SourceData()
                 kept = data

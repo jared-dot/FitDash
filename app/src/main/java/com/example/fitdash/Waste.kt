@@ -73,7 +73,7 @@ fun FoodLogEntry.withWaste(grams: Double, note: String? = null, kind: WasteKind?
  * picked. Everything else about the entry stays.
  */
 fun FoodLogEntry.edited(amount: Double, unit: FoodUnit, meal: Meal, waste: Waste, weighed: Boolean? = null, food: FoodItem = foodOf(this)): FoodLogEntry =
-    entryOf(food, amount, unit, date, meal, at).copy(id = id, foodId = foodId, recipeId = recipeId, run = run, confidence = confidence, localImageUri = localImageUri, mealNote = mealNote,
+    entryOf(food, amount, unit, date, meal, at).copy(id = id, foodId = foodId, recipeId = recipeId, run = run, confidence = confidence, localImageUri = localImageUri, mealNote = mealNote, scan = scan,
         basis = when (weighed) { null -> basis; true -> WeightBasis.SCALE_GRAMS; false -> basis.takeIf { it != WeightBasis.SCALE_GRAMS } })
         .let { it.copy(originalGrams = it.grams ?: waste.served) }.withWaste(waste)
 

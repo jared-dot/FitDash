@@ -192,7 +192,7 @@ private class VeilNode(private val source: InteractionSource, private val color:
 
 enum class Ico {
     Left, Right, Down, Up, Calendar, Plus, More, Trophy, Star, StarOutline, Comment, Clock, Info, Pencil, Check, Close, Drag,
-    Hourglass, Launch, Trash, Link, Refresh, Copy, Alert, Camera, Barcode, Torch, Person, Trend, Swap, Lock, Home, Fork, Dumbbell, Spark, Reorder, SelectAll, Pause, Play, Label
+    Hourglass, Launch, Trash, Link, Refresh, Copy, Alert, Camera, Barcode, Torch, Person, Trend, Swap, Lock, Home, Fork, Dumbbell, Spark, Reorder, SelectAll, Pause, Play, Label, Search, Drop
 }
 
 /** Small line icons drawn in code, on a 24 x 24 grid. */
@@ -228,6 +228,8 @@ fun Icon24(icon: Ico, label: String?, tint: Color = Ink, size: Dp = 24.dp, pen: 
             Ico.Close -> { stroke(6f, 6f, 18f, 18f); stroke(18f, 6f, 6f, 18f) }
             Ico.Plus -> { stroke(12f, 5f, 12f, 19f); stroke(5f, 12f, 19f, 12f) }
             Ico.More -> for (y in listOf(5.5f, 12f, 18.5f)) drawCircle(tint, 1.8f * u, at(12f, y))
+            Ico.Search -> { drawCircle(tint, 6f * u, at(10.5f, 10.5f), style = line); stroke(15f, 15f, 20f, 20f) }
+            Ico.Drop -> drawPath(Path().apply { moveTo(12f * u, 3.5f * u); cubicTo(12f * u, 3.5f * u, 5.5f * u, 10.5f * u, 5.5f * u, 14.5f * u); cubicTo(5.5f * u, 18.5f * u, 8.5f * u, 20.5f * u, 12f * u, 20.5f * u); cubicTo(15.5f * u, 20.5f * u, 18.5f * u, 18.5f * u, 18.5f * u, 14.5f * u); cubicTo(18.5f * u, 10.5f * u, 12f * u, 3.5f * u, 12f * u, 3.5f * u); close() }, tint, style = line)
             Ico.Pause -> { stroke(8.5f, 6f, 8.5f, 18f); stroke(15.5f, 6f, 15.5f, 18f) }
             Ico.Play -> stroke(8f, 5.5f, 18.5f, 12f, 8f, 18.5f, close = true)
             Ico.Reorder -> { stroke(12f, 4f, 12f, 20f); stroke(7.5f, 8.5f, 12f, 4f, 16.5f, 8.5f); stroke(7.5f, 15.5f, 12f, 20f, 16.5f, 15.5f) }

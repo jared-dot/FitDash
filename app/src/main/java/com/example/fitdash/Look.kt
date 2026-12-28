@@ -50,8 +50,27 @@ enum class AccentPreset(val label: String, val onLight: Color, val onDark: Color
     fun shade(dark: Boolean, glass: Boolean) = if (!dark) onLight else if (glass) onDarkGlass else onDark
 }
 
+/**
+ * A set of colors that belong together: one for buttons and what's selected, and one each for strength, steps, sleep, nutrition and weight, which the charts, rings
+ * and macros use as well. They're only where each color starts from. `Palette.wearing` moves every one of them lighter or darker until it can be read on the
+ * template it's used in. Warnings, errors and what went well keep their own colors in all of them.
+ */
+enum class PalettePreset(val label: String, val accent: Color, val strength: Color, val steps: Color, val sleep: Color, val food: Color, val weight: Color) {
+    VIBRANT("Vibrant", Color(0xFFFF2E7E), Color(0xFFFF3B6B), Color(0xFF00C2A8), Color(0xFF8B5CF6), Color(0xFFFFB020), Color(0xFF2F80FF)),
+    OCEAN("Ocean", Color(0xFF0EA5C6), Color(0xFF3B82D6), Color(0xFF14B8A6), Color(0xFF7180E8), Color(0xFFD9B45B), Color(0xFF22A7E0)),
+    SUNSET("Sunset", Color(0xFFFF6B4A), Color(0xFFF0476B), Color(0xFFFF9F45), Color(0xFFA864D8), Color(0xFFFFC94D), Color(0xFFE066A6)),
+    FOREST("Forest", Color(0xFF3F9B5A), Color(0xFFC07243), Color(0xFF4CAF6D), Color(0xFF8E9A4B), Color(0xFFD0A03A), Color(0xFF3E9A94)),
+    MONOCHROME("Monochrome", Color(0xFF8A8F98), Color(0xFF9AA0A8), Color(0xFFB9BDC4), Color(0xFF7D828B), Color(0xFFCDD0D6), Color(0xFFA6ABB3)),
+    PASTEL("Pastel", Color(0xFFF2A3C4), Color(0xFFF7A8B8), Color(0xFF9BE3D0), Color(0xFFC7B6FF), Color(0xFFF5DC8E), Color(0xFFA8D0FF)),
+    BERRY("Berry", Color(0xFFC2417C), Color(0xFFD6336C), Color(0xFF8A6BF2), Color(0xFFA64BC4), Color(0xFFEE8AAE), Color(0xFF5C7CFA)),
+    CITRUS("Citrus", Color(0xFF8DBB2A), Color(0xFFF2803A), Color(0xFF8DBB2A), Color(0xFF3FAE8C), Color(0xFFF5C518), Color(0xFF4AA3D8));
+    val colors get() = listOf(strength, steps, sleep, food, weight)
+}
+
 /** What's chosen in Settings. Without a picked `accent`, each template uses the one that suits it. A locked template keeps the choices but doesn't use them. */
-data class Appearance(val template: AppTemplate = AppTemplate.GTA6, val mode: ThemeMode = ThemeMode.SYSTEM, val accent: AccentPreset? = null) {
+data class Appearance(val template: AppTemplate = AppTemplate.GTA6, val mode: ThemeMode = ThemeMode.SYSTEM, val accent: AccentPreset? = null,
+    /** Works in every template, the locked one too. Null leaves each template its own colors. */
+    val palette: PalettePreset? = null) {
     /** The mode in effect. */
     val usedMode get() = if (template.locked) ThemeMode.DARK else mode
     /** The accent in effect, or null where the template has its own. */
@@ -66,9 +85,10 @@ class LookStore(private val data: DataStore<Preferences>) {
     private val mode = stringPreferencesKey("themeMode")
     private val accent = stringPreferencesKey("accentPreset")
     private val macros = stringPreferencesKey("macroMode")
+    private val colors = stringPreferencesKey("palette")
 
     private fun read(p: Preferences) = Appearance(AppTemplate.entries.firstOrNull { it.name == p[template] } ?: AppTemplate.GTA6,
-        ThemeMode.entries.firstOrNull { it.name == p[mode] } ?: ThemeMode.SYSTEM, AccentPreset.entries.firstOrNull { it.name == p[accent] })
+        ThemeMode.entries.firstOrNull { it.name == p[mode] } ?: ThemeMode.SYSTEM, AccentPreset.entries.firstOrNull { it.name == p[accent] }, PalettePreset.entries.firstOrNull { it.name == p[colors] })
 
     val appearance: Flow<Appearance> = data.data.map(::read)
     val macroMode: Flow<MacroMode> = data.data.map { p -> MacroMode.entries.firstOrNull { it.name == p[macros] } ?: MacroMode.GOAL }
@@ -77,13 +97,15 @@ class LookStore(private val data: DataStore<Preferences>) {
     /** Neither of these does anything while a locked template is on. */
     suspend fun setMode(m: ThemeMode) { data.edit { if (!read(it).template.locked) it[mode] = m.name } }
     suspend fun setAccent(a: AccentPreset) { data.edit { if (!read(it).template.locked) it[accent] = a.name } }
+    /** Null goes back to what the template came with, without a leftover accent either. */
+    suspend fun setPalette(p: PalettePreset?) { data.edit { if (p == null) { it.remove(colors); it.remove(accent) } else it[colors] = p.name } }
     suspend fun setMacroMode(m: MacroMode) { data.edit { it[macros] = m.name } }
     /** Works on what's saved, so two quick taps go two steps. */
     suspend fun nextMacroMode() { data.edit { p -> p[macros] = (MacroMode.entries.firstOrNull { it.name == p[macros] } ?: MacroMode.GOAL).next().name } }
 
     /** For backups. */
-    suspend fun json(): JSONObject = JSONObject().apply { data.data.first().let { p -> listOf(template, mode, accent, macros).forEach { k -> p[k]?.let { put(k.name, it) } } } }
-    suspend fun restore(o: JSONObject) { data.edit { p -> listOf(template, mode, accent, macros).forEach { k -> o.optString(k.name).let { if (it.isEmpty()) p.remove(k) else p[k] = it } } } }
+    suspend fun json(): JSONObject = JSONObject().apply { data.data.first().let { p -> listOf(template, mode, accent, macros, colors).forEach { k -> p[k]?.let { put(k.name, it) } } } }
+    suspend fun restore(o: JSONObject) { data.edit { p -> listOf(template, mode, accent, macros, colors).forEach { k -> o.optString(k.name).let { if (it.isEmpty()) p.remove(k) else p[k] = it } } } }
 }
 
 private val Context.lookData: DataStore<Preferences> by preferencesDataStore("appearance")
@@ -131,7 +153,28 @@ val Night = Palette(AppTemplate.GTA6, dark = true,
     main = pastel, hues = pastel, fills = pastel, accent = pastel.pink, accentDeep = Color(0xFF43293A),
     pick = Color.White, toggle = Color.White, focus = Color.White)
 
-fun palette(a: Appearance, systemDark: Boolean): Palette {
+/** `color` with only as much white or black in it as it takes to be read on all of `grounds`. */
+fun readable(color: Color, grounds: List<Color>, dark: Boolean, least: Float): Color {
+    val end = if (dark) Color.White else Color.Black
+    return (0..40).asSequence().map { lerp(color, end, it / 40f) }.firstOrNull { c -> grounds.all { contrast(c, it) >= least } } ?: end
+}
+
+/** The same template in another set of colors. Its shapes, surfaces and type stay as they are. */
+fun Palette.wearing(p: PalettePreset): Palette {
+    val grounds = listOf(bg, card, raised)
+    fun text(c: Color) = readable(c, grounds, dark, 5.7f)
+    fun fill(c: Color) = readable(c, listOf(card), dark, 3f)
+    fun dressed(from: Hues, change: (Color) -> Color) = from.copy(pink = change(p.strength), teal = change(p.steps), violet = change(p.sleep), gold = change(p.food), blue = change(p.weight))
+    val main = dressed(hues, ::text)
+    val strong = text(p.accent)
+    return copy(main = main, hues = main, fills = dressed(fills, ::fill), accent = strong, accentDeep = strong.copy(alpha = 0.2f).compositeOver(card),
+        // Glass shows what's picked by its shape, because its panes take their color from what's behind them
+        pick = if (glass) pick else strong, toggle = strong, focus = strong)
+}
+
+fun palette(a: Appearance, systemDark: Boolean): Palette = plain(a, systemDark).let { p -> a.palette?.let { p.wearing(it) } ?: p }
+
+private fun plain(a: Appearance, systemDark: Boolean): Palette {
     val dark = a.isDark(systemDark)
     val preset = a.usedAccent ?: return Night
     val accent = preset.shade(dark, a.template == AppTemplate.LIQUID_GLASS)
@@ -235,7 +278,7 @@ fun fillOf(color: Color): Color = Look.now.let { p -> when (color) {
 fun onTint(color: Color): Color = if (Look.now.signature) color else lerp(color, Look.now.ink, 0.28f)
 
 /** For what stands out in a pink box: today's rest, and the days you trained. */
-val PinkSoft: Color get() = if (Look.now.signature) Color(0xFFFFD6E5) else onTint(Pink)
+val PinkSoft: Color get() = if (!Look.now.signature) onTint(Pink) else if (Pink == Night.main.pink) Color(0xFFFFD6E5) else lerp(Pink, Color.White, 0.45f)
 
 /** The rounding of cards and panels, and of what's inside them. */
 val cardRadius: Dp get() = when (Look.now.template) { AppTemplate.GTA6 -> 14.dp; AppTemplate.LIQUID_GLASS -> 24.dp; AppTemplate.SWISS -> 10.dp; AppTemplate.WARM_PAPER -> 20.dp }

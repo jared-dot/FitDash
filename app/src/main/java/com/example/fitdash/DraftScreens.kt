@@ -239,7 +239,7 @@ private fun DetailsPanel(d: MealDraft, close: () -> Unit, save: (String, Meal, M
     var picking by remember { mutableStateOf(false) }
     Panel("Edit Details", close, listOf("Cancel" to close, "Save" to if (fields.wrong) null else ({ save(date.toString(), meal, fields.weights.let { it.copy(note = it.note.trim()) }) }))) {
         QuietButton(dayTitle(date), Modifier.fillMaxWidth(), icon = Ico.Calendar) { picking = true }
-        Picker(Meal.entries.map { it.name }, meal.ordinal) { meal = Meal.entries[it] }
+        MealPicker(meal) { meal = it }
         Weights(fields)
         if (d.status == DraftStatus.PARSED) Text("New weights rescale the estimate you already have.", color = Muted, fontSize = 13.sp)
     }

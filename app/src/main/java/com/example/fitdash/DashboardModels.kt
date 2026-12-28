@@ -23,6 +23,8 @@ data class Day(
     val stepsDirect: String? = null,
     /** Today's heart rate, and the average resting one of the seven days before, from a source that has it. */
     val heart: HeartDay? = null, val restingAvg: Int? = null,
+    /** Today's night with its stages, and today's readings from a watch or ring that takes them. */
+    val night: SleepNight? = null, val recovery: Recovery? = null,
     /** How many days ago Health Connect had food logged, 0 being today. Today's numbers are from the food diary when `foodFromFitDash` is set. */
     val foodDaysAgo: List<Int> = emptyList(), val foodFromFitDash: Boolean = false,
     /** What other apps logged today and on the seven days before, one by one, for the coach. */
@@ -40,7 +42,9 @@ data class Day(
 }
 
 /** A walk, run or workout recorded by another app. */
-data class Activity(val name: String, val start: java.time.LocalDateTime, val minutes: Int, val app: String = "")
+data class Activity(val name: String, val start: java.time.LocalDateTime, val minutes: Int, val app: String = "",
+    /** Meters, kilocalories, meters climbed and beats a minute, each only when something recorded it. */
+    val distance: Double? = null, val kcal: Double? = null, val climb: Double? = null, val pulse: Int? = null)
 
 /** Newest first. When two apps record the same session, the longer one is kept. */
 fun tidyActivities(all: List<Activity>): List<Activity> {

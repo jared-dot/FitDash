@@ -99,6 +99,8 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
     var removing by remember { mutableStateOf<Set<String>?>(null) }
     // The exercises selected with a long press. Null outside of that mode.
     var picked by rememberSaveable { mutableStateOf<List<String>?>(null) }
+    // The next step of the selection: tapping the exercises that go into a superset
+    var joining by rememberSaveable { mutableStateOf(false) }
     var replacing by rememberSaveable { mutableStateOf<String?>(null) }
     var swap by remember { mutableStateOf<Pair<Session, Lift>?>(null) }
     val exerciseFlow = remember { dao.exercises() }
@@ -153,11 +155,22 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
     val selected = picked?.filter { name -> now.any { it.name == name } }
     val selecting = selected != null && now.isNotEmpty()
     fun toggle(name: String) { val left = selected.orEmpty().let { if (name in it) it - name else it + name }; picked = left.ifEmpty { null } }
-    BackHandler(selecting) { picked = null }
+    if (!selecting && joining) SideEffect { joining = false }
+    BackHandler(selecting) { if (joining) joining = false else picked = null }
+    val group = now.filter { it.name in selected.orEmpty() }.map { it.superset }.distinct().singleOrNull()?.takeIf { it > 0 }
+    /** Everything selected becomes one superset, together with the ones that are linked with any of them already. */
+    fun link() {
+        val names = selected.orEmpty()
+        val groups = now.filter { it.name in names && it.superset > 0 }.map { it.superset }.toSet()
+        val whole = names + now.filter { it.superset in groups }.map { it.name }
+        if (whole.distinct().size > 1) { arrange(linkSuperset(slots, names.first(), whole.toSet() - names.first())); joining = false; picked = null }
+    }
+    /** Takes the selected ones out. The rest of the superset stays together, if it's still more than one. */
+    fun unlink() { arrange(tidySupersets(slots.map { if (it.key in selected.orEmpty()) it.copy(superset = 0) else it })); picked = null }
     // The bar at the bottom makes room as well, so that as many exercises as possible fit
     Page({
-        if (selecting) SelectionBar(selected.orEmpty().size, selected.orEmpty().size == now.size, dayTitle(date), { picked = null }, { removing = selected.orEmpty().toSet() },
-            { picked = now.map { it.name } }) { replacing = selected?.singleOrNull() }
+        if (selecting) SelectionBar(selected.orEmpty().size, selected.orEmpty().size == now.size, if (joining) "Tap the others, then confirm" else dayTitle(date), { if (joining) joining = false else picked = null }, { removing = selected.orEmpty().toSet() },
+            { picked = now.map { it.name } }, { replacing = selected?.singleOrNull() }, if (now.size < 2) null else ({ if (joining || selected.orEmpty().size > 1) link() else joining = true }), group != null, joining) { unlink() }
         else {
             TopBar("Workout Log", back, "Back to dashboard", root = true) {
                 IconBtn(Ico.Calendar, "Calendar") { sheet = Sheet.Calendar }
@@ -228,7 +241,7 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
             val groupBase = slots.maxOfOrNull { it.superset } ?: 0
             scope.launch {
                 dao.insert(copied.map {
-                    it.copy(id = 0, date = iso, notes = "", done = false, rawName = null, at = null, position = last + 1 + order.indexOf(it.exercise),
+                    it.copy(id = 0, date = iso, notes = "", done = false, rpe = null, rawName = null, at = null, position = last + 1 + order.indexOf(it.exercise),
                         superset = if (it.superset == 0) 0 else groupBase + it.superset)
                 })
             }

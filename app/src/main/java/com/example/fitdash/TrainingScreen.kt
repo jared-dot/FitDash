@@ -50,7 +50,7 @@ fun TrainingScreen(dao: SetDao, all: List<SetEntry>, lift: Lift, details: Exerci
         WorkoutWindow(Modifier.padding(top = 12.dp))
     }) {
         when (tab) {
-            0 -> TrackTab(dao, all, mine, lift, date.toString(), movements, won, saved.increment ?: t.increment, rest, slots, open)
+            0 -> TrackTab(dao, all, mine, lift, date.toString(), movements, won, saved.increment ?: t.increment, rest, slots, saved, open)
             1 -> HistoryTab(dao, all, mine, won, saved.increment ?: t.increment)
             else -> GraphTab(all, won, mine, movements, { scope.launch { flipRole(dao, it) } }, Metric.entries.firstOrNull { it.name == saved.graph } ?: Metric.E1rm)
         }
@@ -65,18 +65,24 @@ fun TrainingScreen(dao: SetDao, all: List<SetEntry>, lift: Lift, details: Exerci
 
 @Composable
 private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lift: Lift, date: String, movements: Movements, won: Set<Long>,
-    increment: Double, rest: Int, slots: List<Slot>, open: (String) -> Unit) {
+    increment: Double, rest: Int, slots: List<Slot>, saved: Exercise, open: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val p = prefs(LocalContext.current)
+    // "off", "rpe" or "rir", from the settings
+    val effort = p.getString("effort", "off") ?: "off"
+    var plates by remember { mutableStateOf(false) }
     val today = mine.filter { it.date == date }.sortedBy { it.id }
     // A tired set is compared with other tired ones
     val role = remember(all, date, movements) { roleOn(date, lift.name, all, movements) }
     val last = remember(mine, date, role) { previousSets(mine, lift.name, date, role) }
+    val tip = remember(last, saved, increment, mine) { if (!p.getBoolean("next_target", true)) null else usualRange(mine).let { (low, high) -> nextTarget(last, saved.repLow ?: low, maxOf(saved.repHigh ?: high, saved.repLow ?: low), increment) } }
     // Start from the next planned set, then the last one logged today, then the previous workout
     val start = today.firstOrNull { !it.done && it.reps > 0 } ?: today.lastOrNull { it.reps > 0 } ?: last.firstOrNull()
     var weight by rememberSaveable(lift.name, date) { mutableStateOf(start?.let { fmt(it.weight) }.orEmpty()) }
     var reps by rememberSaveable(lift.name, date) { mutableStateOf(start?.reps?.toString().orEmpty()) }
     var selectedId by rememberSaveable(lift.name, date) { mutableStateOf<Long?>(null) }
+    var rpe by rememberSaveable(lift.name, date) { mutableStateOf<Double?>(null) }
+    var warm by rememberSaveable(lift.name, date) { mutableStateOf(false) }
     var commenting by remember { mutableStateOf<SetEntry?>(null) }
     val selected = today.firstOrNull { it.id == selectedId }
     val w = if (weight.isBlank()) 0.0 else weight.replace(',', '.').toDoubleOrNull()
@@ -117,29 +123,45 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
                 weight = fmt(((w ?: 0.0) + if (up) increment else -increment).coerceAtLeast(0.0))
             }
             Stepper("Reps", reps, { reps = it }, KeyboardType.Number) { up -> reps = "${((r ?: 0) + if (up) 1 else -1).coerceAtLeast(0)}" }
+            if (effort != "off") EffortPick(rpe, effort == "rir") { rpe = it }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chips(listOf("Warm-up"), { warm }) { warm = !warm }
+                Spacer(Modifier.weight(1f))
+                Chips(listOf("Plates")) { plates = true }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 MainButton(if (selected != null) "Update" else "Save", Modifier.weight(1f), Teal, valid) {
                     val target = selected
                     val newWeight = w ?: 0.0
                     val newReps = r ?: 0
+                    val rated = rpe; val warming = warm
                     scope.launch {
-                        if (target != null) dao.update(target.copy(weight = newWeight, reps = newReps))
+                        if (target != null) dao.update(target.copy(weight = newWeight, reps = newReps, rpe = if (effort == "off") target.rpe else rated, warmup = warming))
                         else {
                             val slot = today.firstOrNull()
                             val position = slot?.position ?: ((all.filter { it.date == date }.maxOfOrNull { it.position } ?: 0) + 1)
                             dao.insert(listOf(SetEntry(date = date, exercise = lift.name, category = lift.category, weight = newWeight,
-                                reps = newReps, position = position, superset = slot?.superset ?: 0, at = setTime(date))))
+                                reps = newReps, position = position, superset = slot?.superset ?: 0, at = setTime(date), rpe = rated.takeIf { effort != "off" }, warmup = warming)))
                             finished(saved = true)
                         }
                     }
                     selectedId = null
+                    rpe = null
                 }
                 if (selected != null) QuietButton("Delete", Modifier.weight(1f), Red) { scope.launch { dao.delete(listOf(selected)) }; selectedId = null }
                 else QuietButton("Clear", Modifier.weight(1f)) { weight = ""; reps = "" }
             }
         }
+        if (tip != null && today.none { it.done && !it.warmup }) Row(Modifier.fillMaxWidth().card().padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Try ${if (tip.weight > 0) "${fmt(tip.weight)} lbs × " else ""}${tip.reps}${if (tip.sets > 1) ", ${tip.sets} sets" else ""}", color = Teal, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(tip.why, color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
+            }
+            // Only fills in the fields. Saving is still up to you.
+            QuietButton("Use") { weight = fmt(tip.weight); reps = "${tip.reps}"; warm = false }
+        }
         if (last.isNotEmpty()) Text("Last time (${dayTitle(LocalDate.parse(last.first().date))}): " +
-            last.joinToString { "${fmt(it.weight)} × ${it.reps}" }, color = Muted, fontSize = 14.sp)
+            last.joinToString { "${fmt(it.weight)} × ${it.reps}" + (it.rpe?.let { x -> " @ ${effortText(x, effort == "rir")}" } ?: "") + if (it.warmup) " (warm-up)" else "" }, color = Muted, fontSize = 14.sp)
         if (today.isEmpty()) Text("No sets yet. Enter weight and reps, then tap Save.", color = Muted, fontSize = 14.sp)
         else Column(Modifier.card()) {
             today.forEachIndexed { i, set ->
@@ -147,7 +169,7 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
                 Box(Modifier.fillMaxWidth().padding(3.dp).clip(SmallShape).background(if (set.id == selectedId) AccentDeep else Color.Transparent)
                     .clickable(onClickLabel = "Select set to edit") {
                         if (selectedId == set.id) selectedId = null
-                        else { selectedId = set.id; weight = fmt(set.weight); reps = "${set.reps}" }
+                        else { selectedId = set.id; weight = fmt(set.weight); reps = "${set.reps}"; rpe = set.rpe; warm = set.warmup }
                     }.padding(start = 2.dp, end = 4.dp)) {
                     SetLine(set, set.id in won, i + 1, { commenting = set }) {
                         scope.launch {
@@ -161,6 +183,7 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
         if (today.any { !it.done }) Text("Tick each set when you finish it. Unticked sets don't count toward records, streaks or the coach.",
             color = Muted, fontSize = 13.sp)
     }
+    if (plates) Panel("Plate Calculator", { plates = false }) { PlatesPlace(w ?: 45.0) }
     commenting?.let { set ->
         NamePanel("Set comment", "Comment", set.notes, allowBlank = true, close = { commenting = null }) { text ->
             commenting = null
@@ -185,6 +208,8 @@ fun SetLine(set: SetEntry, pr: Boolean, number: Int? = null, onComment: (() -> U
             if (onTick != null) Box(Modifier.size(48.dp).padding(3.dp).clip(SmallShape).clickable(onClickLabel = if (set.done) "Mark not done" else "Mark done", role = Role.Checkbox, onClick = onTick),
                 contentAlignment = Alignment.Center) { Tick(set.done) }
         }
+        val also = listOfNotNull(if (set.warmup) "Warm-up" else null, set.rpe?.let { effortText(it, prefs(LocalContext.current).getString("effort", "off") == "rir") }).joinToString(", ")
+        if (also.isNotEmpty()) Text(also, Modifier.padding(start = if (onComment != null) 12.dp else 0.dp, bottom = 4.dp), color = if (set.warmup) Gold else Violet, fontSize = 12.sp)
         if (set.notes.isNotBlank()) Text(set.notes, Modifier.padding(start = if (onComment != null) 12.dp else 0.dp, bottom = 8.dp), color = Muted, fontSize = 13.sp)
     }
 }
@@ -228,7 +253,7 @@ private fun HistoryTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, w
 fun copyToToday(set: SetEntry, all: List<SetEntry>, today: LocalDate): SetEntry {
     val day = all.filter { it.date == today.toString() }
     val same = day.firstOrNull { it.exercise == set.exercise }
-    return set.copy(id = 0, date = today.toString(), notes = "", done = false, rawName = null, at = null, sessionRole = (same ?: set).sessionRole, roleFrom = (same ?: set).roleFrom,
+    return set.copy(id = 0, date = today.toString(), notes = "", done = false, rpe = null, rawName = null, at = null, sessionRole = (same ?: set).sessionRole, roleFrom = (same ?: set).roleFrom,
         position = same?.position ?: ((day.maxOfOrNull { it.position } ?: 0) + 1), superset = same?.superset ?: 0)
 }
 
@@ -252,17 +277,29 @@ private fun EditSetPanel(set: SetEntry, increment: Double, close: () -> Unit, sa
     var weight by remember { mutableStateOf(fmt(set.weight)) }
     var reps by remember { mutableStateOf("${set.reps}") }
     var notes by remember { mutableStateOf(set.notes) }
+    var rpe by remember { mutableStateOf(set.rpe) }; var warm by remember { mutableStateOf(set.warmup) }
+    val effort = prefs(LocalContext.current).getString("effort", "off")
     val w = weight.replace(',', '.').toDoubleOrNull()?.takeIf { it >= 0 }
     val r = reps.toIntOrNull()?.takeIf { it > 0 }
     Panel("Edit Set", close, listOf("Cancel" to close, "Save" to if (w == null || r == null) null else ({
-        save(set.copy(weight = w, reps = r, notes = notes.trim()))
+        save(set.copy(weight = w, reps = r, notes = notes.trim(), rpe = rpe, warmup = warm))
         close()
     }))) {
         Text("${plainName(set.exercise)}, ${dayTitle(LocalDate.parse(set.date))}", color = Muted, fontSize = 14.sp)
         Stepper("Weight (lbs)", weight, { weight = it }, KeyboardType.Decimal) { up -> weight = fmt(((w ?: 0.0) + if (up) increment else -increment).coerceAtLeast(0.0)) }
         Stepper("Reps", reps, { reps = it }, KeyboardType.Number) { up -> reps = "${((r ?: 0) + if (up) 1 else -1).coerceAtLeast(1)}" }
+        if (effort != "off" || rpe != null) EffortPick(rpe, effort == "rir") { rpe = it }
+        CheckRow("Warm-up", warm) { warm = it }
         Entry(notes, { notes = it }, "Comment", singleLine = false)
     }
+}
+
+/** From 1 to 10, in halves where it matters. */
+@Composable
+private fun EffortPick(rpe: Double?, inReserve: Boolean, pick: (Double?) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Text(if (inReserve) "Reps in reserve" else "RPE", color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    val shown = if (inReserve) listOf(5.0, 6.0, 7.0, 8.0, 9.0, 10.0) else listOf(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0)
+    Picker(listOf("Not rated") + shown.map { if (inReserve) "${fmt(10 - it)} left in the tank" else "RPE ${fmt(it)}" }, rpe?.let { x -> shown.indexOfFirst { it >= x } + 1 } ?: 0) { pick(if (it == 0) null else shown[it - 1]) }
 }
 
 private val fullDate = java.time.format.DateTimeFormatter.ofPattern("EEEE, MMM d yyyy")
@@ -323,19 +360,23 @@ fun InfoPanel(saved: Exercise, t: Targets, save: (Exercise) -> Unit, close: () -
     var step by remember { mutableStateOf(saved.increment?.let { fmt(it) }.orEmpty()) }
     var rest by remember { mutableStateOf(saved.rest?.toString().orEmpty()) }
     var graph by remember { mutableIntStateOf(Metric.entries.indexOfFirst { it.name == saved.graph }.coerceAtLeast(0)) }
+    var low by remember { mutableStateOf(saved.repLow?.toString().orEmpty()) }; var high by remember { mutableStateOf(saved.repHigh?.toString().orEmpty()) }
     if (!editing) Panel(saved.name, close, listOf("Edit" to { editing = true }, "Close" to close)) {
         Text(saved.notes.ifBlank { "No notes yet." }, color = if (saved.notes.isBlank()) Muted else Ink, fontSize = 17.sp)
         Info("Weight increment", saved.increment?.let { "${fmt(it)} lbs" } ?: "${fmt(t.increment)} lbs (app default)")
         Info("Rest time", saved.rest?.let { "$it seconds" } ?: "${t.restSec} seconds (app default)")
+        Info("Rep range", if (saved.repLow != null && saved.repHigh != null) "${saved.repLow} to ${saved.repHigh}, then more weight" else "Follows what you usually do")
         Info("Default graph", Metric.entries[graph].label)
     } else Panel(saved.name, close, listOf("Cancel" to close, "Save" to {
         save(saved.copy(notes = notes.trim(), increment = step.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 },
-            rest = rest.toIntOrNull()?.takeIf { it > 0 }, graph = Metric.entries[graph].name))
+            rest = rest.toIntOrNull()?.takeIf { it > 0 }, graph = Metric.entries[graph].name, repLow = low.trim().toIntOrNull()?.takeIf { it in 1..50 }, repHigh = high.trim().toIntOrNull()?.takeIf { it in 1..100 && it >= (low.trim().toIntOrNull() ?: 1) }))
         close()
     })) {
         Entry(notes, { notes = it }, "Notes", singleLine = false)
         Entry(step, { step = it }, "Weight increment (lbs)", keyboard = KeyboardType.Decimal, placeholder = fmt(t.increment))
         Entry(rest, { rest = it }, "Rest time (seconds)", keyboard = KeyboardType.Number, placeholder = "${t.restSec}")
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Entry(low, { low = it }, "Reps from", Modifier.weight(1f), KeyboardType.Number); Entry(high, { high = it }, "Reps to", Modifier.weight(1f), KeyboardType.Number) }
+        Text("The suggestion adds weight once every set reaches the top of the range.", color = Muted, fontSize = 13.sp)
         Text("Default graph", color = Muted, fontSize = 14.sp)
         Picker(Metric.entries.map { it.label }, graph) { graph = it }
     }

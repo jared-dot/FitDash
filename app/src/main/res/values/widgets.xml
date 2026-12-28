@@ -24,4 +24,11 @@
         <item name="android:textColor">#FFFFFF</item>
         <item name="android:layout_marginTop">2dp</item>
     </style>
+    <string name="widget_water">FitDash Water</string>
+    <string name="widget_fast">FitDash Fasting</string>
+    <string name="tile_water">Add Water</string>
+    <string name="short_food">Add Food</string>
+    <string name="short_scan">Scan Barcode</string>
+    <string name="short_water">Water</string>
+    <string name="short_workout">Workout</string>
 </resources>

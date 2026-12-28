@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="add_food" android:enabled="true" android:icon="@drawable/ic_add_short" android:shortcutShortLabel="@string/short_food">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.example.fitdash" android:targetClass="com.example.fitdash.MainActivity"><extra android:name="open" android:value="food:add" /></intent>
+    </shortcut>
+    <shortcut android:shortcutId="scan_barcode" android:enabled="true" android:icon="@drawable/ic_scan_short" android:shortcutShortLabel="@string/short_scan">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.example.fitdash" android:targetClass="com.example.fitdash.MainActivity"><extra android:name="open" android:value="food:barcode" /></intent>
+    </shortcut>
+    <shortcut android:shortcutId="water" android:enabled="true" android:icon="@drawable/ic_drop_short" android:shortcutShortLabel="@string/short_water">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.example.fitdash" android:targetClass="com.example.fitdash.MainActivity"><extra android:name="open" android:value="place:WATER" /></intent>
+    </shortcut>
+    <shortcut android:shortcutId="workout" android:enabled="true" android:icon="@drawable/ic_gym_short" android:shortcutShortLabel="@string/short_workout">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.example.fitdash" android:targetClass="com.example.fitdash.MainActivity"><extra android:name="open" android:value="log" /></intent>
+    </shortcut>
+</shortcuts>
