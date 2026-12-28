@@ -114,8 +114,10 @@ fun googleSleep(pages: List<String>, zone: ZoneId): Map<LocalDate, SleepNight> {
     for (s in sessions.sortedByDescending { it.minutes }) if (kept.none { s.start < it.end && s.end > it.start }) kept += s
     fun minute(i: Instant) = i.atZone(zone).let { it.hour * 60 + it.minute }
     return kept.groupBy { it.end.atZone(zone).toLocalDate() }.mapValues { (_, day) ->
-        fun stage(name: String): Int? = day.mapNotNull { it.stages[name] }.takeIf { it.isNotEmpty() }?.sum()
-        day.maxBy { it.minutes }.let { SleepNight(day.sumOf { s -> s.minutes }, minute(it.start), minute(it.end), stage("DEEP"), stage("REM"), stage("LIGHT"), stage("AWAKE")) }
+        val main = day.maxBy { it.minutes }
+        // A nap's stages say nothing about a night without any
+        fun stage(name: String): Int? = if (main.stages.isEmpty()) null else day.mapNotNull { it.stages[name] }.takeIf { it.isNotEmpty() }?.sum()
+        main.let { SleepNight(day.sumOf { s -> s.minutes }, minute(it.start), minute(it.end), stage("DEEP"), stage("REM"), stage("LIGHT"), stage("AWAKE")) }
     }
 }
 

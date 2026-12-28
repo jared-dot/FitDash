@@ -333,7 +333,8 @@ object Health {
                 read++
                 readAt[SleepSessionRecord::class] = now
                 data = data.copy(sleep = sleep.mapValues { (d, night) ->
-                    val stages = night.flatMap { it.stages }
+                    // A nap's stages say nothing about a night without any
+                    val stages = if (night.maxBy { asleep(it) }.stages.isEmpty()) emptyList() else night.flatMap { it.stages }
                     fun minutes(vararg kinds: Int): Int? = stages.filter { it.stage in kinds }.takeIf { it.isNotEmpty() }?.sumOf { Duration.between(it.startTime, it.endTime).toMinutes() }?.toInt()
                     night.maxBy { asleep(it) }.let { SleepNight(on(d), minute(it.startTime), minute(it.endTime), minutes(SleepSessionRecord.STAGE_TYPE_DEEP), minutes(SleepSessionRecord.STAGE_TYPE_REM),
                         minutes(SleepSessionRecord.STAGE_TYPE_LIGHT), minutes(*awake.toIntArray())) }

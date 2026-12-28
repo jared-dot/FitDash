@@ -24,6 +24,7 @@ private fun rule(words: String, primary: List<Muscle>, vararg secondary: Muscle)
 
 /** Read from the top, and the first that fits counts, so the special cases come before the general ones. */
 private val rules = listOf(
+    rule("pull.?over|straight.?arm", listOf(Muscle.LATS), Muscle.CHEST),
     rule("close.?grip.*(bench|press)", listOf(Muscle.TRICEPS), Muscle.CHEST, Muscle.FRONT_DELTS),
     rule("(rear|reverse).*(delt|fly|raise)|face pull|reverse pec", listOf(Muscle.REAR_DELTS), Muscle.UPPER_BACK),
     rule("lateral|side raise|side delt", listOf(Muscle.SIDE_DELTS), Muscle.TRAPS),
@@ -44,9 +45,8 @@ private val rules = listOf(
     rule("calf|calves", listOf(Muscle.CALVES)),
     rule("back extension|hyperextension", listOf(Muscle.LOWER_BACK), Muscle.GLUTES, Muscle.HAMSTRINGS),
     rule("shrug", listOf(Muscle.TRAPS), Muscle.FOREARMS), rule("upright row", listOf(Muscle.SIDE_DELTS, Muscle.TRAPS), Muscle.BICEPS),
-    rule("pull.?over|straight.?arm", listOf(Muscle.LATS), Muscle.CHEST),
     rule("chin.?up", listOf(Muscle.LATS, Muscle.BICEPS), Muscle.UPPER_BACK), rule("pull.?up|pull.?down|lat pull", listOf(Muscle.LATS), Muscle.UPPER_BACK, Muscle.BICEPS),
-    rule("\\brows?\\b|t.?bar", listOf(Muscle.UPPER_BACK, Muscle.LATS), Muscle.BICEPS, Muscle.REAR_DELTS),
+    rule("\\brows?\\b|\\bt.?bar\\b", listOf(Muscle.UPPER_BACK, Muscle.LATS), Muscle.BICEPS, Muscle.REAR_DELTS),
     rule("wrist|forearm|farmer|grip", listOf(Muscle.FOREARMS)), rule("reverse.*curl|hammer", listOf(Muscle.BICEPS, Muscle.FOREARMS)), rule("curl", listOf(Muscle.BICEPS), Muscle.FOREARMS),
     rule("oblique|side bend|twist|woodchop|side plank", listOf(Muscle.OBLIQUES), Muscle.ABS), rule("crunch|sit.?up|plank|leg raise|knee raise|ab wheel|rollout|\\babs?\\b", listOf(Muscle.ABS), Muscle.OBLIQUES),
     rule("fly|flye|pec|crossover", listOf(Muscle.CHEST), Muscle.FRONT_DELTS), rule("bench|chest|push.?up", listOf(Muscle.CHEST), Muscle.FRONT_DELTS, Muscle.TRICEPS))
@@ -161,12 +161,18 @@ val poundPlates = PlateSet(45.0, linkedMapOf(45.0 to 8, 35.0 to 2, 25.0 to 2, 10
 val kiloPlates = PlateSet(20.0, linkedMapOf(25.0 to 2, 20.0 to 6, 15.0 to 2, 10.0 to 2, 5.0 to 2, 2.5 to 2, 1.25 to 2))
 
 /**
- * The plates for one side that come closest to `target` without going over it, with as few as possible. It looks at every sum the plates can make, because
- * always taking the largest one that fits can miss an exact answer when there are only a few of each.
+ * The plates for one side that come closest to `target` without going over it. The largest ones go on first, the way people load a bar. Only when that
+ * misses the exact weight does it look at every sum the plates can make, and takes the one with the fewest plates.
  */
 fun loadBar(target: Double, p: PlateSet): Loaded {
     val side = ((target - p.bar) / 2 * 1000).roundToInt()
     if (side <= 0) return Loaded(emptyList(), p.bar, (target - p.bar).coerceAtLeast(0.0))
+    var left = side
+    val usual = p.counts.toList().filter { it.first > 0 }.sortedByDescending { it.first }.flatMap { (plate, count) ->
+        val heavy = (plate * 1000).roundToInt()
+        List((left / heavy).coerceAtMost(count / 2)) { plate }.also { left -= it.size * heavy }
+    }
+    if (left == 0) return Loaded(usual, target, 0.0)
     var sums = mapOf(0 to emptyList<Double>())
     p.counts.toList().filter { it.first > 0 }.sortedByDescending { it.first }.forEach { (plate, count) ->
         val heavy = (plate * 1000).roundToInt()

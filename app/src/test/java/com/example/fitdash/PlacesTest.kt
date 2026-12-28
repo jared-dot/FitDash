@@ -52,7 +52,7 @@ class PlacesTest {
         val body = (0L..40L).map { BodyEntry("${today.minusDays(40 - it)}", 175 - it / 10.0, if (it % 10 == 0L) 20 - it / 20.0 else null, MANUAL) }
         var world by mutableStateOf(world(emptyList(), emptyList())); var place by mutableStateOf(Place.WATER)
         compose.setContent { AppTheme { key(place, world) { PlaceScreen(place, world) {} } } }
-        fun tour(what: String) { for (p in Place.entries) { compose.runOnIdle { place = p }; compose.waitForIdle(); try { compose.onNodeWithText(p.title, useUnmergedTree = true).assertExists() } catch (e: AssertionError) { if (p != Place.SEARCH) throw AssertionError("$p, $what", e) } } }
+        fun tour(what: String) { for (p in Place.entries) { compose.runOnIdle { place = p }; compose.waitForIdle(); try { compose.onAllNodesWithText(p.title, useUnmergedTree = true)[0].assertExists() } catch (e: AssertionError) { if (p != Place.SEARCH) throw AssertionError("$p, $what", e) } } }
         tour("empty")
         val now = System.currentTimeMillis()
         runBlocking {

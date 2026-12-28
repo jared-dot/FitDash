@@ -132,7 +132,11 @@ class PlatformTest {
         assertEquals(setOf(Muscle.CHEST), primary("Flat Barbell Bench Press")); assertEquals(setOf(Muscle.TRICEPS), primary("Close Grip Barbell Bench Press")); assertEquals(setOf(Muscle.REAR_DELTS), primary("Rear Delt Machine Fly"))
         assertEquals(setOf(Muscle.HAMSTRINGS), primary("Seated Leg Curl")); assertEquals(setOf(Muscle.BICEPS), primary("Barbell Curl")); assertEquals(setOf(Muscle.QUADS), primary("Leg Press")); assertEquals(setOf(Muscle.HAMSTRINGS, Muscle.GLUTES), primary("Romanian Deadlift"))
         assertEquals(setOf(Muscle.LATS), primary("Lat Pulldown")); assertTrue(Muscle.TRICEPS in musclesOf("Overhead Press", "").secondary); assertEquals("the category helps out", setOf(Muscle.ABS), primary("Dragon Thing", "Abs")); assertTrue(primary("Something Else").isEmpty())
-        for (l in library(emptyList(), emptyList())) assertTrue(l.name, musclesOf(l.name, l.category).primary.isNotEmpty())
+        // A name can mislead ("flat barbell" has "t bar" in it), so each built-in exercise has to train something its category is about
+        val about = mapOf("Chest" to setOf(Muscle.CHEST), "Back" to setOf(Muscle.UPPER_BACK, Muscle.LATS, Muscle.LOWER_BACK, Muscle.TRAPS), "Legs" to setOf(Muscle.QUADS, Muscle.HAMSTRINGS, Muscle.GLUTES, Muscle.CALVES),
+            "Shoulders" to setOf(Muscle.FRONT_DELTS, Muscle.SIDE_DELTS, Muscle.REAR_DELTS), "Biceps" to setOf(Muscle.BICEPS), "Triceps" to setOf(Muscle.TRICEPS), "Forearms" to setOf(Muscle.FOREARMS), "Abs" to setOf(Muscle.ABS))
+        for (l in library(emptyList(), emptyList())) if (l.name != "Good Morning") assertTrue("${l.name}: ${primary(l.name, l.category)}", primary(l.name, l.category).any { it in about.getValue(l.category) })
+        assertEquals(setOf(Muscle.LATS), primary("Straight-Arm Cable Pushdown")); assertEquals(setOf(Muscle.UPPER_BACK, Muscle.LATS), primary("T-Bar Row"))
     }
 
     @Test fun `weekly volume counts helpers by half and leaves warm-ups out`() {

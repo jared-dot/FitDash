@@ -271,7 +271,7 @@ fun paceText(kind: CardioKind, meters: Double, minutes: Int, miles: Boolean): St
 fun allCardio(mine: List<PastActivity>, synced: List<Activity>): List<PastActivity> {
     val own = mine.map { it.date to it.minutes }
     return (mine + synced.filter { a -> !Regex("strength|weight|yoga|pilates|stretch").containsMatchIn(a.name.lowercase()) }.map { a -> PastActivity(date = "${a.start.toLocalDate()}", name = a.name, start = a.start.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(), minutes = a.minutes, app = a.app, kcal = a.kcal, distance = a.distance, climb = a.climb, pulse = a.pulse, run = -1) }
-        .filter { s -> own.none { it.first == s.date && abs(it.second - s.minutes) <= 2 } }).sortedWith(compareByDescending<PastActivity> { it.date }.thenByDescending { it.start ?: 0 })
+        .filter { s -> own.none { it.first == s.date && abs(it.second - s.minutes) <= 2 } }).sortedWith(compareByDescending<PastActivity> { it.date }.thenByDescending { it.start ?: 0L })
 }
 
 @Composable
