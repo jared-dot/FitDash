@@ -72,6 +72,28 @@ class PlacesTest {
         for (look in listOf(AppTemplate.LIQUID_GLASS, AppTemplate.SWISS, AppTemplate.WARM_PAPER)) { runBlocking { lookStore(app).setTemplate(look); lookStore(app).setPalette(PalettePreset.OCEAN) }; compose.waitUntil(5_000) { Look.now.template == look }; tour("$look") }
     }
 
+    @Test fun `every muscle is on the body where it belongs, and a tap finds it at any size`() {
+        val front = runBlocking { loadBody(app, false) }!!; val back = runBlocking { loadBody(app, true) }!!
+        for (m in Muscle.entries) for ((there, map) in listOf(m.front to front, m.back to back)) if (there) {
+            val at = map.where.getValue(m)
+            assertEquals(m, map.muscle(at.x, at.y)); assertEquals("$m on the other side", m, map.at(BODY_WIDTH - 1 - at.x, at.y, 6)); assertTrue("$m", at.x in at.left..at.right && at.y in at.top..at.bottom)
+            // From a small phone to a tablet: a touch on the drawn body, turned back into a place on the map the way BodyFigure does it
+            for (wide in listOf(180, 340, 660, 1240)) { val k = BODY_WIDTH / wide.toFloat(); val x = Math.round(at.x / k); val y = Math.round(at.y / k); assertEquals("$m at $wide", m, map.at((x * k).toInt(), (y * k).toInt(), Math.round(wide * 0.05f * k))) }
+        }
+        assertNull("nothing beside the head", front.at(10, 10, 36)); assertNull("the head is no muscle", front.muscle(BODY_WIDTH / 2, 150)); assertNull(front.muscle(-1, 5)); assertNull(front.muscle(5, BODY_HEIGHT))
+        assertTrue("both sides show what belongs to both", listOf(Muscle.TRAPS, Muscle.FOREARMS, Muscle.CALVES, Muscle.SIDE_DELTS).all { it in front.where && it in back.where })
+    }
+
+    @Test fun `the week colors the muscles, and the chosen one stands out`() {
+        val map = runBlocking { loadBody(app, false) }!!
+        val sets = Muscle.entries.associateWith { 0.0 } + mapOf(Muscle.CHEST to 14.0, Muscle.QUADS to 25.0, Muscle.ABS to 5.0)
+        val colors = volumeColors(sets, VolumeRules()); assertEquals("each state has a color of its own", 4, listOf(Muscle.CHEST, Muscle.QUADS, Muscle.ABS, Muscle.BICEPS).map { colors.getValue(it) }.distinct().size)
+        val plain = mapOf(Muscle.CHEST to 0x00FF00, Muscle.BICEPS to 0xFF0000); val body = map.paint(plain, bodyTones(true))
+        fun at(m: Muscle, of: IntArray) = map.where.getValue(m).let { of[it.y * BODY_WIDTH + it.x] }
+        at(Muscle.CHEST, body).let { c -> assertTrue(Integer.toHexString(c), (c shr 8 and 255) > (c shr 16 and 255) && c ushr 24 == 255) }; at(Muscle.BICEPS, body).let { c -> assertTrue((c shr 16 and 255) > (c shr 8 and 255)) }; assertEquals("around the body there's nothing", 0, body[0])
+        val mark = map.mark(Muscle.CHEST, 0xFFFFFF, 0x101010); assertEquals("the chosen muscle stays as it is", 0, at(Muscle.CHEST, mark)); assertEquals("the others step back", 120, at(Muscle.QUADS, mark) ushr 24); assertTrue("with a line around it", mark.any { it == -1 })
+    }
+
     @Test fun `the new settings pages open, and a renamed meal keeps its foods`() {
         val dao = database(app).food()
         runBlocking { dao.logFood(rice, 200.0, FoodUnit.GRAM, "$today", Meal.Dinner, 1) }

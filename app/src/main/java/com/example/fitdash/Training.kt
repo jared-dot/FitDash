@@ -65,6 +65,10 @@ data class VolumeRules(val low: Int = 10, val high: Int = 20, val half: Double =
 
 fun working(s: SetEntry, r: VolumeRules = VolumeRules()) = s.done && !s.warmup && s.reps > 0 && (!r.hardOnly || s.rpe == null || s.rpe >= 6)
 
+/** How a week's sets compare with the target. */
+enum class VolumeState(val label: String) { NONE("No sets"), UNDER("Under target"), IN("In range"), OVER("Over target") }
+fun volumeState(sets: Double, r: VolumeRules) = if (sets <= 0) VolumeState.NONE else if (sets < r.low) VolumeState.UNDER else if (sets <= r.high) VolumeState.IN else VolumeState.OVER
+
 /** Sets per muscle from `from` to `to`, both included. */
 fun muscleVolume(sets: List<SetEntry>, from: LocalDate, to: LocalDate, r: VolumeRules = VolumeRules()): Map<Muscle, Double> {
     val total = Muscle.entries.associateWith { 0.0 }.toMutableMap()

@@ -139,6 +139,11 @@ class PlatformTest {
         assertEquals(setOf(Muscle.LATS), primary("Straight-Arm Cable Pushdown")); assertEquals(setOf(Muscle.UPPER_BACK, Muscle.LATS), primary("T-Bar Row"))
     }
 
+    @Test fun `a week is under, in or over the target, and the target itself is in`() {
+        val r = VolumeRules(10, 20); assertEquals(listOf(VolumeState.NONE, VolumeState.UNDER, VolumeState.UNDER, VolumeState.IN, VolumeState.IN, VolumeState.OVER), listOf(0.0, 0.5, 9.9, 10.0, 20.0, 20.5).map { volumeState(it, r) })
+        assertEquals(4, VolumeState.entries.map { it.label }.distinct().size); assertEquals("every muscle has a name from the book", 18, Muscle.entries.map { it.anatomy }.distinct().size)
+    }
+
     @Test fun `weekly volume counts helpers by half and leaves warm-ups out`() {
         val l = listOf(set("2026-12-28", "Flat Barbell Bench Press", 95.0, 10, warm = true)) + List(3) { set("2026-12-28", "Flat Barbell Bench Press", 185.0, 8, 8.0) } + List(2) { set("2026-12-27", "Rope Push Down", 50.0, 12, 5.0) } + set("2026-12-28", "Barbell Curl", 60.0, 8).copy(done = false)
         val v = muscleVolume(l, today.minusDays(6), today)

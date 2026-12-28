@@ -61,7 +61,7 @@ fun CardHead(text: String, color: Color = Ink) = Text(text, color = color, fontS
 /** A line over time with its own range. Tapping the line reads a day off it. */
 @Composable
 fun TrendChart(points: List<Point>, color: Color, label: String, goal: Double? = null, fromZero: Boolean = false, text: (Double) -> String) {
-    if (points.size < 2) { Caption(if (points.isEmpty()) "Nothing recorded yet." else "${text(points.first().value)} on ${dayTitle(points.first().date)}. The chart starts with the second day."); return }
+    if (points.size < 2) { Caption(if (points.isEmpty()) "Nothing recorded yet." else "${text(points.first().value)} ${dayTitle(points.first().date).let { if (it == "Today" || it == "Yesterday") it.lowercase() else "on $it" }}. The chart starts with the second day."); return }
     val today = LocalDate.now()
     var range by rememberSaveable(label) { mutableIntStateOf(1) }
     val shown = remember(points, range) { inRange(points, range, today).takeIf { it.size > 1 } ?: points.takeLast(2) }

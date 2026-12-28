@@ -238,7 +238,9 @@ private fun MainSettings(sets: List<SetEntry>, me: Me, t: Targets, resumes: Int,
     GroupTitle("Credits & Support")
     Rows(
         { SettingRow("Built by Jared Alasa-as") },
-        { SettingRow("Support on Ko-fi", detail = KO_FI.removePrefix("https://")) { openLink(context, KO_FI) } }
+        { SettingRow("Support on Ko-fi", detail = KO_FI.removePrefix("https://")) { openLink(context, KO_FI) } },
+        // The license asks for this wording
+        { SettingRow("Anatomy on the Muscle Map", detail = "BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International. Changed for FitDash.") { openLink(context, "https://dbarchive.biosciencedbc.jp/en/bodyparts3d/lic.html") } }
     )
 }
 

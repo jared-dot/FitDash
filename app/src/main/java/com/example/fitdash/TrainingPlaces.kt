@@ -5,8 +5,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -20,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -38,41 +41,17 @@ import kotlin.math.roundToInt
 
 // ---- The muscle map ----
 
-/** One muscle on one side of a figure that's 100 wide and 190 high. The other side is the mirror image. */
-private class Spot(val muscle: Muscle, val x: Float, val y: Float, val w: Float, val h: Float)
-private val frontSpots = listOf(Spot(Muscle.TRAPS, 37f, 27f, 10f, 6f), Spot(Muscle.SIDE_DELTS, 21f, 34f, 6f, 13f), Spot(Muscle.FRONT_DELTS, 27.5f, 32f, 9f, 13f), Spot(Muscle.CHEST, 37f, 35f, 12.4f, 15f), Spot(Muscle.BICEPS, 20.5f, 49f, 8f, 18f),
-    Spot(Muscle.FOREARMS, 16.5f, 69f, 8f, 22f), Spot(Muscle.ABS, 43.5f, 53f, 5.9f, 31f), Spot(Muscle.OBLIQUES, 35.5f, 55f, 7f, 25f), Spot(Muscle.QUADS, 31f, 92f, 11.5f, 42f), Spot(Muscle.ADDUCTORS, 43.4f, 94f, 5.4f, 25f), Spot(Muscle.CALVES, 33f, 143f, 8f, 29f))
-private val backSpots = listOf(Spot(Muscle.TRAPS, 39f, 26f, 10.4f, 17f), Spot(Muscle.SIDE_DELTS, 21f, 35f, 5.5f, 12f), Spot(Muscle.REAR_DELTS, 27f, 32f, 10.5f, 11f), Spot(Muscle.TRICEPS, 20f, 49f, 9f, 18f), Spot(Muscle.FOREARMS, 16.5f, 69f, 8f, 22f),
-    Spot(Muscle.UPPER_BACK, 36f, 44.5f, 13.4f, 11f), Spot(Muscle.LATS, 34f, 57f, 13f, 19f), Spot(Muscle.LOWER_BACK, 42.5f, 77f, 6.8f, 12f), Spot(Muscle.GLUTES, 34f, 91f, 15f, 17f), Spot(Muscle.HAMSTRINGS, 32f, 110f, 12.5f, 30f), Spot(Muscle.CALVES, 32.5f, 144f, 10f, 27f))
+private fun iconOf(s: VolumeState) = when (s) { VolumeState.NONE -> Ico.Close; VolumeState.UNDER -> Ico.Down; VolumeState.IN -> Ico.Check; VolumeState.OVER -> Ico.Up }
+private fun colorOf(s: VolumeState) = when (s) { VolumeState.NONE -> Muted; VolumeState.UNDER -> Gold; VolumeState.IN -> Green; VolumeState.OVER -> Orange }
 
-/** The muscle under a point, with a little room around the small ones. */
-private fun spotAt(spots: List<Spot>, x: Float, y: Float): Muscle? { val side = if (x > 50) 100 - x else x
-    return spots.filter { side >= it.x - 1.5f && side <= it.x + it.w + 1.5f && y >= it.y - 1.5f && y <= it.y + it.h + 1.5f }.minByOrNull { abs(side - it.x - it.w / 2) / it.w + abs(y - it.y - it.h / 2) / it.h }?.muscle }
-
+/** What the colors mean, with a sign and a word for each, so nobody has to tell them apart by color. */
 @Composable
-private fun Figure(back: Boolean, color: (Muscle) -> Color, chosen: Muscle?, modifier: Modifier, pick: (Muscle) -> Unit) {
-    val spots = if (back) backSpots else frontSpots
-    val body = Track; val edge = Ink
-    val latest by rememberUpdatedState(pick)
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Canvas(Modifier.fillMaxWidth().aspectRatio(100f / 190f).semantics { contentDescription = if (back) "Muscles from behind" else "Muscles from the front" }
-            .pointerInput(back) { detectTapGestures { p -> spotAt(spots, p.x / size.width * 100, p.y / size.width * 100)?.let { latest(it) } } }) {
-            val u = size.width / 100
-            fun box(x: Float, y: Float, w: Float, h: Float, c: Color, round: Float) = drawRoundRect(c, Offset(x * u, y * u), Size(w * u, h * u), CornerRadius(round * u))
-            drawCircle(body, 8.5f * u, Offset(50 * u, 12 * u)); box(45.5f, 19f, 9f, 9f, body, 3f)
-            box(32f, 27f, 36f, 66f, body, 9f); box(33f, 80f, 34f, 22f, body, 8f)
-            for (s in listOf(false, true)) {
-                fun side(x: Float, w: Float) = if (s) 100 - x - w else x
-                box(side(19.5f, 11f), 31f, 11f, 38f, body, 5.5f); box(side(15.5f, 10f), 64f, 10f, 30f, body, 5f); box(side(14.5f, 8f), 92f, 8f, 11f, body, 4f)
-                box(side(30f, 19f), 90f, 19f, 50f, body, 8f); box(side(31.5f, 12f), 136f, 12f, 42f, body, 6f); box(side(29f, 14f), 175f, 14f, 8f, body, 4f)
-                spots.forEach { m ->
-                    val at = Offset(side(m.x, m.w) * u, m.y * u); val round = CornerRadius(minOf(m.w, m.h) * 0.42f * u)
-                    drawRoundRect(color(m.muscle), at, Size(m.w * u, m.h * u), round)
-                    if (m.muscle == chosen) drawRoundRect(edge, at, Size(m.w * u, m.h * u), round, Stroke(1.6.dp.toPx()))
-                }
-            }
+private fun VolumeLegend(r: VolumeRules) = Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    listOf(VolumeState.UNDER to "Below ${r.low} sets", VolumeState.IN to "${r.low} to ${r.high} sets", VolumeState.OVER to "More than ${r.high} sets").forEach { (s, range) ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Box(Modifier.size(12.dp).clip(CircleShape).background(fillOf(colorOf(s)))); Icon24(iconOf(s), null, colorOf(s), 15.dp)
+            Text(s.label, Modifier.weight(1f), color = Ink, fontSize = 14.sp); Text(range, color = Muted, fontSize = 14.sp)
         }
-        Text(if (back) "Back" else "Front", color = Muted, fontSize = 13.sp)
     }
 }
 
@@ -84,23 +63,60 @@ fun MusclesPlace(w: World) {
     val today = LocalDate.now()
     var rules by remember { mutableStateOf(volumeRules(context)) }
     var ago by rememberSaveable { mutableIntStateOf(0) }
-    var chosen by remember { mutableStateOf<Muscle?>(null) }
+    var chosen by rememberSaveable { mutableStateOf<Muscle?>(null) }
+    var back by rememberSaveable { mutableStateOf(false) }
+    var opened by remember { mutableStateOf(false) }
     val from = startOfWeek(today).minusWeeks(ago.toLong())
     val sets = remember(w.sets, ago, rules) { muscleVolume(w.sets, from, from.plusDays(6), rules) }
-    fun tone(n: Double) = if (n <= 0) lerp(Track, CardBg, 0.35f) else if (n < rules.low) lerp(Track, fillOf(Gold), (0.35f + 0.5f * (n / rules.low).toFloat())) else if (n <= rules.high) fillOf(Green) else fillOf(Orange)
+    val week = if (ago == 0) "This Week" else if (ago == 1) "Last Week" else "Week of ${from.format(DateTimeFormatter.ofPattern("MMM d"))}"
+    val colors = remember(sets, rules, Look.now) { volumeColors(sets, rules) }
+    val rest = bodyTones(Look.now.dark)
+    val sides = listOf(rememberBody(false, colors, rest), rememberBody(true, colors, rest))
+    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    fun words(m: Muscle) = sets.getValue(m).let { n -> "${m.label}, ${fmt(tenth(n))} ${if (n == 1.0) "set" else "sets"}, ${volumeState(n, rules).label.lowercase()}" }
     Row(Modifier.fillMaxWidth().barRow(), verticalAlignment = Alignment.CenterVertically) {
         IconBtn(Ico.Left, "Week before") { ago++ }
-        Text(if (ago == 0) "This Week" else if (ago == 1) "Last Week" else "Week of ${from.format(DateTimeFormatter.ofPattern("MMM d"))}", Modifier.weight(1f), color = Ink, fontSize = 17.sp, textAlign = TextAlign.Center)
+        Text(week, Modifier.weight(1f), color = Ink, fontSize = 17.sp, textAlign = TextAlign.Center)
         IconBtn(Ico.Right, "Week after", if (ago > 0) Ink else Faint) { if (ago > 0) ago-- }
     }
     Group {
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) { listOf(false, true).forEach { back -> Figure(back, { tone(sets.getValue(it)) }, chosen, Modifier.weight(1f)) { chosen = it } } }
-        Caption("Tap a muscle. Gold is under ${rules.low} sets, green is ${rules.low} to ${rules.high}, and orange is above.")
+        // Tall enough to see the muscles, and never taller than what fits under the bars
+        val tall = (LocalConfiguration.current.screenHeightDp * 0.66f).coerceIn(400f, 760f)
+        // A second tap on the same muscle opens everything about it
+        val tapped = { m: Muscle -> if (chosen == m) opened = true else chosen = m }
+        if (wide) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { listOf(false, true).forEach { b ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally) { BodyFigure(sides[if (b) 1 else 0], b, chosen, ::words, Modifier.height(tall.dp), tapped); Caption(if (b) "Back" else "Front") } } }
+        else {
+            Segments(listOf("Front", "Back"), if (back) 1 else 0) { back = it == 1 }
+            Crossfade(back, Modifier.fillMaxWidth().padding(top = 4.dp), tween(220), "side") { b -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { BodyFigure(sides[if (b) 1 else 0], b, chosen, ::words, Modifier.height(tall.dp), tapped) } }
+        }
+        val m = chosen
+        val look = m?.let { sides[if (if (wide) !it.front else back && it.back || !it.front) 1 else 0] }
+        if (m == null) Caption("Tap a muscle to see its sets.")
+        else Row(Modifier.fillMaxWidth().clip(SmallShape).clickable(onClickLabel = "Show exercises and history") { opened = true }, horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            val n = sets.getValue(m); val state = volumeState(n, rules)
+            if (look != null) MuscleCloseUp(look, m, Modifier.size(96.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(m.label, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text("${fmt(tenth(n))} ${if (n == 1.0) "set" else "sets"}, ${week.replaceFirstChar { it.lowercase() }}", color = Muted, fontSize = 14.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Icon24(iconOf(state), null, colorOf(state), 16.dp); Text(state.label, color = colorOf(state), fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+                Bar((n / rules.high).toFloat(), colorOf(state))
+                Caption("Target ${rules.low} to ${rules.high} sets")
+            }
+        }
+        if (m != null) QuietButton("Exercises & History", Modifier.fillMaxWidth(), icon = Ico.Trend) { opened = true }
+        Rule()
+        VolumeLegend(rules)
+        Caption("Gray muscles, such as the neck and shins, aren't counted. Dull red ones have no sets.")
     }
     Group {
         CardHead("Sets per Muscle", Pink)
         sets.toList().sortedByDescending { it.second }.forEach { (m, n) ->
-            Column(Modifier.clip(SmallShape).clickable(onClickLabel = "Show ${m.label}") { chosen = m }.padding(vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { Fact(m.label, fmt(tenth(n)), if (n == 0.0) Muted else if (n in rules.low.toDouble()..rules.high.toDouble()) Green else Ink); Bar((n / rules.high).toFloat(), if (n > rules.high) Orange else if (n >= rules.low) Green else Gold, Modifier.fillMaxWidth().height(5.dp)) }
+            val state = volumeState(n, rules)
+            Column(Modifier.clip(SmallShape).clickable(onClickLabel = "Show ${m.label}") { chosen = m; if (back && !m.back || !back && !m.front) back = !back; opened = true }.padding(vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Text(m.label, Modifier.weight(1f), color = if (n == 0.0) Muted else Ink, fontSize = 15.sp); if (n > 0) Icon24(iconOf(state), state.label, colorOf(state), 15.dp); Text(fmt(tenth(n)), color = if (n == 0.0) Muted else Ink, fontSize = 15.sp) }
+                Bar((n / rules.high).toFloat(), colorOf(state), Modifier.fillMaxWidth().height(4.dp))
+            }
         }
     }
     val quiet = remember(w.sets, rules) { neglected(w.sets, today, rules) }
@@ -116,10 +132,11 @@ fun MusclesPlace(w: World) {
         CheckRow("Only sets of RPE 6 or harder", rules.hardOnly, "Sets without a rating still count") { prefs(context).edit().putBoolean("volume_hard", it).apply(); rules = volumeRules(context) }
         Caption("Warm-ups never count. 10 to 20 sets a week is a common range for building muscle, not a rule. Which muscles an exercise works goes by its name.")
     }
-    chosen?.let { m ->
+    chosen?.takeIf { opened }?.let { m ->
         val mine = remember(w.sets, m) { w.sets.filter { s -> working(s, rules) && m in musclesOf(s.exercise, s.category).all } }
-        Panel(m.label, { chosen = null }) {
-            Fact("This week", "${fmt(tenth(sets.getValue(m)))} sets", if (sets.getValue(m) >= rules.low) Green else Gold)
+        Panel(m.label, { opened = false }) {
+            Caption(m.anatomy)
+            volumeState(sets.getValue(m), rules).let { Fact(week.replace(" Week", " week"), "${fmt(tenth(sets.getValue(m)))} sets, ${it.label.lowercase()}", colorOf(it)) }
             Fact("Last trained", mine.maxOfOrNull { it.date }?.let { dayTitle(LocalDate.parse(it)) } ?: "Not yet")
             CardHead("Last 12 Weeks", Pink)
             Bars((11 downTo 0).map { a -> startOfWeek(today).minusWeeks(a.toLong()).let { s -> muscleVolume(mine, s, s.plusDays(6), rules).getValue(m).takeIf { it > 0 } } }, Pink, rules.low.toDouble(), "Weekly sets for ${m.label}")

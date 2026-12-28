@@ -340,24 +340,24 @@ const val DIARY_DONE = "diary_done"
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EntryRow(e: FoodLogEntry, picked: Set<Long>, inside: Boolean, tap: (FoodLogEntry) -> Unit, hold: (FoodLogEntry) -> Unit) {
-        Row(Modifier.fillMaxWidth().background(if (e.id in picked) Accent.copy(alpha = 0.18f) else Color.Transparent).combinedClickable(onClickLabel = if (picked.isEmpty()) "Edit" else "Select", onLongClickLabel = "Select", onLongClick = { hold(e) }) { tap(e) }.padding(start = if (inside) 30.dp else 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (picked.isNotEmpty()) { Tick(e.id in picked); Spacer(Modifier.width(10.dp)) }
-            Column(Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(e.name, color = Ink, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(if (e.isQuick) quickLine(e) else listOf(e.amountText, e.brand).filter { it.isNotBlank() }.joinToString(", "), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val ai = e.source.byAi
-                val byReference = e.basis == WeightBasis.REFERENCE_ESTIMATE
-                val wasted = wasteTag(e.waste, if (foodOf(e).ml) "ml" else "g")
-                if (ai || e.basis != null || wasted != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (wasted != null) Badge(wasted, Muted)
-                    if (ai) SourceBadge(e.source.label)
-                    BasisBadge(e.basis)
-                    // A weighed part leaves little to doubt
-                    if (byReference && e.confidence != null) ConfidenceBadge(e.confidence)
-                }
+    Row(Modifier.fillMaxWidth().background(if (e.id in picked) Accent.copy(alpha = 0.18f) else Color.Transparent).combinedClickable(onClickLabel = if (picked.isEmpty()) "Edit" else "Select", onLongClickLabel = "Select", onLongClick = { hold(e) }) { tap(e) }.padding(start = if (inside) 30.dp else 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (picked.isNotEmpty()) { Tick(e.id in picked); Spacer(Modifier.width(10.dp)) }
+        Column(Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(e.name, color = Ink, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(if (e.isQuick) quickLine(e) else listOf(e.amountText, e.brand).filter { it.isNotBlank() }.joinToString(", "), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val ai = e.source.byAi
+            val byReference = e.basis == WeightBasis.REFERENCE_ESTIMATE
+            val wasted = wasteTag(e.waste, if (foodOf(e).ml) "ml" else "g")
+            if (ai || e.basis != null || wasted != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (wasted != null) Badge(wasted, Muted)
+                if (ai) SourceBadge(e.source.label)
+                BasisBadge(e.basis)
+                // A weighed part leaves little to doubt
+                if (byReference && e.confidence != null) ConfidenceBadge(e.confidence)
             }
-            Text(kcalText(e.macros.kcal), color = Ink, fontSize = 15.sp)
         }
+        Text(kcalText(e.macros.kcal), color = Ink, fontSize = 15.sp)
+    }
 }
 
 /** Meals from the last two weeks, to log again as they were. */
