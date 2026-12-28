@@ -1066,7 +1066,7 @@ def upgraded():
     launch()
     sets = count('SetEntry')
     sh(f'am force-stop {PKG}')
-    sh(f"sqlite3 {DB} \"INSERT INTO FoodLogEntry(date,meal,name,brand,source,amount,unit,amountText,grams,kcal,protein,carbs,fat,note,at,run,wasteGrams) VALUES('{check_food.today()}','Dinner','Old Adobo','','LOCAL',100,'GRAM','100 g',100,250,20,5,15,'',1,0,0)\\"; chown $(stat -c %u:%g {DATA}/databases) {DB}*")
+    sh(f"sqlite3 {DB} \"INSERT INTO FoodLogEntry(date,meal,name,brand,source,amount,unit,amountText,grams,kcal,protein,carbs,fat,note,at,run,wasteGrams) VALUES('{check_food.today()}','Dinner','Old Adobo','','LOCAL',100,'GRAM','100 g',100,250,20,5,15,'',1,0,0)\"; chown $(stat -c %u:%g {DATA}/databases) {DB}*")
     result = adb('install', '-r', sys.argv[1])
     expect('Success' in result, f'this version installs over it with the same signature: {result.strip()[-60:]}')
     launch()
