@@ -1,6 +1,6 @@
 package com.example.fitdash
 
-import android.app.Activity
+import android.app.Activity as Screen
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -337,7 +337,7 @@ object GoogleHealth : HealthSourceProvider {
 }
 
 /** Where the browser hands the sign-in back. It has no screen of its own and returns to FitDash as you left it. */
-class SignInActivity : Activity() {
+class SignInActivity : Screen() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         intent?.dataString?.let { GoogleHealth.signedInWith(applicationContext, it) }

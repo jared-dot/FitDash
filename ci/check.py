@@ -249,7 +249,7 @@ def settings():
     sh(f'am force-stop {PKG}')
     launch()
     tap('Settings')
-    for group in ('PROFILE & GOALS', 'APPEARANCE', 'TRACKING & PACING', 'AI & COACH', 'CONNECTIONS & SYNC', 'APP & UPDATES', 'CREDITS & SUPPORT'):
+    for group in ('PROFILE & GOALS', 'APPEARANCE', 'FOOD', 'TRACKING & PACING', 'AI & COACH', 'CONNECTIONS & SYNC', 'APP & UPDATES', 'CREDITS & SUPPORT'):
         expect(shows(group), f'Settings has {group}')
         shot('07_settings_' + group.split()[0].lower())
     up()
@@ -293,7 +293,7 @@ def apps():
     tap('Apps & Devices')
     expect(find('Health Connect') and find('Google Health') and shows('Renpho Health'), 'Apps & Devices lists the three connections')
     shot('14_apps', log=True)
-    expect(shows('Strava') and shows('Samsung Health'), 'and what is planned')
+    expect(shows('Strava') and shows('Samsung Health'), 'and what to do about other apps')
     up()
     tap('Connected', scroll=False)
     expect(not find('Google Health') and not find('Strava'), 'Connected only has what is connected')
@@ -433,7 +433,13 @@ def tour(looks):
         up()
         shot(f'51_{name}_home')
         expect(shows('Workout window') and shows('Protein window') and shows('4-week trend'), f'{label}, {mode}: every card is open')
-        expect(not find('Collapse', False) and not find('Expand', False), 'and none can be folded')
+        up()
+        shows('Collapse Strength')
+        tap('Collapse Strength', scroll=False)
+        expect(find('Expand Strength') and not find('Open Workout Log'), 'cards fold in every look')
+        tap('Expand Strength', scroll=False)
+        expect(find('Collapse Strength'), 'and open again')
+        shows('4-week trend')
         expect(shows('Log weight') or shows('Open Weight & Body Fat'), 'with its buttons')
         expect(not find('Quick launch') and not find('Trends & Body Composition') and not find('Analyze'), 'without the coach and the app launchers, which have a tab or an icon of their own')
         shot(f'52_{name}_home_end')
@@ -822,6 +828,225 @@ def reminder():
     shot('19_late_evening')
 
 
+
+def count(where):
+    return int(sql(f'SELECT count(*) FROM {where}') or 0)
+
+
+def superset():
+    """The FitNotes way: hold one, tap the link, tap the others, confirm."""
+    long_day()
+    links = lambda: sql(f"SELECT DISTINCT exercise FROM SetEntry WHERE date='{check_food.today()}' AND superset>0 ORDER BY position").splitlines()
+    before = links()
+    hold(LIFTS[0])
+    tap('Add to superset', scroll=False)
+    expect(find('Superset: 1') and find('Tap the others, then confirm'), 'it asks for the others')
+    tap(LIFTS[2], scroll=False)
+    shot('80_superset', log=True)
+    tap('Confirm superset', scroll=False)
+    time.sleep(1.5)
+    expect(set(links()) == set(before) | {LIFTS[0], LIFTS[2]}, f'they are one superset: {links()}')
+    expect(find('Superset A') and find('Workout Log'), 'with its badge')
+    hold(LIFTS[0])
+    tap(LIFTS[2], scroll=False)
+    tap('Unlink superset', scroll=False)
+    time.sleep(1.5)
+    expect(links() == before, f'and it can be taken apart: {links()}')
+    alive('supersets')
+
+
+def place(name):
+    """Opens a page from All Trackers."""
+    tap('All Trackers')
+    time.sleep(0.8)
+    tap(name)
+    time.sleep(1.2)
+
+
+def trackers():
+    """The pages behind All Trackers, by using them the way somebody would."""
+    fresh()
+    shows('All Trackers')
+    tap('All Trackers')
+    time.sleep(1)
+    expect(shows('Muscle Map') and shows('Year in Review'), 'All Trackers lists everything')
+    back()
+    # Water, from the page, the notification's button and a link
+    place('Water')
+    shot('81_water', log=True)
+    tap('+ 250 ml', scroll=False)
+    time.sleep(1)
+    expect(count("Tracked WHERE kind='water' AND value=250") == 1 and shows('250 ml', False), 'a glass is one tap')
+    sh(f"am start -a android.intent.action.VIEW -d 'fitdash://water/500' {PKG}")
+    time.sleep(2)
+    expect(find('Add 500 ml of water?'), 'a link asks first')
+    tap('Cancel', scroll=False)
+    sh(f"am broadcast -a com.example.fitdash.LOG -n {PKG}/.LogReceiver --es log fitdash://water/500")
+    time.sleep(2)
+    expect(count("Tracked WHERE kind='water'") == 1, 'and other apps are ignored until they are allowed')
+    # Fasting
+    fresh()
+    place('Fasting')
+    tap('Start Fasting')
+    time.sleep(1.5)
+    expect(find('Fasting') and shows('End Fast'), 'a fast counts down')
+    shot('82_fasting', log=True)
+    tap('End Fast')
+    time.sleep(1)
+    expect(count('Fast WHERE end IS NOT NULL') == 1, 'and ends')
+    back()
+    back()
+    for name, inside in (('Mood', 'How was the day?'), ('Daily Check-in', 'Energy'), ('Caffeine', 'Still active, estimated'), ('Medication & Supplements', 'Add Medication or Supplement')):
+        place(name)
+        expect(shows(inside), f'{name} opens')
+        if name == 'Mood':
+            tap('Mood Good', scroll=False)
+            time.sleep(1)
+            expect(count("DailyMetric WHERE kind='mood' AND value=4") == 1, 'a mood is saved for the day')
+            shot('82_mood', log=True)
+        back()
+        back()
+    alive('habits')
+
+
+def training():
+    """The muscle map, records, programs and the plate calculator with ten weeks of workouts."""
+    fresh()
+    place('Muscle Map')
+    tap('Week before', scroll=False)
+    time.sleep(1)
+    shot('83_muscles', log=True)
+    expect(shows('Sets per Muscle') and shows('Chest'), 'every muscle has its sets')
+    back()
+    back()
+    place('Personal Records')
+    expect(shows('heaviest first', False) and find(BENCH.split(' (')[0], False), 'every record is listed')
+    shot('84_records', log=True)
+    back()
+    back()
+    place('Plate Calculator')
+    fill(0, '225')
+    back()
+    expect(shows('Each side: 2 × 45'), 'two plates a side')
+    shot('85_plates', log=True)
+    back()
+    back()
+    for name, inside in (('Load & Recovery', 'Measured'), ('Consistency', 'Longest streak'), ('Cardio', 'Add an Activity'), ('Programs', 'New Program')):
+        place(name)
+        expect(shows(inside), f'{name} opens')
+        shot('86_' + name.split()[0].lower(), log=name.startswith('Load'))
+        back()
+        back()
+    # What the next step would be, and effort for a set
+    settings_page('Workout Defaults')
+    tap('RPE', scroll=False)
+    fresh()
+    open_log()
+    tap('Add exercise', scroll=False)
+    time.sleep(1)
+    fill(0, 'pulldown')
+    back()
+    tap('Lat Pulldown', scroll=False)
+    time.sleep(1.5)
+    expect(shows('Try ', False) and find('Use'), 'the last workout leads to a suggestion')
+    shot('87_track', log=True)
+    tap('Use', scroll=False)
+    tap('Not rated')
+    tap('RPE 8', scroll=False)
+    tap('Save', scroll=False)
+    time.sleep(1.5)
+    expect(count("SetEntry WHERE exercise='Lat Pulldown' AND rpe=8.0") == 1, 'a set keeps its effort')
+    alive('training')
+
+
+def body_and_reports():
+    fresh()
+    place('Measurements')
+    tap('Waist')
+    fill_in('Size (in)', '33.5')
+    tap('Save', scroll=False)
+    time.sleep(1)
+    expect(count("Tracked WHERE kind='measure:Waist' AND value=33.5") == 1, 'a measurement is saved')
+    tap('Close', scroll=False)
+    back()
+    back()
+    place('Blood Pressure')
+    for label, value in (('Systolic', '121'), ('Diastolic', '79'), ('Pulse', '61')):
+        fill_in(label, value)
+    tap('Save Reading')
+    time.sleep(1)
+    expect(count("Tracked WHERE kind='pressure' AND value=121 AND second=79 AND third=61") == 1, 'a reading is saved')
+    back()
+    back()
+    for name, inside in (('Progress Photos', 'Take Photo'), ('Weight Trend & Goals', 'Body Fat Goal'), ('Sleep Details', 'Latest Night'), ('Heart & Recovery', 'Allow Recovery Readings'), ('Blood Glucose', 'Save Reading'), ('Nutrients', 'Nutrient Goals'), ('Meal Plan', 'Copy Last Week'), ('Shopping List', 'Add something'), ('What Fits Today', 'Left Today'), ('Reports', 'Export CSV'), ('Year in Review', 'Share')):
+        place(name)
+        expect(shows(inside), f'{name} opens')
+        shot('88_' + name.split()[0].lower(), log=name in ('Reports', 'Year in Review', 'Nutrients', 'Meal Plan'))
+        back()
+        back()
+    tap('All Trackers')
+    tap('Search everything', scroll=False)
+    fill(0, 'protein goal')
+    back()
+    expect(shows('Calories & Macros'), 'the search finds a setting')
+    alive('body and reports')
+
+
+def dashboard_cards():
+    """Presets, the new cards, palettes in the signature look, and everything still there after a restart."""
+    fresh()
+    settings_page('Dashboard Cards')
+    tap('General Health')
+    shot('89_cards', log=True)
+    fresh()
+    expect(shows('Water') and shows('Recovery') and shows('Habits'), 'a preset changes the cards')
+    up()
+    shot('89_health', log=True)
+    tap('Water', scroll=False)
+    time.sleep(1)
+    expect(find('Collapse Water') and find('Open Water'), 'a new tile leads to its card')
+    fresh()
+    settings_page('Dashboard Cards')
+    tap('Standard')
+    back()
+    up()
+    tap('Ocean colors')
+    time.sleep(1)
+    fresh()
+    shot('89_ocean', log=True)
+    expect(find('Strength') and shows('Trends & Body Composition'), 'the signature look wears a palette')
+    tap('Settings')
+    up()
+    tap('Original colors')
+    alive('the dashboard cards')
+
+
+def upgraded():
+    """Installs this version over the last release, with data in it. Run on its own, because it starts with a clean phone."""
+    old = os.environ.get('OLD_APK')
+    if not old:
+        return fail('no earlier version to start from')
+    adb('uninstall', PKG)
+    expect('Success' in adb('install', old), 'the last release installs')
+    launch()
+    skip_setup()
+    seed()
+    launch()
+    sets = count('SetEntry')
+    sh(f'am force-stop {PKG}')
+    sh(f"sqlite3 {DB} \"INSERT INTO FoodLogEntry(date,meal,name,brand,source,amount,unit,amountText,grams,kcal,protein,carbs,fat,note,at,run,wasteGrams) VALUES('{check_food.today()}','Dinner','Old Adobo','','LOCAL',100,'GRAM','100 g',100,250,20,5,15,'',1,0,0)\"")
+    result = adb('install', '-r', sys.argv[1])
+    expect('Success' in result, f'this version installs over it with the same signature: {result.strip()[-60:]}')
+    launch()
+    expect(find('Settings'), 'and opens')
+    expect(sql('PRAGMA user_version') == '13', f"the data is brought up to date: {sql('PRAGMA user_version')}")
+    expect(count('SetEntry') == sets and count("FoodLogEntry WHERE name='Old Adobo' AND meal='Dinner'") == 1, 'with everything in it')
+    check_food.open_diary()
+    expect(shows('Old Adobo'), 'and the food is in the diary')
+    shot('79_upgraded', log=True)
+    alive('the upgrade')
+
+
 if __name__ == '__main__':
     boot()
     print(adb('install', sys.argv[1]))
@@ -838,7 +1063,8 @@ if __name__ == '__main__':
              'data': (seed, check_food.diary, check_food.scanner, check_food.sharing, check_food.imports),
              'scan': (seed, dexa_data, check_food.labels, check_food.usda),
              'ai': (seed, check_food.angles, check_food.pieces, check_food.background),
-             'setup': (check_setup.guide,)}
+             'setup': (check_setup.guide,),
+             'trackers': (upgraded, superset, trackers, training, body_and_reports, dashboard_cards, check_food.plates)}
     for part in parts[sys.argv[2]] if len(sys.argv) > 2 else dict.fromkeys(sum((parts[p] for p in ('app', 'looks', 'glass', 'food', 'meals', 'data')), ())):
         try:
             part()
