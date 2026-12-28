@@ -94,7 +94,7 @@ fun highsAndLows(rates: List<Pair<String, Stretch>>): String? {
 
 /** How the last week or month went, against the one before. */
 @Composable
-fun ProgressScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, body: List<BodyEntry>, diary: List<DayFood>, me: Me, t: Targets, day: Day, live: Boolean, syncedAt: Long, openBody: () -> Unit, back: () -> Unit, go: (Place) -> Unit) {
+fun ProgressScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, body: List<BodyEntry>, diary: List<DayFood>, t: Targets, day: Day, live: Boolean, syncedAt: Long, w: World, back: () -> Unit) {
     val scope = rememberCoroutineScope()
     val today = LocalDate.now()
     val yesterday = today.minusDays(1)
@@ -113,16 +113,15 @@ fun ProgressScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, body
     val trained = remember(volumes, days) { (0 until days).count { today.minusDays(it.toLong()) in volumes } to (days until days * 2).count { today.minusDays(it.toLong()) in volumes } }
     val gains = remember(sets, days) { liftGains(sets, today, days) }
     val stats = remember(body, t, today) { BodyStats(body, t, today) }
-    val s = remember(sets, t, me) { strength(sets, t.bw, today, me.mapping, me.female) }
-    var standards by remember { mutableStateOf(false) }
     var weighing by remember { mutableStateOf(false) }
     val before = if (span == 0) "the week before" else "the month before"
 
     Page({
         TopBar("Progress", back, "Back to dashboard", root = true)
-        Segments(listOf("7 days", "30 days"), span, Modifier.padding(bottom = 10.dp), compact = true) { span = it }
+        SectionTabs(Section.OVERVIEW, w.open)
     }, Tab.PROGRESS, keyboard = false) {
         Column(Modifier.weight(1f).pageScroll().padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Segments(listOf("7 days", "30 days"), span, compact = true) { span = it }
             highsAndLows(listOf("calories" to kcal, "protein" to protein, "steps" to steps, "sleep" to sleep))?.let {
                 Column(Modifier.fillMaxWidth().card().padding(16.dp)) { Text(it, color = Ink, fontSize = 15.sp, lineHeight = 21.sp) }
             }
@@ -136,7 +135,7 @@ fun ProgressScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, body
                     Caption("Best estimated one-rep max, against the 90 days before")
                     if (gains.size > 3) Caption("And ${gains.size - 3} more")
                 } else Caption("No new bests in these days")
-                QuietButton("View All Records", Modifier.fillMaxWidth(), icon = Ico.Trophy) { go(Place.RECORDS) }
+                QuietButton("Strength & Records", Modifier.fillMaxWidth(), icon = Ico.Trophy) { w.open(Section.STRENGTH) }
             }
             TrendCard("Calories", Gold, kcal.now?.let { "%,.0f".format(it) }, "kcal a day", kcal.change?.let { compare(it, "%,.0f", before) }, good = null, empty = "No food logged in these days") {
                 Bars(kcal.bars, Gold, t.kcal.toDouble(), "Calories each day")
@@ -155,7 +154,7 @@ fun ProgressScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, body
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MainButton("Log Weight", Modifier.weight(1f)) { weighing = true }
-                QuietButton("Weight & Body Fat", Modifier.weight(1f), onClick = openBody)
+                QuietButton("Body Details", Modifier.weight(1f)) { w.open(Section.BODY) }
             }
             TrendCard("Steps", Teal, steps.now?.let { "%,.0f".format(it) }, "a day", steps.change?.let { compare(it, "%,.0f", before) }, good = (steps.change ?: 0.0) >= 0, empty = "No steps in these days") {
                 Bars(steps.bars, Teal, t.steps.toDouble(), "Steps each day")
@@ -165,17 +164,51 @@ fun ProgressScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, body
                 Bars(sleep.bars, Violet, t.sleepMin.toDouble(), "Sleep each night")
                 Caption("${hm(t.sleepMin)} or more on ${sleep.hit} of ${sleep.of} nights")
             }
-            Column(Modifier.fillMaxWidth().card().clickable(onClickLabel = "Strength Standards") { standards = true }.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) { Text("Strength Standards", Modifier.weight(1f), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold); Icon24(Ico.Right, null, Faint, 18.dp) }
-                Text(if (s.ranked) "${s.rank}, level ${s.level} of $topTier. ${s.basis}." else "No level yet. Log a core lift to get one.", color = Muted, fontSize = 13.sp)
-            }
-            GroupTitle("Look Closer")
-            Rows(*listOf(Place.MUSCLES, Place.CONSISTENCY, Place.LOAD, Place.OUTLOOK, Place.MEASURES, Place.PHOTOS, Place.REPORTS, Place.YEAR).map { p -> @Composable { SettingRow(p.title, detail = p.about) { go(p) } } }.toTypedArray())
             if (!live) Caption("Steps, sleep and calories are sample data until you connect Health Connect.")
         }
     }
-    if (standards) StandardsPanel(dao, sets, s, me) { standards = false }
     if (weighing) LogBodyPanel(raw, { weighing = false }) { scope.launch { dao.saveBody(listOf(it)) } }
+}
+
+/** The level, how each lift has gone up, and the latest records. */
+@Composable
+fun StrengthSection(w: World) {
+    val today = LocalDate.now()
+    val s = remember(w.sets, w.t, w.me) { strength(w.sets, w.t.bw, today, w.me.mapping, w.me.female) }
+    var standards by remember { mutableStateOf(false) }
+    Group {
+        CardHead("Strength Level", Pink)
+        Text(if (s.ranked) "${s.rank}, level ${s.level} of $topTier" else "No level yet", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        if (s.ranked) { Bar(s.within, Pink); s.way?.let { Caption(it) } } else Caption("It comes from bench, incline bench, squat, deadlift or RDL, pulldown or row, and overhead press.")
+        s.lifts.forEach { l -> Fact(l.core.label, "${tiers[l.level.coerceIn(0, topTier)]}, 1RM about ${fmt(tenth(l.raw))} lbs") }
+        QuietButton("Strength Standards", Modifier.fillMaxWidth(), icon = Ico.Trophy) { standards = true }
+    }
+    // The lifts done most lately come first
+    val lifts = remember(w.sets) { val from = "${today.minusDays(120)}"; w.sets.filter { it.done && !it.warmup && it.weight > 0 && it.reps > 0 }.groupBy { it.exercise }.filterValues { l -> l.map { it.date }.distinct().size > 1 }.toList().sortedByDescending { (_, l) -> l.count { it.date >= from } }.take(8) }
+    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
+    Group {
+        CardHead("Progression", Violet)
+        if (lifts.isEmpty()) Caption("Once an exercise has two days in the log, its line starts here.")
+        else {
+            val (name, l) = lifts.firstOrNull { it.first == chosen } ?: lifts.first()
+            Picker(lifts.map { plainName(it.first).ifEmpty { it.first } }, lifts.indexOfFirst { it.first == name }) { chosen = lifts[it].first }
+            val points = remember(l) { l.groupBy { it.date }.map { (d, x) -> Point(LocalDate.parse(d), x.maxOf { it.e1rm }) }.sortedBy { it.date } }
+            val change = points.last().value - points.first().value
+            Text("${signed(change, "lbs")} since ${dayTitle(points.first().date)}", color = if (change > 0) Green else Muted, fontSize = 14.sp)
+            androidx.compose.runtime.key(name) { TrendChart(points, Violet, "Estimated one-rep max") { "${fmt(tenth(it))} lbs" } }
+            Caption("Best estimated one-rep max of each day")
+        }
+    }
+    val gains = remember(w.sets) { liftGains(w.sets, today, 30) }
+    if (gains.isNotEmpty()) Group { CardHead("Up in 30 Days", Green); gains.take(6).forEach { g -> Fact(plainName(g.name).ifEmpty { g.name }, "+${fmt(tenth(g.gain))} lbs, now ${fmt(tenth(g.e1rm))}", Green) }; Caption("Against the 90 days before") }
+    val won = remember(w.sets) { recordHistory(w.sets).sortedWith(compareByDescending<SetEntry> { it.date }.thenByDescending { it.weight }).distinctBy { it.exercise to it.date } }
+    Group {
+        CardHead("Latest Records", Gold)
+        if (won.isEmpty()) Caption("The first day of an exercise sets the mark, so records start with the second.")
+        won.take(5).forEach { x -> Fact("${plainName(x.exercise).ifEmpty { x.exercise }}, ${dayTitle(LocalDate.parse(x.date))}", "${fmt(x.weight)} lbs × ${x.reps}") }
+        QuietButton("All Records", Modifier.fillMaxWidth(), icon = Ico.Trophy) { w.go(Place.RECORDS) }
+    }
+    if (standards) StandardsPanel(w.dao, w.sets, s, w.me) { standards = false }
 }
 
 /** "120 more than the week before", or that nothing changed. */

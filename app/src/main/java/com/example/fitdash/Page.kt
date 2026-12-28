@@ -178,7 +178,7 @@ fun OnPanel(content: @Composable () -> Unit) = CompositionLocalProvider(LocalInP
 
 /** The bar at the bottom, in every template but the signature one. There the buttons on the dashboard's cards lead everywhere. */
 enum class Tab(val label: String, val icon: Ico, val screen: String) {
-    HOME("Home", Ico.Home, "home"), FOOD("Food", Ico.Fork, "food"), WORKOUTS("Workouts", Ico.Dumbbell, "log"), PROGRESS("Progress", Ico.Trend, "progress"), COACH("Coach", Ico.Spark, "coach")
+    HOME("Home", Ico.Home, "home"), FOOD("Food", Ico.Fork, "food"), WORKOUTS("Workouts", Ico.Dumbbell, "log"), PROGRESS("Progress", Ico.Trend, "progress"), HEALTH("Health", Ico.Heart, "health")
 }
 
 /** Takes you to a screen. The flag is true when it's the one you're on already. */

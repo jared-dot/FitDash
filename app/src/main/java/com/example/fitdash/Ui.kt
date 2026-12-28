@@ -39,6 +39,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -192,7 +194,7 @@ private class VeilNode(private val source: InteractionSource, private val color:
 
 enum class Ico {
     Left, Right, Down, Up, Calendar, Plus, More, Trophy, Star, StarOutline, Comment, Clock, Info, Pencil, Check, Close, Drag,
-    Hourglass, Launch, Trash, Link, Refresh, Copy, Alert, Camera, Barcode, Torch, Person, Trend, Swap, Lock, Home, Fork, Dumbbell, Spark, Reorder, SelectAll, Pause, Play, Label, Search, Drop
+    Hourglass, Launch, Trash, Link, Refresh, Copy, Alert, Camera, Barcode, Torch, Person, Trend, Swap, Lock, Home, Fork, Dumbbell, Spark, Reorder, SelectAll, Pause, Play, Label, Search, Drop, Heart, Eye, Bolt, Smile, Dose
 }
 
 /** Small line icons drawn in code, on a 24 x 24 grid. */
@@ -230,6 +232,12 @@ fun Icon24(icon: Ico, label: String?, tint: Color = Ink, size: Dp = 24.dp, pen: 
             Ico.More -> for (y in listOf(5.5f, 12f, 18.5f)) drawCircle(tint, 1.8f * u, at(12f, y))
             Ico.Search -> { drawCircle(tint, 6f * u, at(10.5f, 10.5f), style = line); stroke(15f, 15f, 20f, 20f) }
             Ico.Drop -> drawPath(Path().apply { moveTo(12f * u, 3.5f * u); cubicTo(12f * u, 3.5f * u, 5.5f * u, 10.5f * u, 5.5f * u, 14.5f * u); cubicTo(5.5f * u, 18.5f * u, 8.5f * u, 20.5f * u, 12f * u, 20.5f * u); cubicTo(15.5f * u, 20.5f * u, 18.5f * u, 18.5f * u, 18.5f * u, 14.5f * u); cubicTo(18.5f * u, 10.5f * u, 12f * u, 3.5f * u, 12f * u, 3.5f * u); close() }, tint, style = line)
+            Ico.Heart -> drawPath(Path().apply { moveTo(12f * u, 20f * u); cubicTo(3.6f * u, 14.6f * u, 3.4f * u, 9.6f * u, 4.6f * u, 7.4f * u); cubicTo(6.3f * u, 4.3f * u, 10.6f * u, 4.5f * u, 12f * u, 8f * u)
+                cubicTo(13.4f * u, 4.5f * u, 17.7f * u, 4.3f * u, 19.4f * u, 7.4f * u); cubicTo(20.6f * u, 9.6f * u, 20.4f * u, 14.6f * u, 12f * u, 20f * u); close() }, tint, style = line)
+            Ico.Eye -> { drawPath(Path().apply { moveTo(3f * u, 12f * u); cubicTo(7f * u, 5.6f * u, 17f * u, 5.6f * u, 21f * u, 12f * u); cubicTo(17f * u, 18.4f * u, 7f * u, 18.4f * u, 3f * u, 12f * u); close() }, tint, style = line); drawCircle(tint, 2.6f * u, at(12f, 12f), style = line) }
+            Ico.Bolt -> stroke(13f, 3.5f, 6f, 13.5f, 11.5f, 13.5f, 10.5f, 20.5f, 18f, 10f, 12.5f, 10f, close = true)
+            Ico.Smile -> { drawCircle(tint, 8.5f * u, at(12f, 12f), style = line); drawCircle(tint, 1.1f * u, at(9f, 10f)); drawCircle(tint, 1.1f * u, at(15f, 10f)); drawPath(Path().apply { moveTo(8f * u, 14.2f * u); quadraticTo(12f * u, 17.8f * u, 16f * u, 14.2f * u) }, tint, style = line) }
+            Ico.Dose -> { rotate(-45f, at(12f, 12f)) { drawRoundRect(tint, at(3.5f, 7.8f), Size(17f * u, 8.4f * u), CornerRadius(4.2f * u), style = line) }; stroke(9.2f, 9.2f, 14.8f, 14.8f) }
             Ico.Pause -> { stroke(8.5f, 6f, 8.5f, 18f); stroke(15.5f, 6f, 15.5f, 18f) }
             Ico.Play -> stroke(8f, 5.5f, 18.5f, 12f, 8f, 18.5f, close = true)
             Ico.Reorder -> { stroke(12f, 4f, 12f, 20f); stroke(7.5f, 8.5f, 12f, 4f, 16.5f, 8.5f); stroke(7.5f, 15.5f, 12f, 20f, 16.5f, 15.5f) }

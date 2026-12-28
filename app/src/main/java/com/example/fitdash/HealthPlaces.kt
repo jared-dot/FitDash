@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +34,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
@@ -178,6 +180,45 @@ private fun ComparePanel(photos: List<ProgressPhoto>, close: () -> Unit) {
     }
 }
 
+// ---- On the Body page ----
+
+/** The measurements that have been taken, each with what changed since the first. */
+@Composable
+fun MeasureTiles(w: World) {
+    val context = LocalContext.current
+    val track = rememberTrack()
+    val all by remember { track.measures() }.collectAsState(emptyList())
+    val by = remember(all) { all.groupBy { it.name }.toList().sortedBy { (n, _) -> bodyParts.indexOf(n).let { if (it < 0) 99 else it } } }
+    val cm = metricTape(context)
+    fun text(inches: Double) = if (cm) "${fmt(tenth(inches * CM))} cm" else "${fmt(tenth(inches))} in"
+    Group {
+        Row(Modifier.clip(SmallShape).tap { w.go(Place.MEASURES) }, verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { CardHead("Measurements", Blue) }; Icon24(Ico.Right, "Open Measurements", Faint, 17.dp) }
+        if (by.isEmpty()) Caption("A tape measure often shows progress before the scale does.")
+        by.take(6).chunked(3).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            row.forEach { (name, l) -> val change = l.last().value - l.first().value
+                Column(Modifier.weight(1f).clip(SmallShape).background(Well).padding(10.dp)) { Text(name, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(text(l.last().value), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1); if (l.size > 1) Text((if (change >= 0) "+" else "−") + text(abs(change)), color = Muted, fontSize = 12.sp, maxLines = 1) } }
+            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+        } }
+        QuietButton("Add a Measurement", Modifier.fillMaxWidth(), icon = Ico.Plus) { w.go(Place.MEASURES) }
+    }
+}
+
+/** The first and the latest photo of the same pose, next to each other. */
+@Composable
+fun PhotoPair(w: World) {
+    val track = rememberTrack()
+    val all by remember { track.photos() }.collectAsState(emptyList())
+    val pair = remember(all) { all.groupBy { it.pose }.values.filter { l -> l.first().date != l.last().date }.maxByOrNull { it.size }?.let { it.first() to it.last() } }
+    Group {
+        Row(Modifier.clip(SmallShape).tap { w.go(Place.PHOTOS) }, verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { CardHead("Progress Photos", Pink) }; Icon24(Ico.Right, "Open Progress Photos", Faint, 17.dp) }
+        if (pair != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { listOf(pair.first, pair.second).forEach { p -> Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(0.75f).clip(SmallShape).background(Well).semantics { contentDescription = "${p.pose} photo, ${dayTitle(LocalDate.parse(p.date))}" }) { rememberPhoto(p, 500)?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
+            Caption(dayTitle(LocalDate.parse(p.date)) + (p.weight?.let { ", ${fmt(tenth(it))} lbs" } ?: "")) } } }
+        else Caption(if (all.isEmpty()) "Private, on this phone only. Two photos of the same pose show up here side by side." else "Take another one of the same pose on a later day to compare.")
+        QuietButton(if (all.isEmpty()) "Take the First Photo" else "Photos & Compare", Modifier.fillMaxWidth(), icon = Ico.Camera) { w.go(Place.PHOTOS) }
+    }
+}
+
 // ---- Weight outlook ----
 
 @Composable
@@ -198,8 +239,7 @@ fun OutlookPlace(w: World) {
                 val pace = o.perWeek * want
                 if (abs(g - o.now) >= 1) Text(when { pace < 0.1 -> "The trend isn't moving toward your goal right now."; pace < w.t.paceLow -> "Slower than your own band of ${fmt(w.t.paceLow)} to ${fmt(w.t.paceHigh)} lbs a week."; pace <= w.t.paceHigh -> "Right in your band of ${fmt(w.t.paceLow)} to ${fmt(w.t.paceHigh)} lbs a week."; else -> "Faster than your band of ${fmt(w.t.paceLow)} to ${fmt(w.t.paceHigh)} lbs a week." }, color = if (pace in w.t.paceLow..w.t.paceHigh) Green else Gold, fontSize = 14.sp)
             } ?: Caption("Set a goal weight to see when you'd get there.")
-            TrendChart(o.trend, Blue, "Weight trend", w.t.goalWeight) { "${fmt(tenth(it))} lbs" }
-            Caption("The line smooths out single days, which swing with water, salt and food. Dates assume the last four weeks simply go on, which they rarely do exactly.")
+            Caption("The trend smooths out single days, which swing with water, salt and food. Dates assume the last four weeks simply go on, which they rarely do exactly.")
         }
     }
     o?.plateau?.let { days ->
@@ -224,7 +264,6 @@ fun OutlookPlace(w: World) {
             Caption("${(goalProgress(b.fats.first().value, now.value, goal) * 100).roundToInt()}% of the way from ${fmt(tenth(b.fats.first().value))}%")
             b.weight?.let { x -> weightAtFat(x.value, now.value, goal)?.let { Fact("Weight at that body fat, estimated", "${fmt(tenth(it))} lbs"); Caption("If you keep all of your lean mass. Scales can be several points off, so treat this as a rough idea.") } }
         }
-        TrendChart(b.fats, Violet, "Body fat", goal) { "${fmt(tenth(it))}%" }
         QuietButton("Change Goals", Modifier.fillMaxWidth(), icon = Ico.Pencil) { w.settings(SettingsPage.WEIGHT) }
     }
 }
@@ -299,17 +338,47 @@ private val vitals = listOf(
     Vital(TrackKind.SPO2, "Blood Oxygen", "%", true, "Wrist sensors are easily off by a few points. If you feel short of breath, get medical help whatever it says.", null),
     Vital(TrackKind.BREATHING, "Breathing Rate", "a minute", true, "Usually steady from night to night.", null))
 
+/** One thing that speaks for or against a hard day, next to what's usual for you. */
 @Composable
-fun RecoveryPlace(w: World) {
-    val context = LocalContext.current
+private fun Sign(title: String, value: String, usual: String, good: Boolean?) = Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Icon24(when (good) { true -> Ico.Check; false -> Ico.Alert; null -> Ico.Info }, when (good) { true -> "Good"; false -> "Worth a look"; null -> "As usual" }, when (good) { true -> Green; false -> Orange; null -> Muted }, 18.dp)
+    Column(Modifier.weight(1f)) { Text(title, color = Ink, fontSize = 15.sp); if (usual.isNotEmpty()) Caption(usual) }
+    Text(value, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+}
+
+/** How rested you are, from everything there is: last night, training, how you feel, and what a watch or ring measured. */
+@Composable
+fun RecoverySection(w: World) {
     val today = LocalDate.now()
     val track = rememberTrack()
     val daily by remember { track.daily() }.collectAsState(emptyList())
     val rows = remember(daily) { daily.groupBy { it.kind } }
+    val (load, advice, _) = rememberLoad(w)
+    Group {
+        CardHead("Today", Pink)
+        val slept = w.day.sleepMin; val goal = w.t.sleepMin
+        Sign("Sleep", if (slept > 0) hm(slept) else "–", if (slept > 0) "Goal ${hm(goal)}" else "Nothing recorded last night", if (slept <= 0) null else if (slept >= goal * 0.9) true else if (slept < goal * 0.75) false else null)
+        listOf(vitals[0], vitals[1]).forEach { v -> rows[v.kind]?.let { l -> baseline(l.map { Point(LocalDate.parse(it.date), it.value) }, today)?.let { b ->
+            val off = b.off
+            Sign(v.title, "${Math.round(b.latest.value)} ${v.unit}", b.usual?.let { "Usually ${Math.round(it)} ${v.unit}" } ?: "Your baseline is still being learned", if (off == null || abs(off) < 1) (if (b.usual == null) null else true) else (off > 0) == (v.upIsGood == true)) } } }
+        val ratio = load.last().ratio
+        Sign("Training Load", ratio?.let { "${(it * 100).roundToInt()}%" } ?: "–", loadWords(ratio), if (ratio == null) null else if (ratio > 1.5) false else if (ratio in 0.7..1.3) true else null)
+        rows[CheckIn.SORENESS.key]?.lastOrNull()?.takeIf { it.date == "$today" }?.let { x -> val n = x.value.roundToInt(); Sign("Soreness", "$n of 5", "From your check-in", if (n >= 4) false else if (n <= 2) true else null) }
+        if (advice.worthIt) Text("Several signs point to an easier week: ${advice.signs.joinToString(". ") { it.replaceFirstChar { c -> c.lowercase() } }}.", color = Orange, fontSize = 14.sp, lineHeight = 20.sp)
+        Caption("Each one by itself, without a made-up score. None of this is a diagnosis.")
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { QuietButton("Check In", Modifier.weight(1f), icon = Ico.Smile) { w.go(Place.CHECKIN) }; QuietButton("Training Load", Modifier.weight(1f)) { w.go(Place.LOAD) } }
+    }
+    RecoveryPlace(w, rows)
+}
+
+@Composable
+private fun RecoveryPlace(w: World, rows: Map<String, List<DailyMetric>>) {
+    val context = LocalContext.current
+    val today = LocalDate.now()
     val shown = vitals.filter { rows[it.kind].orEmpty().isNotEmpty() }
     val ask = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { w.changed() }
     if (shown.isEmpty()) Group {
-        Text("Nothing recorded yet", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Text("No readings from a watch or ring yet", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         Text("These need a watch, band or ring that measures them and shares them with Health Connect or Google Health. FitDash keeps every day it sees, so your baseline grows from now on.", color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
     }
     if (Health.available(context)) QuietButton("Allow Recovery Readings", Modifier.fillMaxWidth(), icon = Ico.Link) { ask.launch(Health.recoveryPermissions) }
@@ -348,63 +417,179 @@ private fun FromHealthConnect(what: String, permission: String, bring: suspend (
     if (Health.available(context)) QuietButton("Import from Health Connect", Modifier.fillMaxWidth(), icon = Ico.Link) { scope.launch { if (permission in attempt { Health.granted(context) }.getOrDefault(emptySet())) run() else ask.launch(setOf(permission)) } }
 }
 
+/** Where a reading came from. What you typed in and what an app shared never look the same. */
+private fun originOf(r: Tracked) = if (r.name.isBlank()) "Typed in" else "Imported from ${r.name}"
+
+@Composable
+private fun PressurePanel(close: () -> Unit) {
+    val track = rememberTrack()
+    var sys by remember { mutableStateOf("") }; var dia by remember { mutableStateOf("") }; var pulse by remember { mutableStateOf("") }; var note by remember { mutableStateOf("") }
+    var date by remember { mutableStateOf(LocalDate.now()) }; var at by remember { mutableStateOf<Int?>(null) }; var timing by remember { mutableStateOf(false) }
+    val s = number(sys)?.takeIf { it in 60.0..260.0 }; val d = number(dia)?.takeIf { it in 30.0..180.0 }
+    if (timing) { TimePanel("Time", at ?: java.time.LocalTime.now().let { it.hour * 60 + it.minute }, false, { timing = false }) { timing = false; at = it }; return }
+    Panel("Blood Pressure", close, listOf("Cancel" to close, "Save" to if (s == null || d == null || s <= d) null else ({
+        val moment = at?.let { date.atStartOfDay().plusMinutes(it.toLong()).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() } ?: momentOn(date)
+        val row = Tracked(kind = TrackKind.PRESSURE, date = "$date", at = moment, value = s, second = d, third = number(pulse)?.takeIf { it in 25.0..250.0 }, note = note.trim())
+        keep { track.add(row) }; close()
+    }))) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Entry(sys, { sys = it }, "Systolic", Modifier.weight(1f), KeyboardType.Number); Entry(dia, { dia = it }, "Diastolic", Modifier.weight(1f), KeyboardType.Number); Entry(pulse, { pulse = it }, "Pulse", Modifier.weight(1f), KeyboardType.Number) }
+        if (s != null && d != null && s <= d) Text("Systolic is the higher number.", color = Orange, fontSize = 13.sp)
+        DayBar(date) { date = it; at = null }
+        TimeRow("Time", at, if (date == LocalDate.now()) "Now" else "Noon") { timing = true }
+        Entry(note, { note = it.take(120) }, "Note, optional")
+    }
+}
+
+/** The latest reading and how it has gone, for Vitals and for its own page. */
+@Composable
+private fun PressureCard(all: List<Tracked>, more: (() -> Unit)?) {
+    var adding by remember { mutableStateOf(false) }
+    var line by rememberSaveable { mutableIntStateOf(0) }
+    Group {
+        CardHead("Blood Pressure", Pink)
+        val last = all.lastOrNull()
+        if (last == null) Caption("No readings yet. Type them in, or bring them over from a cuff that shares with Health Connect.")
+        else {
+            Big("${last.value.roundToInt()}/${last.second?.roundToInt()}", "mmHg" + (last.third?.let { ", pulse ${it.roundToInt()}" } ?: ""))
+            Caption("${dayTitle(LocalDate.parse(last.date))}, ${clockOf(last.at)}. ${originOf(last)}")
+            Segments(listOf("Systolic", "Diastolic"), line, compact = true) { line = it }
+            val points = remember(all, line) { all.groupBy { it.date }.mapNotNull { (day, l) -> l.mapNotNull { if (line == 0) it.value else it.second }.takeIf { it.isNotEmpty() }?.let { Point(LocalDate.parse(day), it.average()) } } }
+            key(line) { TrendChart(points, if (line == 0) Pink else Blue, if (line == 0) "Systolic" else "Diastolic") { "${it.roundToInt()} mmHg" } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { MainButton("Add Reading", Modifier.weight(1f)) { adding = true }; if (more != null && all.isNotEmpty()) QuietButton("History", Modifier.weight(1f), onClick = more) }
+        FromHealthConnect("Blood pressure", HealthExtras.pressurePermission) { HealthExtras.importPressure(it) }
+    }
+    if (adding) PressurePanel { adding = false }
+}
+
 @Composable
 fun PressurePlace() {
     val track = rememberTrack()
     val all by remember { track.of(TrackKind.PRESSURE) }.collectAsState(emptyList())
-    var sys by remember { mutableStateOf("") }; var dia by remember { mutableStateOf("") }; var pulse by remember { mutableStateOf("") }; var note by remember { mutableStateOf("") }
-    var date by remember { mutableStateOf(LocalDate.now()) }; var at by remember { mutableStateOf<Int?>(null) }; var timing by remember { mutableStateOf(false) }
-    val s = number(sys)?.takeIf { it in 60.0..260.0 }; val d = number(dia)?.takeIf { it in 30.0..180.0 }
-    Group {
-        DayBar(date) { date = it; at = null }
-        TimeRow("Time", at, if (date == LocalDate.now()) "Now" else "Noon") { timing = true }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Entry(sys, { sys = it }, "Systolic", Modifier.weight(1f), KeyboardType.Number); Entry(dia, { dia = it }, "Diastolic", Modifier.weight(1f), KeyboardType.Number); Entry(pulse, { pulse = it }, "Pulse", Modifier.weight(1f), KeyboardType.Number) }
-        Entry(note, { note = it.take(120) }, "Note, optional")
-        if (s != null && d != null && s <= d) Text("Systolic is the higher number.", color = Orange, fontSize = 13.sp)
-        MainButton("Save Reading", Modifier.fillMaxWidth(), enabled = s != null && d != null && s > d) {
-            val moment = at?.let { date.atStartOfDay().plusMinutes(it.toLong()).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() } ?: momentOn(date)
-            val row = Tracked(kind = TrackKind.PRESSURE, date = "$date", at = moment, value = s!!, second = d, third = number(pulse)?.takeIf { it in 25.0..250.0 }, note = note.trim())
-            keep { track.add(row) }; sys = ""; dia = ""; pulse = ""; note = ""; at = null
-        }
-        FromHealthConnect("Blood pressure", HealthExtras.pressurePermission) { HealthExtras.importPressure(it) }
-    }
-    if (all.isNotEmpty()) {
-        fun days(value: (Tracked) -> Double?) = all.groupBy { it.date }.mapNotNull { (day, l) -> l.mapNotNull(value).takeIf { it.isNotEmpty() }?.let { Point(LocalDate.parse(day), it.average()) } }
-        Group { CardHead("Systolic", Pink); TrendChart(days { it.value }, Pink, "Systolic") { "${it.roundToInt()} mmHg" } }
-        Group { CardHead("Diastolic", Blue); TrendChart(days { it.second }, Blue, "Diastolic") { "${it.roundToInt()} mmHg" } }
-        Group { CardHead("History"); all.asReversed().take(60).forEach { r -> LogRow("${r.value.roundToInt()}/${r.second?.roundToInt()} mmHg", listOfNotNull("${dayTitle(LocalDate.parse(r.date))}, ${clockOf(r.at)}", r.third?.let { "pulse ${it.roundToInt()}" }, r.name.ifBlank { null }, r.note.ifBlank { null }).joinToString(", ")) { keep { track.delete(r) } } } }
-    }
+    PressureCard(all, null)
+    if (all.isNotEmpty()) Group { CardHead("History"); all.asReversed().take(60).forEach { r -> LogRow("${r.value.roundToInt()}/${r.second?.roundToInt()} mmHg", listOfNotNull("${dayTitle(LocalDate.parse(r.date))}, ${clockOf(r.at)}", r.third?.let { "pulse ${it.roundToInt()}" }, originOf(r), r.note.ifBlank { null }).joinToString(", ")) { keep { track.delete(r) } } } }
     Caption("FitDash doesn't rate your readings. Show them to your doctor. Above 180/120 with chest pain, shortness of breath, weakness or trouble seeing or speaking is an emergency: call emergency services.")
-    if (timing) TimePanel("Time", at ?: java.time.LocalTime.now().let { it.hour * 60 + it.minute }, false, { timing = false }) { timing = false; at = it }
 }
 
 private const val MMOL = 18.0182
 fun mmol(c: Context) = prefs(c).getString("glucose_unit", "mg") == "mmol"
+
+private val glucoseKinds = listOf("Fasting", "After a meal", "Other")
+private fun glucoseText(c: Context, mg: Double) = if (mmol(c)) "${fmt(tenth(mg / MMOL))} mmol/L" else "${mg.roundToInt()} mg/dL"
+
+@Composable
+private fun GlucosePanel(close: () -> Unit) {
+    val context = LocalContext.current
+    val track = rememberTrack()
+    var mmol by remember { mutableStateOf(mmol(context)) }
+    var value by remember { mutableStateOf("") }; var meal by remember { mutableIntStateOf(0) }; var note by remember { mutableStateOf("") }; var date by remember { mutableStateOf(LocalDate.now()) }
+    val mg = number(value)?.let { if (mmol) it * MMOL else it }?.takeIf { it in 20.0..700.0 }
+    Panel("Blood Glucose", close, listOf("Cancel" to close, "Save" to if (mg == null) null else ({ val row = Tracked(kind = TrackKind.GLUCOSE, date = "$date", at = momentOn(date), value = mg, second = if (meal < 2) meal.toDouble() else null, note = note.trim()); keep { track.add(row) }; close() }))) {
+        Segments(listOf("mg/dL", "mmol/L"), if (mmol) 1 else 0, compact = true) { mmol = it == 1; prefs(context).edit().putString("glucose_unit", if (mmol) "mmol" else "mg").apply() }
+        Entry(value, { value = it }, "Glucose (${if (mmol) "mmol/L" else "mg/dL"})", keyboard = KeyboardType.Decimal)
+        Segments(glucoseKinds, meal, compact = true) { meal = it }
+        DayBar(date) { date = it }
+        Entry(note, { note = it.take(120) }, "Note, optional")
+    }
+}
+
+@Composable
+private fun GlucoseCard(all: List<Tracked>, more: (() -> Unit)?) {
+    val context = LocalContext.current
+    var adding by remember { mutableStateOf(false) }
+    var kind by rememberSaveable { mutableIntStateOf(0) }
+    Group {
+        CardHead("Blood Glucose", Gold)
+        val last = all.lastOrNull()
+        if (last == null) Caption("No readings yet. A sensor works here if its own app shares readings with Health Connect. FitDash doesn't connect to any sensor directly.")
+        else {
+            Big(glucoseText(context, last.value), glucoseKinds[last.second?.roundToInt()?.coerceIn(0, 1) ?: 2].lowercase())
+            Caption("${dayTitle(LocalDate.parse(last.date))}, ${clockOf(last.at)}. ${originOf(last)}")
+            Segments(glucoseKinds, kind, compact = true) { kind = it }
+            val l = all.filter { it.second == listOf(0.0, 1.0, null)[kind] }
+            l.filter { it.date > "${LocalDate.now().minusDays(30)}" }.map { it.value }.takeIf { it.isNotEmpty() }?.let { Fact("Average, last 30 days", glucoseText(context, it.average())) }
+            key(kind) { TrendChart(l.groupBy { it.date }.map { (d, x) -> Point(LocalDate.parse(d), x.map { it.value }.average()) }, Gold, "Glucose, ${glucoseKinds[kind].lowercase()}") { glucoseText(context, it) } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { MainButton("Add Glucose", Modifier.weight(1f)) { adding = true }; if (more != null && all.isNotEmpty()) QuietButton("History", Modifier.weight(1f), onClick = more) }
+        FromHealthConnect("Blood glucose", HealthExtras.glucosePermission) { HealthExtras.importGlucose(it) }
+    }
+    if (adding) GlucosePanel { adding = false }
+}
 
 @Composable
 fun GlucosePlace() {
     val context = LocalContext.current
     val track = rememberTrack()
     val all by remember { track.of(TrackKind.GLUCOSE) }.collectAsState(emptyList())
-    var mmol by remember { mutableStateOf(mmol(context)) }
-    var value by remember { mutableStateOf("") }; var meal by remember { mutableIntStateOf(0) }; var note by remember { mutableStateOf("") }; var date by remember { mutableStateOf(LocalDate.now()) }
-    val mg = number(value)?.let { if (mmol) it * MMOL else it }?.takeIf { it in 20.0..700.0 }
-    fun text(x: Double) = if (mmol) "${fmt(tenth(x / MMOL))} mmol/L" else "${x.roundToInt()} mg/dL"
-    val kinds = listOf("Fasting", "After a meal", "Other")
-    Group {
-        Segments(listOf("mg/dL", "mmol/L"), if (mmol) 1 else 0, compact = true) { mmol = it == 1; prefs(context).edit().putString("glucose_unit", if (mmol) "mmol" else "mg").apply() }
-        DayBar(date) { date = it }
-        Entry(value, { value = it }, "Glucose (${if (mmol) "mmol/L" else "mg/dL"})", keyboard = KeyboardType.Decimal)
-        Segments(kinds, meal, compact = true) { meal = it }
-        Entry(note, { note = it.take(120) }, "Note, optional")
-        MainButton("Save Reading", Modifier.fillMaxWidth(), enabled = mg != null) { val row = Tracked(kind = TrackKind.GLUCOSE, date = "$date", at = momentOn(date), value = mg!!, second = if (meal < 2) meal.toDouble() else null, note = note.trim()); keep { track.add(row) }; value = ""; note = "" }
-        FromHealthConnect("Blood glucose", HealthExtras.glucosePermission) { HealthExtras.importGlucose(it) }
-        Caption("A glucose sensor works here if its own app shares readings with Health Connect. FitDash doesn't connect to any sensor directly.")
-    }
-    listOf(0.0 to "Fasting", 1.0 to "After Meals", null to "Other").forEach { (k, title) ->
-        val l = all.filter { it.second == k }
-        if (l.isNotEmpty()) Group { CardHead(title, if (k == 0.0) Blue else if (k == 1.0) Gold else Teal); Fact("Average, last 30 days", l.filter { it.date > "${LocalDate.now().minusDays(30)}" }.map { it.value }.takeIf { it.isNotEmpty() }?.average()?.let { text(it) } ?: "–"); TrendChart(l.groupBy { it.date }.map { (d, x) -> Point(LocalDate.parse(d), x.map { it.value }.average()) }, if (k == 0.0) Blue else Gold, title) { text(it) } }
-    }
-    if (all.isNotEmpty()) Group { CardHead("History"); all.asReversed().take(60).forEach { r -> LogRow(text(r.value), listOf(kinds[r.second?.roundToInt() ?: 2], "${dayTitle(LocalDate.parse(r.date))}, ${clockOf(r.at)}", r.name, r.note).filter { it.isNotBlank() }.joinToString(", ")) { keep { track.delete(r) } } } }
+    GlucoseCard(all, null)
+    if (all.isNotEmpty()) Group { CardHead("History"); all.asReversed().take(60).forEach { r -> LogRow(glucoseText(context, r.value), listOf(glucoseKinds[r.second?.roundToInt()?.coerceIn(0, 1) ?: 2], "${dayTitle(LocalDate.parse(r.date))}, ${clockOf(r.at)}", originOf(r), r.note).filter { it.isNotBlank() }.joinToString(", ")) { keep { track.delete(r) } } } }
     Caption("FitDash doesn't rate readings or suggest doses. Follow the targets and the plan your care team gave you.")
+}
+
+// ---- Vitals and wellness, two parts of the Health tab ----
+
+@Composable
+fun VitalsSection(w: World) {
+    val today = LocalDate.now()
+    val track = rememberTrack()
+    val pressure by remember { track.of(TrackKind.PRESSURE) }.collectAsState(emptyList())
+    val glucose by remember { track.of(TrackKind.GLUCOSE) }.collectAsState(emptyList())
+    val daily by remember { track.daily() }.collectAsState(emptyList())
+    PressureCard(pressure) { w.go(Place.PRESSURE) }
+    GlucoseCard(glucose) { w.go(Place.GLUCOSE) }
+    val latest = remember(daily) { vitals.mapNotNull { v -> daily.lastOrNull { it.kind == v.kind }?.let { v to it } } }
+    if (latest.isNotEmpty()) Group {
+        CardHead("From Your Devices", Violet)
+        latest.forEach { (v, x) -> Fact(v.title, "${fmt(if (v.digits) tenth(x.value) else Math.round(x.value).toDouble())} ${v.unit}"); Caption("${dayTitle(LocalDate.parse(x.date))}, ${x.source.ifEmpty { "typed in" }}") }
+        QuietButton("Trends in Recovery", Modifier.fillMaxWidth()) { w.open(Section.RECOVERY) }
+    }
+    Caption("FitDash doesn't rate these readings, and a reading that arrives from two apps is kept once. Above 180/120 with chest pain, shortness of breath, weakness or trouble seeing or speaking is an emergency: call emergency services.")
+}
+
+/** Today's side of everything you do for yourself: how you feel, doses, a fast and what you drank. */
+@Composable
+fun WellnessSection(w: World) {
+    val context = LocalContext.current
+    val today = LocalDate.now()
+    val iso = "$today"
+    val track = rememberTrack()
+    val every by remember { track.daily() }.collectAsState(emptyList())
+    val mine = remember(every, iso) { every.filter { it.date == iso }.associateBy { it.kind } }
+    var more by rememberSaveable { mutableStateOf(false) }
+    val answers = CheckIn.entries.count { mine[it.key] != null }
+    Group {
+        CardHead("How Are You Today?", Violet)
+        MoodRow(today, mine[TrackKind.MOOD]?.value?.roundToInt())
+        if (more || answers > 0) CheckIn.entries.forEach { q -> Five(q.label, mine[q.key]?.value?.roundToInt(), q.low, q.high, Teal) { v -> keep { answer(track, today, q.key, v) } } }
+        else QuietButton("Add Energy, Stress and More", Modifier.fillMaxWidth(), icon = Ico.Plus) { more = true }
+        val moodsBy = remember(every) { every.filter { it.kind == TrackKind.MOOD }.associate { LocalDate.parse(it.date) to it.value } }
+        if (moodsBy.size > 1) { Rule(); Caption("The last two weeks"); Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { (13L downTo 0L).forEach { d -> val x = moodsBy[today.minusDays(d)]; Box(Modifier.weight(1f).height(22.dp).clip(SmallShape).background(x?.let { fillOf(moodColors[it.roundToInt().coerceIn(1, 5) - 1]) } ?: Well)) } } }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { QuietButton("Mood History", Modifier.weight(1f)) { w.go(Place.MOOD) }; QuietButton("Check-in Trends", Modifier.weight(1f)) { w.go(Place.CHECKIN) } }
+    }
+    val meds by remember { track.meds() }.collectAsState(emptyList())
+    val doses by remember(iso) { track.since(TrackKind.MED, iso) }.collectAsState(emptyList())
+    Group {
+        CardHead("Medication & Supplements", Blue)
+        val active = meds.filter { it.active }
+        if (active.isEmpty()) Caption("Keep track of doses, and get reminded at their times.")
+        active.forEachIndexed { i, m -> if (i > 0) Rule(); Text(m.name + if (m.dose.isBlank()) "" else ", ${m.dose}", color = Ink, fontSize = 15.sp); DoseRows(m, iso, doses.filter { it.date == iso }) }
+        QuietButton(if (active.isEmpty()) "Add the First One" else "Schedules & History", Modifier.fillMaxWidth(), icon = if (active.isEmpty()) Ico.Plus else null) { w.go(Place.MEDS) }
+    }
+    val fasts by remember { track.fasts() }.collectAsState(emptyList())
+    val going = fasts.lastOrNull { it.end == null }
+    val minute = rememberMinute()
+    Group {
+        CardHead("Fasting", Gold)
+        if (going == null) {
+            Text(fasts.lastOrNull { it.end != null }?.let { "Your last fast was ${hm(it.minutes!!)}, ${dayTitle(timeOf(it.start).toLocalDate()).lowercase()}." } ?: "Not fasting", color = Ink, fontSize = 15.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { MainButton("Start ${planName(planned(context))}", Modifier.weight(1f)) { keep { startFast(context) } }; QuietButton("Plans & History", Modifier.weight(1f)) { w.go(Place.FASTING) } }
+        } else {
+            val gone = remember(minute, going) { ((System.currentTimeMillis() - going.start) / 60_000).toInt().coerceAtLeast(0) }
+            Big(hm(abs(going.goal - gone)), if (gone < going.goal) "to go" else "past your goal", if (gone < going.goal) Ink else Green)
+            Bar((gone / going.goal.toFloat()).coerceAtMost(1f), if (gone < going.goal) Gold else Green)
+            Caption("Since ${clockOf(going.start)}, until ${clockOf(going.start + going.goal * 60_000L)}")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { MainButton("End Fast", Modifier.weight(1f)) { keep { endFast(context) } }; QuietButton("Details", Modifier.weight(1f)) { w.go(Place.FASTING) } }
+        }
+    }
+    DrinksCard(today, w)
 }

@@ -52,7 +52,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Where the dashboard can take you. */
-class Go(val log: () -> Unit, val body: () -> Unit, val settings: (SettingsPage) -> Unit, val food: () -> Unit, val progress: () -> Unit)
+class Go(val log: () -> Unit, val body: () -> Unit, val settings: (SettingsPage) -> Unit, val food: () -> Unit, val coach: () -> Unit)
 
 /** `at` is the time of the last successful read, or 0. `trouble` says why the latest one failed, or is null. */
 class Sync(val live: Boolean, val busy: Boolean, val at: Long, val trouble: String?, val now: () -> Unit)
@@ -65,10 +65,10 @@ fun ago(then: Long, now: Long): String {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<BodyEntry>, me: Me, bodySync: BodySync?, d: Day, t: Targets, status: Pair<String, Color>,
-    cardio: Boolean, desk: CoachDesk, sync: Sync, changed: () -> Unit, jump: Int?, landed: () -> Unit, go: Go, w: World, openHub: () -> Unit) {
+    cardio: Boolean, desk: CoachDesk, sync: Sync, changed: () -> Unit, jump: Int?, landed: () -> Unit, go: Go, w: World) {
     val context = LocalContext.current
     val today = LocalDate.now()
-    // With a bar at the bottom, the coach has a tab of its own, and what only leads to other apps is left out
+    // With a bar at the bottom, the other tabs are on it. Without one, they're at the end of this page.
     val barred = !Look.now.signature
     val s = remember(sets, t, today, me) { strength(sets, t.bw, today, me.mapping, me.female) }
     var standards by remember { mutableStateOf(false) }
@@ -119,16 +119,19 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             Column(Modifier.weight(1f)) {
                 Text(headline(name, minute / 60), color = Ink, fontSize = if (Look.now.signature) 25.sp else 30.sp, lineHeight = if (Look.now.signature) TextUnit.Unspecified else 36.sp, fontFamily = TitleFont, fontWeight = Heavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(status.first, color = status.second, fontSize = 16.sp)
-                // Reading `minute` keeps "3 min ago" current. A sync that failed has its own banner below.
-                if (sync.live) Text(when {
-                    sync.busy -> "Syncing…"
-                    sync.at == 0L -> "Not synced yet"
-                    else -> minute.let { "Synced ${ago(sync.at, System.currentTimeMillis())}" }
-                }, color = Muted, fontSize = 13.sp)
+                // Reading `minute` keeps "3 min ago" current. A sync that failed has its own banner below. A tap reads again, as pulling down does.
+                if (sync.live) Row(Modifier.clip(SmallShape).clickable(enabled = !sync.busy, onClickLabel = "Sync now", role = Role.Button, onClick = sync.now).semantics { contentDescription = "Sync now" }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(when {
+                        sync.busy -> "Syncing…"
+                        sync.at == 0L -> "Not synced yet"
+                        else -> minute.let { "Synced ${ago(sync.at, System.currentTimeMillis())}" }
+                    }, color = Muted, fontSize = 13.sp)
+                    Icon24(Ico.Refresh, null, if (sync.busy) Faint else Muted, 13.dp)
+                }
             }
-            LoneBtn(Ico.Plus, "Quick actions", Ink) { quick = true }
+            LoneBtn(Ico.Search, "Search everything", Ink) { w.go(Place.SEARCH) }
             Spacer(Modifier.width(6.dp))
-            if (sync.live) LoneBtn(Ico.Refresh, "Sync now", if (sync.busy) Faint else Ink) { if (!sync.busy) sync.now() }
+            LoneBtn(Ico.Plus, "Quick actions", Ink) { quick = true }
             Spacer(Modifier.width(6.dp))
             OnLight {
                 Avatar(name, 52.dp, Modifier.semantics { contentDescription = "Settings" }.clip(CircleShape).clickable { go.settings(SettingsPage.MAIN) }) }
@@ -139,17 +142,17 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             DashCard.SLEEP to Glance("Sleep", if (d.sleepMin > 0) hm(d.sleepMin) else "–", d.sleepMin / t.sleepMin.toFloat(), Violet, Glyph.Eye, sleepFlag(d, t)),
             DashCard.NUTRITION to Glance("Nutrition", "%,d".format(d.kcal), d.kcal / t.kcal.toFloat(), Gold, Glyph.Flame, nutritionFlag(d, t, minute)),
             DashCard.WEIGHT to Glance("Weight", b.weight?.let { "%.1f".format(it.value) } ?: "–", b.progress, Blue, Glyph.Scale, weightFlag(b, t.goalWeight)))
-        AtAGlance(cards.map { card -> glances[card] ?: glanceOf(card, extra, d, t, context).let { (value, share) -> Glance(if (card == DashCard.NUTRIENTS) "Micros" else card.title, value, share,
+        AtAGlance((cards - DashCard.TODAY).map { card -> glances[card] ?: glanceOf(card, extra, d, t, context).let { (value, share) -> Glance(if (card == DashCard.NUTRIENTS) "Micros" else card.title, value, share,
             when (card) { DashCard.WATER -> Blue; DashCard.MACROS -> Pink; DashCard.HABITS -> Teal; DashCard.RECOVERY -> Violet; else -> Gold }, when (card) { DashCard.WATER -> Glyph.Drop; DashCard.MACROS -> Glyph.Bolt; DashCard.RECOVERY -> Glyph.Heart; DashCard.FASTING -> Glyph.Clock; else -> Glyph.Leaf }, null) } }) { i -> scope.launch { show(cards[i].id) } }
         SyncBanner(sync)
         UpdateBanner()
-        if (!barred) CoachCard(desk)
-        else desk.insights[Mode.Today]?.takeIf { it.date == today.toString() && it.live == sync.live }?.let { CoachNote(it) }
+        CoachCard(desk, go.coach)
 
         cards.forEachIndexed { at, card ->
         // A heading wherever the next cards are about something else
         if (at == 0 || cards[at - 1].section != card.section) SectionBar(card.section)
         when (card) {
+        DashCard.TODAY -> TodayCard(w, extra) { tops[card.id] = it }
         DashCard.STRENGTH -> StatCard("Strength", "${s.weekSessions}/${t.gym} workouts this week",
             if (s.ranked) "${s.rank} • Level ${s.level}/$topTier" else s.rank,
             Pink, s.within * 4, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, { tops[0] = it }, foldOf(0), go.log, always = { if (resting) WorkoutWindow(if (barred) Modifier.padding(top = 14.dp) else Modifier.padding(top = 2.dp, bottom = 10.dp)) }, info = { standards = true }, chip = true, way = s.way) {
@@ -158,7 +161,10 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             Text(if (s.ranked) s.basis + if (s.unmapped.isEmpty()) "." else ". ${s.unmapped.size} exercise${if (s.unmapped.size == 1) " isn't" else "s aren't"} matched to a lift yet."
                 else if (s.secondary.isNotEmpty()) "Only secondary sets so far. Your level comes from primary ones. To change a role, tap it in the workout log."
                 else "Your level comes from bench, incline bench, squat, deadlift or RDL, pulldown or row, and overhead press. Log one to get it.", color = Muted, fontSize = 13.sp)
-            if (!barred) QuietButton("Strength Standards", Modifier.fillMaxWidth(), icon = Ico.Trophy) { standards = true }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                QuietButton("Analysis", Modifier.weight(1f), icon = Ico.Person) { w.open(Section.ANALYSIS) }
+                QuietButton("Standards", Modifier.weight(1f), icon = Ico.Trophy) { standards = true }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MainButton("Open Workout Log", Modifier.weight(1f), onClick = go.log)
                 if (!resting) QuietButton("Rest", icon = Ico.Hourglass) { if (RestTimer.recent) RestTimer.resume() else RestTimer.start(t.restSec, "") }
@@ -210,7 +216,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             d.heart?.let { h ->
                 if (h.low != null && h.high != null) Fact("Heart rate today", "${h.low} to ${h.high} bpm")
             }
-            QuietButton("Sleep Details", Modifier.fillMaxWidth()) { w.go(Place.SLEEP) }
+            MainButton("Sleep Details", Modifier.fillMaxWidth()) { w.open(Section.SLEEP) }
         }
         DashCard.NUTRITION -> {
         val ratio = d.kcal / t.kcal.toFloat()
@@ -234,6 +240,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             }
             if (pending > 0) Text(if (pending == 1) "1 meal is waiting for an estimate and isn't counted yet." else "$pending meals are waiting for an estimate and aren't counted yet.", color = Gold, fontSize = 13.sp)
             // Last, like the main button of every other card
+            QuietButton("Nutrition Details", Modifier.fillMaxWidth()) { w.open(Section.NUTRITION) }
             MainButton("Open Food Diary", Modifier.fillMaxWidth(), onClick = go.food)
         }
         }
@@ -251,7 +258,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             me.anchor?.let { Fact("DEXA anchor", "%.1f%%, ${scanAge(it, today)}".format(it.fat)) }
             bodySync?.let { BodySyncLines(it, today) }
             calibrationNote(b.rawFat, t)?.let { Text("$it, your own calibration", color = Muted, fontSize = 13.sp) }
-            MainButton(if (b.weight == null) "Log weight" else "Open Weight & Body Fat", Modifier.fillMaxWidth(), onClick = go.body)
+            MainButton(if (b.weight == null) "Log weight" else "Open Weight & Body", Modifier.fillMaxWidth(), onClick = go.body)
         }
         }
         else -> ExtraCard(card, extra, d, t, w, { tops[card.id] = it }, foldOf(card.id))
@@ -259,12 +266,12 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
         }
 
         if (!barred) {
-            SectionBar("Quick launch")
+            // The other looks have these on their bar
+            SectionBar("More")
+            NavCard(Ico.Trend, "Progress", "Trends & Body Composition") { w.open(Section.OVERVIEW) }
+            NavCard(Ico.Heart, "Health", "Recovery, Sleep & Vitals") { w.open(Section.RECOVERY) }
             AppLaunchers()
-            TrackersCard(openHub)
-            // The other looks have Progress on their bar
-            ProgressCard(go.progress)
-        } else TrackersCard(openHub)
+        }
     }
     }
     }
@@ -295,9 +302,7 @@ private fun Activities(all: List<Activity>, today: LocalDate) {
 @Composable
 fun AppLaunchers() {
     val context = LocalContext.current
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        QuietButton("Health Connect", Modifier.fillMaxWidth(), icon = Ico.Launch) { openHealthConnect(context) }
-    }
+    QuietButton("Health Connect", Modifier.fillMaxWidth(), icon = Ico.Launch) { openHealthConnect(context) }
 }
 
 fun days(n: Int) = if (n == 1) "1 day" else "$n days"
@@ -352,7 +357,7 @@ private fun ColumnScope.CoachAnswer(desk: CoachDesk, mode: Mode, problem: String
 
 /** On the dashboard of the signature look. One line until it's opened: an Analyze button and a chevron. The status is already under the name above. */
 @Composable
-private fun CoachCard(desk: CoachDesk) {
+private fun CoachCard(desk: CoachDesk, whole: () -> Unit) {
     val busy = CoachJob.running != null
     var open by rememberSaveable { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf(Mode.Today) }
@@ -376,33 +381,27 @@ private fun CoachCard(desk: CoachDesk) {
                 Rule()
                 Segments(Mode.entries.map { it.name }, mode.ordinal, Modifier.width(196.dp), compact = true) { mode = Mode.entries[it]; problem = null }
                 CoachAnswer(desk, mode, problem)
+                QuietButton("Open Full Page", Modifier.fillMaxWidth(), onClick = whole)
             }
         }
     }
 }
 
-/** The coach's own page, in the templates with a bar at the bottom. */
+/** The coach's own page, behind its card on the dashboard. */
 @Composable
 fun CoachScreen(desk: CoachDesk, back: () -> Unit) {
     val busy = CoachJob.running != null
     var mode by rememberSaveable { mutableStateOf(Mode.Today) }
     var problem by remember { mutableStateOf<String?>(null) }
     Page({
-        TopBar("Coach", back, "Back to dashboard", root = true)
+        TopBar("AI Coach", back, "Back to dashboard")
         Segments(Mode.entries.map { it.name }, mode.ordinal, Modifier.padding(bottom = 10.dp), compact = true) { mode = Mode.entries[it]; problem = null }
-    }, Tab.COACH, keyboard = false) {
+    }, Tab.HOME, keyboard = false) {
         Column(Modifier.weight(1f).pageScroll().padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (desk.hasKey) MainButton(if (busy) "Analyzing…" else if (mode == Mode.Today) "Analyze Today" else "Analyze the Week", Modifier.fillMaxWidth(), enabled = !busy) { problem = desk.analyze(mode) }
             Column(Modifier.fillMaxWidth().card().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { CoachAnswer(desk, mode, problem) }
         }
     }
-}
-
-/** What the coach said today, to read in passing. */
-@Composable
-private fun CoachNote(insight: Insight) = Column(Modifier.fillMaxWidth().card().padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-    if (insight.fixes.isNotEmpty()) Bullets("Next wins", insight.fixes.take(2), Ico.Star, Teal)
-    else insight.plain?.let { Text(it, color = Ink, fontSize = 15.sp, lineHeight = 21.sp) }
 }
 
 @Composable
@@ -505,15 +504,15 @@ private const val FOLD_MS = 280
 /** Whether a card is open, and what turns that around. */
 class Fold(val open: Boolean, val flip: () -> Unit)
 
-/** At the end of the signature look's dashboard: one flat row that opens the whole Progress page. */
+/** At the end of the signature look's dashboard: a flat row that opens a whole tab. */
 @Composable
-fun ProgressCard(open: () -> Unit) = Row(
-    Modifier.fillMaxWidth().card().clickable(onClickLabel = "Open Progress", role = Role.Button, onClick = open).heightIn(min = 68.dp).padding(start = 18.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+fun NavCard(icon: Ico, title: String, about: String, open: () -> Unit) = Row(
+    Modifier.fillMaxWidth().card().clickable(onClickLabel = "Open $title", role = Role.Button, onClick = open).heightIn(min = 68.dp).padding(start = 18.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-    Icon24(Ico.Trend, null, Ink)
+    Icon24(icon, null, Ink)
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text("Progress", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-        Text("Trends & Body Composition", color = Muted, fontSize = 13.sp)
+        Text(title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        Text(about, color = Muted, fontSize = 13.sp)
     }
     Icon24(Ico.Right, null, Muted, 20.dp)
 }

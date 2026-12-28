@@ -144,6 +144,15 @@ class PlatformTest {
         assertEquals(4, VolumeState.entries.map { it.label }.distinct().size); assertEquals("every muscle has a name from the book", 18, Muscle.entries.map { it.anatomy }.distinct().size)
     }
 
+    @Test fun `a week that only pushes says so`() {
+        fun day(vararg what: Pair<String, Int>) = what.flatMap { (name, n) -> List(n) { set("2026-12-28", name, 100.0, 8) } }
+        fun words(l: List<SetEntry>) = balanceWords(balance(l, today.minusDays(6), today))
+        assertEquals(mapOf(Work.PUSH to 6, Work.PULL to 4, Work.LEGS to 5, Work.CORE to 1), balance(day("Flat Barbell Bench Press" to 4, "Rope Push Down" to 2, "Barbell Row" to 4, "Barbell Squat" to 5, "Plank" to 1), today.minusDays(6), today))
+        assertEquals("Evenly spread", words(day("Flat Barbell Bench Press" to 5, "Barbell Row" to 5, "Barbell Squat" to 5))); assertEquals("Leans toward pushing", words(day("Flat Barbell Bench Press" to 9, "Barbell Row" to 4, "Barbell Squat" to 5)))
+        assertEquals("No direct leg work", words(day("Flat Barbell Bench Press" to 6, "Barbell Row" to 6))); assertNull("too little to say", words(day("Flat Barbell Bench Press" to 3)))
+        assertTrue("every muscle is one kind of work", Muscle.entries.all { m -> Work.entries.count { m in it.muscles } == 1 })
+    }
+
     @Test fun `weekly volume counts helpers by half and leaves warm-ups out`() {
         val l = listOf(set("2026-12-28", "Flat Barbell Bench Press", 95.0, 10, warm = true)) + List(3) { set("2026-12-28", "Flat Barbell Bench Press", 185.0, 8, 8.0) } + List(2) { set("2026-12-27", "Rope Push Down", 50.0, 12, 5.0) } + set("2026-12-28", "Barbell Curl", 60.0, 8).copy(done = false)
         val v = muscleVolume(l, today.minusDays(6), today)
@@ -248,7 +257,7 @@ class PlatformTest {
 
     @Test fun `the dashboard keeps its cards and presets`() {
         assertEquals(DashCard.usual, readCards(null)); assertEquals(listOf(DashCard.WATER, DashCard.STRENGTH), readCards("5,0,5,77,x")); assertEquals(DashCard.usual, readCards(""))
-        assertEquals("ids are what the widgets use", listOf(0, 1, 2, 3, 4), DashCard.usual.map { it.id }); assertTrue(DashPreset.entries.all { p -> p.cards.isNotEmpty() && p.cards.distinct() == p.cards })
+        assertEquals("ids are what the widgets use", listOf(11, 0, 1, 2, 3, 4), DashCard.usual.map { it.id }); assertTrue(DashPreset.entries.all { p -> p.cards.isNotEmpty() && p.cards.distinct() == p.cards })
     }
 
     @Test fun `settings are found by what you want to do`() {

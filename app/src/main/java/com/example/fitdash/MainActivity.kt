@@ -84,8 +84,6 @@ class MainActivity : ComponentActivity() {
                 // Settings live in SharedPreferences, so this counter is what makes the screens re-read them
                 var edits by remember { mutableIntStateOf(0) }
                 var settingsPage by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
-                // Where the weight page was opened from, and leads back to
-                var bodyFrom by rememberSaveable { mutableStateOf("home") }
                 val changed: () -> Unit = { edits++ }
                 val stored by allSets.collectAsState(emptyList())
                 val raw by allBody.collectAsState(emptyList())
@@ -173,23 +171,31 @@ class MainActivity : ComponentActivity() {
                     if (guide != null && guide?.completed == null) if (alreadyUsed(p, dao.snapshot().size, dao.bodySnapshot().size)) setup.finish() else setup.begin()
                 }
                 var foodStart by rememberSaveable { mutableStateOf<String?>(null) }
-                // The page behind All Trackers that's open, and where it was opened from
+                // Which part of each tab is open. Leaving a tab and coming back finds it as it was.
+                var parts by rememberSaveable { mutableStateOf(hashMapOf<Tab, Section>()) }
+                fun part(tab: Tab) = parts[tab] ?: Section.of(tab).first()
+                fun open(s: Section) { parts = HashMap(parts).apply { put(s.tab, s) }; screen = s.tab.screen }
+                // The page behind a tab that's open, and where it was opened from
                 var place by rememberSaveable { mutableStateOf(Place.WATER) }
-                var placeFrom by rememberSaveable { mutableStateOf("hub") }
-                fun goTo(p: Place) { if (screen != "place") placeFrom = screen; place = p; screen = "place" }
+                var placeFrom by rememberSaveable { mutableStateOf("home") }
+                fun goTo(p: Place) { if (p.section != null) open(p.section) else { if (screen != "place") placeFrom = screen; place = p; screen = "place" } }
+                // The day the diary and its nutrition show. A new visit starts with today.
+                val foodDay = rememberSaveable { mutableLongStateOf(LocalDate.now().toEpochDay()) }
+                LaunchedEffect(screen) { if (screen != "food" && screen != "place") foodDay.longValue = LocalDate.now().toEpochDay() }
+                // Opens the workout log at the routines
+                var routines by rememberSaveable { mutableStateOf(false) }
                 val card = wantedCard
                 LaunchedEffect(card) { if (card != null) screen = "home" }
                 val draft = wantedDraft
-                LaunchedEffect(draft) { if (draft != null) screen = "food" }
+                LaunchedEffect(draft) { if (draft != null) open(Section.DIARY) }
                 val lead = wantedPlace
                 LaunchedEffect(lead) {
                     if (lead == null) return@LaunchedEffect
-                    if (lead.startsWith("food:")) { foodStart = lead.removePrefix("food:"); screen = "food" } else if (lead == "log") screen = "log"
-                    else Place.entries.firstOrNull { it.name == lead.removePrefix("place:") }?.let { place = it; placeFrom = "home"; screen = "place" }
+                    if (lead.startsWith("food:")) { foodStart = lead.removePrefix("food:"); open(Section.DIARY) } else if (lead == "log") open(Section.LOG)
+                    else Place.entries.firstOrNull { it.name == lead.removePrefix("place:") }?.let { screen = "home"; goTo(it) }
                     wantedPlace = null
                 }
-                // The signature look has the coach on the dashboard
-                LaunchedEffect(wantedCoach) { if (wantedCoach) { screen = if (Look.now.signature) "home" else "coach"; wantedCoach = false } }
+                LaunchedEffect(wantedCoach) { if (wantedCoach) { screen = "coach"; wantedCoach = false } }
                 // A newer version introduces itself on the dashboard, so it never covers a set or a meal you're in the middle of
                 val resting = RestTimer.running || RestTimer.paused
                 LaunchedEffect(AppUpdater.news, screen, resting, card, draft, guide?.completed) { if (AppUpdater.news && screen == "home" && !resting && card == null && draft == null && guide?.completed == true) AppUpdater.introduce() }
@@ -203,7 +209,6 @@ class MainActivity : ComponentActivity() {
                 }
                 UpdatePanel()
                 val settings = { page: SettingsPage -> settingsPage = page; screen = "settings" }
-                val openBody = { bodyFrom = screen; screen = "body" }
                 val analyze: (Mode) -> String? = { mode ->
                     if (live && problem == LOADING) "Health data is still loading. Try again in a moment."
                     else {
@@ -216,21 +221,30 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val desk = CoachDesk(insights, aiReady, day, t, sets, body, me, log, live, analyze) { settings(SettingsPage.AI) }
-                val world = World(dao, sets, raw, body, food, me, t, day, movements, live, changed, { screen = "log" }, { foodStart = it ?: "diary"; screen = "food" }, openBody, settings, { goTo(it) })
+                val world = World(dao, sets, raw, body, food, me, t, day, movements, live, changed, { open(Section.LOG) }, { routines = true; open(Section.LOG) }, { foodStart = it ?: "diary"; open(Section.DIARY) }, settings, { goTo(it) }, { open(it) })
                 asksToLog?.let { q -> ConfirmPanel("Add ${q.text}?", "A link asked FitDash to log this for today.", "Add", { asksToLog = null }) { keep { logQuick(applicationContext, q) } } }
                 if (screen != "home") BackHandler { screen = "home" }
-                CompositionLocalProvider(LocalGoTo provides { tab, again -> if (again) Again.taps++ else screen = tab.screen }) { when (screen) {
-                    "log" -> LogScreen(dao, sets, t, movements, home)
-                    "body" -> BodyScreen(dao, raw, me, health.body.takeIf { live }, t, changed) { screen = bodyFrom }
-                    "food" -> NutritionScreen(reported, t, live, aiReady, draft, { wantedDraft = null }, foodStart, { foodStart = null }, home)
-                    "progress" -> ProgressScreen(dao, sets, raw, body, food, me, t, day, live, health.syncedAt, openBody, home) { goTo(it) }
+                // Tapping the tab that's lit goes to its first part, and once there it does what's next in it
+                CompositionLocalProvider(LocalGoTo provides { tab, again -> val first = Section.of(tab).firstOrNull()
+                    if (!again || screen != tab.screen) screen = tab.screen else if (first != null && part(tab) != first) open(first) else Again.taps++ }) { when (screen) {
+                    "log" -> part(Tab.WORKOUTS).let { p -> if (p == Section.LOG) LogScreen(dao, sets, t, movements, world, routines, { routines = false }, home) else SectionScreen(p, world, LocalDate.now(), {}, home) }
+                    "food" -> part(Tab.FOOD).let { p -> when (p) {
+                        Section.DIARY -> NutritionScreen(reported, t, live, aiReady, draft, { wantedDraft = null }, foodStart, { foodStart = null }, foodDay, world, home)
+                        Section.RECIPES -> RecipesScreen(world, aiReady, home)
+                        else -> SectionScreen(p, world, LocalDate.ofEpochDay(foodDay.longValue), { foodDay.longValue = it.toEpochDay() }, home)
+                    } }
+                    "progress" -> part(Tab.PROGRESS).let { p -> when (p) {
+                        Section.OVERVIEW -> ProgressScreen(dao, sets, raw, body, food, t, day, live, health.syncedAt, world, home)
+                        Section.BODY -> BodyScreen(dao, raw, me, health.body.takeIf { live }, t, changed, world, home)
+                        else -> SectionScreen(p, world, LocalDate.now(), {}, home)
+                    } }
+                    "health" -> SectionScreen(part(Tab.HEALTH), world, LocalDate.now(), {}, home)
                     "coach" -> CoachScreen(desk, home)
                     "settings" -> SettingsScreen(dao, sets, raw, me, t, resumes, settingsPage, changed, { settingsPage = SettingsPage.MAIN; screen = "import" }, { scope.launch { setup.begin() } }, home)
                     "import" -> ImportScreen { screen = "settings" }
-                    "hub" -> HubScreen(world, home)
-                    "place" -> key(place) { PlaceScreen(place, world) { screen = placeFrom.takeIf { it != "place" } ?: "hub" } }
+                    "place" -> key(place) { PlaceScreen(place, world) { screen = placeFrom.takeIf { it != "place" } ?: "home" } }
                     else -> DashboardScreen(dao, name, sets, body, me, health.body.takeIf { live }, day, t, shown, cardio, desk,
-                        Sync(live, asked, health.syncedAt, health.trouble) { asked = true; syncs++ }, changed, card, { wantedCard = null }, Go({ screen = "log" }, openBody, settings, { screen = "food" }, { screen = "progress" }), world) { screen = "hub" }
+                        Sync(live, asked, health.syncedAt, health.trouble) { asked = true; syncs++ }, changed, card, { wantedCard = null }, Go({ open(Section.LOG) }, { open(Section.BODY) }, settings, { open(Section.DIARY) }, { screen = "coach" }), world)
                 } }
             }
         }

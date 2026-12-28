@@ -1,5 +1,6 @@
 package com.example.fitdash
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -56,6 +57,27 @@ private fun rememberMetrics(w: World): List<ReportMetric> {
     val caffeine by remember { track.of(TrackKind.CAFFEINE) }.collectAsState(emptyList())
     val cardio by remember { database(context).sync().activities() }.collectAsState(emptyList())
     return remember(w.sets, w.body, w.food, daily, water, caffeine, cardio) { reportMetrics(w.sets, w.body, w.food, w.t, daily, water, caffeine, cardio) }
+}
+
+/** Looking back: the year in a few lines, and any mix of numbers over any time. */
+@Composable
+fun ReviewSection(w: World) {
+    val today = LocalDate.now()
+    val track = rememberTrack()
+    val daily by remember { track.daily() }.collectAsState(emptyList())
+    val context = LocalContext.current
+    val cardio by remember { database(context).sync().activities() }.collectAsState(emptyList())
+    // Early in the year there's little to say about it, so January looks at the one before
+    val year = if (today.dayOfYear <= 31) today.year - 1 else today.year
+    val facts = remember(w.sets, w.body, w.food, daily, cardio) { yearFacts(year, w.sets, w.body, w.food, w.t, daily, cardio, today) }
+    Column(Modifier.fillMaxWidth().card().clickable(onClickLabel = "Open Year in Review") { w.go(Place.YEAR) }.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) { Text("Your $year", Modifier.weight(1f), color = Ink, fontSize = 22.sp, fontFamily = TitleFont, fontWeight = Heavy); Icon24(Ico.Right, null, Faint, 18.dp) }
+        if (facts.isEmpty()) Caption("Nothing recorded in $year yet.")
+        facts.map { it.second.first() }.take(5).forEach { (a, b) -> Fact(a, b) }
+        Text("Year in Review", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    }
+    GroupTitle("Reports")
+    ReportsPlace(w)
 }
 
 @Composable

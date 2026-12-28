@@ -70,12 +70,12 @@ private enum class FoodPage { Diary, Add, Scan, Paste, Queue, Draft, Again }
 
 /** The food diary and everything reached from it. `health` is the day as Health Connect reported it, without the diary. `wanted` is a draft that a notification leads to. */
 @Composable
-fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, wanted: Long? = null, wantedDone: () -> Unit = {}, begin: String? = null, begun: () -> Unit = {}, back: () -> Unit) {
+fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, wanted: Long? = null, wantedDone: () -> Unit = {}, begin: String? = null, begun: () -> Unit = {}, day: MutableLongState, w: World, back: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dao = remember { database(context).food() }
     val today = LocalDate.now()
-    var epoch by rememberSaveable { mutableLongStateOf(today.toEpochDay()) }
+    var epoch by day
     var page by rememberSaveable { mutableStateOf(FoodPage.Diary) }
     var meal by rememberSaveable { mutableStateOf(mealAt(LocalTime.now().hour)) }
     val date = LocalDate.ofEpochDay(epoch)
@@ -190,6 +190,7 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, wa
                 }
             }
         }
+        if (selected.isEmpty()) SectionTabs(Section.DIARY, w.open)
         Row(Modifier.fillMaxWidth().barRow(), verticalAlignment = Alignment.CenterVertically) {
             WaitingDot(waiting.any { it.date < iso }) { IconBtn(Ico.Left, "Previous day") { epoch-- } }
             Text(dayTitle(date), Modifier.weight(1f).clip(SmallShape).clickable(onClickLabel = "Pick a day") { calendar = true }.padding(vertical = 10.dp), color = if (iso in finished) Green else Ink, fontSize = 17.sp,
@@ -202,7 +203,13 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, wa
         Column(Modifier.weight(1f).turnsDays(Unit) { way -> if (way < 0 || date < today.plusDays(7)) epoch += way }.pageScroll().padding(top = 6.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val reported = healthOn(health, date, today)
             val local = if (entries.isEmpty()) null else entries.map { it.macros }.total().let { DayFood(iso, it.kcal, it.protein, it.carbs, it.fat, entries.size) }
-            TotalsCard(nutritionOn(local, reported), reported, t, live, here.count { it.food == null })
+            val sum = nutritionOn(local, reported)
+            TotalsCard(sum, reported, t, live, here.count { it.food == null }) {
+                DiaryNutrients(entries) { w.open(Section.NUTRITION) }
+                if (date == today && t.kcal - sum.macros.kcal >= 100) QuietButton("What Fits Today", Modifier.fillMaxWidth()) { w.go(Place.FITS) }
+            }
+            DrinksCard(date, w)
+            PlannedCard(date, w)
             if (here.isNotEmpty()) QueueCard(here) { page = FoodPage.Queue }
             Meals.and(entries.map { it.meal } + here.map { it.meal }).forEach { m ->
                 val mine = entries.filter { it.meal == m }
@@ -259,7 +266,7 @@ private fun WaitingDot(on: Boolean, arrow: @Composable () -> Unit) = Box {
 }
 
 @Composable
-private fun TotalsCard(day: DayNutrition, reported: Macros?, t: Targets, live: Boolean, pending: Int) {
+private fun TotalsCard(day: DayNutrition, reported: Macros?, t: Targets, live: Boolean, pending: Int, more: @Composable ColumnScope.() -> Unit) {
     val m = day.macros
     val energy = GoalProgress(m.kcal, t.kcal)
     val other = if (live) "Health Connect" else "Sample data"
@@ -280,6 +287,7 @@ private fun TotalsCard(day: DayNutrition, reported: Macros?, t: Targets, live: B
         val also = reported?.kcal?.roundToInt() ?: 0
         if (day.fromFitDash && also > 0) Text("${if (live) other else "The sample data"} also has ${"%,d".format(also)} kcal for this day. Only your FitDash entries are counted.", color = Muted, fontSize = 13.sp)
         else if (!day.fromFitDash && also > 0) Text("From ${if (live) other else "the sample data"}. Once you add a food here, this day counts only what's in FitDash.", color = Muted, fontSize = 13.sp)
+        more()
     }
 }
 
@@ -742,6 +750,60 @@ private fun FoodEditor(food: FoodItem, close: () -> Unit, delete: (() -> Unit)?,
         else if (read != null && sum != null && energy != null && kotlin.math.abs(sum - energy) > maxOf(40.0, energy * 0.3)) Text("The macros add up to about ${fmt(sum.roundToInt().toDouble())} kcal, which doesn't fit the calories. One of the numbers may be misread. Fiber and sweeteners can also explain it.", color = Gold, fontSize = 13.sp)
         else if (serving && weight == null) Text("Without a weight, this food can only be logged by the serving.", color = Muted, fontSize = 13.sp)
     }
+}
+
+/** Every recipe, to log, plan, change or scale. The same ones are in Add Food, where a dish is logged with one tap. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun RecipesScreen(w: World, aiReady: Boolean, back: () -> Unit) {
+    val context = LocalContext.current
+    val dao = remember { database(context).food() }
+    val track = rememberTrack()
+    val foods by remember { dao.foods() }.collectAsState(emptyList())
+    val all = rememberRecipes()
+    var query by rememberSaveable { mutableStateOf("") }
+    var tag by rememberSaveable { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<Recipe?>(null) }
+    var linking by remember { mutableStateOf(false) }
+    var planning by remember { mutableStateOf<Recipe?>(null) }
+    var logging by remember { mutableStateOf<Recipe?>(null) }
+    editing?.let { r -> RecipeScreen(dao, foods, aiReady, r) { editing = null }; return }
+    val tags = remember(all) { all.flatMap { it.saved.labels }.groupingBy { it }.eachCount().toList().sortedByDescending { it.second }.map { it.first }.take(12) }
+    val shown = all.filter { r -> (tag == null || tag in r.saved.labels) && foodWords(query).all { x -> foodWords(r.saved.name + " " + r.saved.tags.orEmpty()).any { it.startsWith(x) } } }.sortedWith(compareByDescending<Recipe> { it.saved.lastUsed }.thenBy { it.saved.name.lowercase() })
+    Page({
+        TopBar(Section.RECIPES.title, back, "Back to dashboard", root = true) { IconBtn(Ico.Link, "Recipe from a link") { linking = true }; IconBtn(Ico.Plus, "New recipe") { editing = Recipe(SavedRecipe(name = ""), emptyList()) } }
+        SectionTabs(Section.RECIPES, w.open)
+        if (all.size > 5) Entry(query, { query = it }, null, Modifier.fillMaxWidth().padding(bottom = 10.dp), placeholder = "Search your recipes")
+    }, Tab.FOOD) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(top = pagePad.top, bottom = pagePad.bottom + 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (tags.isNotEmpty()) item { Chips(tags, { tags[it] == tag }) { i -> tag = tags[i].takeIf { it != tag } } }
+            if (all.isEmpty()) item { Group {
+                Text("No recipes yet", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text("Put a dish together from foods once. After that it's one tap to log, any number of servings to cook, and it can go into your meal plan.", color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+                MainButton("New Recipe", Modifier.fillMaxWidth()) { editing = Recipe(SavedRecipe(name = ""), emptyList()) }
+                QuietButton("Import from a Link", Modifier.fillMaxWidth(), icon = Ico.Link) { linking = true }
+            } }
+            else if (shown.isEmpty()) item { Caption("No recipe fits.") }
+            items(shown, key = { it.saved.id }) { r -> Column(Modifier.fillMaxWidth().card().clickable(onClickLabel = "Open ${r.saved.name}") { editing = r }.padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(r.saved.name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(r.perServing.short() + " a serving", color = Muted, fontSize = 13.sp)
+                val time = (r.saved.prep ?: 0) + (r.saved.cook ?: 0)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(listOfNotNull("${fmt(r.saved.servings)} servings", if (time > 0) duration(time) else null, r.saved.labels.joinToString().ifEmpty { null }).joinToString(" • "), Modifier.weight(1f), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    IconBtn(Ico.Calendar, "Plan ${r.saved.name}", Muted) { planning = r }
+                    IconBtn(Ico.Plus, "Log ${r.saved.name}", Accent) { logging = r }
+                }
+            } }
+        }
+    }
+    if (linking) RecipeLinkPanel({ linking = false }) { editing = it }
+    planning?.let { r -> PlacePanel("Plan ${r.saved.name}", "Plan", LocalDate.now(), mealAt(LocalTime.now().hour), { planning = null }) { day, meal ->
+        planning = null
+        r.perServing.let { m -> keep { track.plan(listOf(PlannedMeal(date = "$day", meal = meal ?: Meal.entries.first(), name = r.saved.name, recipeId = r.saved.id, kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat))) } }
+        toast(context, "Planned for ${dayTitle(day)}")
+    } }
+    logging?.let { r -> r.food.let { f -> FoodSheet(f, f.usual, mealAt(LocalTime.now().hour), "Add", { logging = null }) { picked, a, u, m, _, _ ->
+        keep { dao.logFood(picked, a, u, "${LocalDate.now()}", m ?: mealAt(LocalTime.now().hour), System.currentTimeMillis()) }; toast(context, "Added to ${m ?: mealAt(LocalTime.now().hour)}"); true } } }
 }
 
 /** Builds a recipe from foods. The totals follow the ingredients. */

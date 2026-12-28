@@ -55,8 +55,7 @@ fun BodySyncLines(s: BodySync, today: LocalDate) {
 }
 
 @Composable
-fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t: Targets, changed: () -> Unit, back: () -> Unit) {
-    BackHandler { back() }
+fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t: Targets, changed: () -> Unit, w: World, back: () -> Unit) {
     val scope = rememberCoroutineScope()
     val today = LocalDate.now()
     val entries = remember(raw, me) { timeline(raw, me.scans) }
@@ -65,11 +64,18 @@ fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t
     var range by rememberSaveable { mutableIntStateOf(1) }
     var logging by remember { mutableStateOf(false) }
     var goals by remember { mutableStateOf(false) }
-    val fat = showFat == 1
-    val points = remember(stats, fat, range) { inRange(if (fat) stats.fats else stats.weights, range, today) }
+    val fat = showFat == 1; val lean = showFat == 2
+    var whole by rememberSaveable { mutableStateOf(false) }
+    // Weight without the fat, on the days that have both
+    val leans = remember(stats) { val by = stats.weights.associate { it.date to it.value }; stats.fats.mapNotNull { f -> by[f.date]?.let { Point(f.date, it * (1 - f.value / 100)) } } }
+    val every = if (fat) stats.fats else if (lean) leans else stats.weights
+    val points = remember(every, range) { inRange(every, range, today) }
     var picked by remember(points) { mutableIntStateOf(points.lastIndex) }
 
-    Page({ TopBar("Weight & Body Fat", back, "Back to dashboard") { IconBtn(Ico.Plus, "Log weight") { logging = true } } }, Tab.PROGRESS, keyboard = false) {
+    Page({
+        TopBar(Section.BODY.title, back, "Back to dashboard", root = true) { IconBtn(Ico.Camera, "Progress photos") { w.go(Place.PHOTOS) }; IconBtn(Ico.Plus, "Log weight") { logging = true } }
+        SectionTabs(Section.BODY, w.open)
+    }, Tab.PROGRESS, keyboard = false) {
         Column(Modifier.weight(1f).pageScroll().padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Stat("Weight", stats.weight?.let { "%.1f lbs".format(it.value) } ?: "No data", t.goalWeight?.let { "Goal ${fmt(it)} lbs" } ?: "No goal set", Modifier.weight(1f))
@@ -79,14 +85,14 @@ fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t
                 MainButton("Log weight", Modifier.weight(1f)) { logging = true }
                 QuietButton("Set goals", Modifier.weight(1f)) { goals = true }
             }
-            Segments(listOf("Weight", "Body fat"), showFat) { showFat = it }
+            Segments(listOf("Weight", "Body fat", "Lean mass"), showFat) { showFat = it }
             Segments(rangeLabels, range) { range = it }
-            if (points.isEmpty()) Text(if ((if (fat) stats.fats else stats.weights).isEmpty()) "Log a reading to start this graph." else "Nothing in this range. Try a longer one.",
+            if (points.isEmpty()) Text(if (every.isEmpty()) (if (lean) "This needs days with both a weight and a body fat." else "Log a reading to start this graph.") else "Nothing in this range. Try a longer one.",
                 Modifier.padding(vertical = 16.dp), color = Muted)
             else {
-                val goal = if (fat) t.goalFat else t.goalWeight
+                val goal = if (fat) t.goalFat else if (lean) null else t.goalWeight
                 Column(Modifier.card().padding(10.dp)) {
-                    LineChart(points, picked, { picked = it }, if (fat) Violet else Teal, if (fat) "body fat" else "weight", 240.dp, fromZero = false, goal = goal)
+                    LineChart(points, picked, { picked = it }, if (fat) Violet else if (lean) Blue else Teal, if (fat) "body fat" else if (lean) "lean mass" else "weight", 240.dp, fromZero = false, goal = goal)
                     val point = points[picked.coerceIn(0, points.lastIndex)]
                     Text("${dayTitle(point.date)}: " + (if (fat) "%.1f%%" else "%.1f lbs").format(point.value), Modifier.fillMaxWidth().padding(vertical = 6.dp),
                         color = Ink, fontSize = 15.sp, textAlign = TextAlign.Center)
@@ -103,13 +109,16 @@ fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t
                     Fact("Lean mass, estimated", "%.1f lbs".format(stats.weight!!.value - mass))
                 }
             }
+            OutlookPlace(w)
+            MeasureTiles(w)
+            PhotoPair(w)
             SectionBar("DEXA baseline")
             DexaCard(dao, me, raw)
             Calibration(me, raw, t, changed)
             SectionBar("History")
             if (raw.isEmpty()) Text("Nothing logged yet. In Live mode, weigh-ins also arrive from Health Connect.", color = Muted)
             else Column(Modifier.card()) {
-                raw.reversed().take(60).forEachIndexed { i, e ->
+                raw.reversed().take(if (whole) 365 else 7).forEachIndexed { i, e ->
                     if (i > 0) Rule()
                     Row(Modifier.heightIn(min = 54.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -123,6 +132,7 @@ fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t
                     }
                 }
             }
+            if (raw.size > 7) QuietButton(if (whole) "Show Less" else "Show All ${raw.size} Weigh-ins", Modifier.fillMaxWidth()) { whole = !whole }
         }
     }
     if (logging) LogBodyPanel(raw, { logging = false }) { scope.launch { dao.saveBody(listOf(it)) } }

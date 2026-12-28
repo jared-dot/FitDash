@@ -24,7 +24,7 @@ import java.time.format.DateTimeFormatter
 
 /** Month view with workout days filled in. */
 @Composable
-fun CalendarPanel(workoutDays: Set<String>, selected: LocalDate, close: () -> Unit, pick: (LocalDate) -> Unit) {
+fun CalendarPanel(workoutDays: Set<String>, selected: LocalDate, close: () -> Unit, planned: Set<String> = emptySet(), pick: (LocalDate) -> Unit) {
     var month by remember { mutableStateOf(YearMonth.from(selected)) }
     val today = LocalDate.now()
     Panel("Calendar", close, listOf("Close" to close, "Today" to { pick(today) })) {
@@ -45,10 +45,11 @@ fun CalendarPanel(workoutDays: Set<String>, selected: LocalDate, close: () -> Un
                         if (n == null) Spacer(Modifier.weight(1f)) else {
                             val day = month.atDay(n)
                             val worked = day.toString() in workoutDays
-                            val ring = if (day == selected) Ink else if (day == today) Muted else Color.Transparent
+                            val due = !worked && "$day" in planned
+                            val ring = if (day == selected) Ink else if (due) Gold else if (day == today) Muted else Color.Transparent
                             Box(Modifier.weight(1f).aspectRatio(1f).padding(3.dp).clip(CircleShape)
                                 .background(if (worked) Pink else Color.Transparent).border(2.dp, ring, CircleShape)
-                                .clickable(onClickLabel = if (worked) "Open workout" else "Open day") { pick(day) },
+                                .clickable(onClickLabel = if (worked) "Open workout" else if (due) "Open planned day" else "Open day") { pick(day) },
                                 contentAlignment = Alignment.Center) {
                                 Text("$n", color = if (worked) textOn(Pink) else Ink, fontSize = 15.sp, fontWeight = if (worked) FontWeight.SemiBold else FontWeight.Normal)
                             }
@@ -57,6 +58,7 @@ fun CalendarPanel(workoutDays: Set<String>, selected: LocalDate, close: () -> Un
                 }
             }
         }
+        if (planned.isNotEmpty()) Text("Days with a gold ring are planned in your program.", color = Muted, fontSize = 13.sp)
     }
 }
 

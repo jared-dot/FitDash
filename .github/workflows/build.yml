@@ -42,7 +42,8 @@ jobs:
       - uses: actions/cache@v5
         with:
           path: ~/.m2/repository/org/robolectric
-          key: robolectric-android-34
+          key: robolectric-android-30-34
+          restore-keys: robolectric-android
       # Newer than what the build machine comes with
       - name: Install the Android SDK
         run: |
@@ -76,7 +77,7 @@ jobs:
         run: |
           build() { gradle testDebugUnitTest assembleDebug --build-cache --parallel --stacktrace 2>&1 | tee build.log; }
           set -o pipefail
-          build || { grep -qE "Could not (GET|HEAD|resolve|download)|status code (403|429|5..)" build.log && sleep 60 && build; }
+          build || { grep -qE "Could not (GET|HEAD|resolve|download)|Failed to fetch maven artifact|status code (403|429|5..)" build.log && sleep 60 && build; }
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.SIGNING_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'fitdash' }}

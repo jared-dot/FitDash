@@ -15,26 +15,26 @@ import java.time.LocalDate
 import kotlin.math.roundToInt
 
 /**
- * The cards the dashboard can have. The ids are kept in the settings and used by the widgets, so they never change. The first five have always been there, and
- * the others can be switched on.
+ * The cards the dashboard can have. The ids are kept in the settings and used by the widgets, so they never change. Today and the first five are there from the
+ * start, and the others can be switched on.
  */
 enum class DashCard(val id: Int, val title: String, val section: String) {
     STRENGTH(0, "Strength", "Fitness"), STEPS(1, "Steps", "Fitness"), SLEEP(2, "Sleep", "Fitness"), NUTRITION(3, "Nutrition", "Body & Nutrition"), WEIGHT(4, "Weight", "Body & Nutrition"),
-    WATER(5, "Water", "Body & Nutrition"), MACROS(6, "Macros", "Body & Nutrition"), NUTRIENTS(7, "Micronutrients", "Body & Nutrition"), RECOVERY(8, "Recovery", "Fitness"), HABITS(9, "Habits", "Habits"), FASTING(10, "Fasting", "Habits");
-    companion object { val usual = listOf(STRENGTH, STEPS, SLEEP, NUTRITION, WEIGHT); fun of(id: Int) = entries.firstOrNull { it.id == id } }
+    WATER(5, "Water", "Body & Nutrition"), MACROS(6, "Macros", "Body & Nutrition"), NUTRIENTS(7, "Micronutrients", "Body & Nutrition"), RECOVERY(8, "Recovery", "Fitness"), HABITS(9, "Wellness", "Wellness"), FASTING(10, "Fasting", "Wellness"), TODAY(11, "Today", "Today");
+    companion object { val usual = listOf(TODAY, STRENGTH, STEPS, SLEEP, NUTRITION, WEIGHT); fun of(id: Int) = entries.firstOrNull { it.id == id } }
 }
 
 /** A preset only says which cards show and in what order. It never touches a goal or anything you logged. */
 enum class DashPreset(val label: String, val about: String, val cards: List<DashCard>) {
-    STANDARD("Standard", "The five that were always there", DashCard.usual), NUTRITION("Nutrition", "Food, macros and water first", listOf(DashCard.NUTRITION, DashCard.MACROS, DashCard.NUTRIENTS, DashCard.WATER, DashCard.WEIGHT, DashCard.STEPS)),
-    STRENGTH("Strength", "Training and recovery", listOf(DashCard.STRENGTH, DashCard.RECOVERY, DashCard.SLEEP, DashCard.MACROS, DashCard.WEIGHT)), LOSING("Weight Loss", "Calories, steps and the scale", listOf(DashCard.NUTRITION, DashCard.WEIGHT, DashCard.STEPS, DashCard.WATER, DashCard.STRENGTH, DashCard.SLEEP)),
-    BUILDING("Muscle Building", "Training, protein and sleep", listOf(DashCard.STRENGTH, DashCard.MACROS, DashCard.NUTRITION, DashCard.SLEEP, DashCard.RECOVERY, DashCard.WEIGHT)),
-    HEALTH("General Health", "A bit of everything", listOf(DashCard.STEPS, DashCard.SLEEP, DashCard.RECOVERY, DashCard.NUTRITION, DashCard.WATER, DashCard.HABITS)), MINIMAL("Minimal", "Three cards", listOf(DashCard.STRENGTH, DashCard.NUTRITION, DashCard.STEPS))
+    STANDARD("Standard", "Your day, and the five that were always there", DashCard.usual), NUTRITION("Nutrition", "Food, macros and water first", listOf(DashCard.TODAY, DashCard.NUTRITION, DashCard.MACROS, DashCard.NUTRIENTS, DashCard.WATER, DashCard.WEIGHT, DashCard.STEPS)),
+    STRENGTH("Strength", "Training and recovery", listOf(DashCard.TODAY, DashCard.STRENGTH, DashCard.RECOVERY, DashCard.SLEEP, DashCard.MACROS, DashCard.WEIGHT)), LOSING("Weight Loss", "Calories, steps and the scale", listOf(DashCard.TODAY, DashCard.NUTRITION, DashCard.WEIGHT, DashCard.STEPS, DashCard.STRENGTH, DashCard.SLEEP)),
+    BUILDING("Muscle Building", "Training, protein and sleep", listOf(DashCard.TODAY, DashCard.STRENGTH, DashCard.MACROS, DashCard.NUTRITION, DashCard.SLEEP, DashCard.RECOVERY, DashCard.WEIGHT)),
+    HEALTH("General Health", "A bit of everything", listOf(DashCard.TODAY, DashCard.STEPS, DashCard.SLEEP, DashCard.RECOVERY, DashCard.NUTRITION, DashCard.WATER, DashCard.HABITS)), MINIMAL("Minimal", "Your day and three cards", listOf(DashCard.TODAY, DashCard.STRENGTH, DashCard.NUTRITION, DashCard.STEPS))
 }
 
 fun readCards(text: String?): List<DashCard> = text?.split(",")?.mapNotNull { it.trim().toIntOrNull()?.let { id -> DashCard.of(id) } }?.distinct()?.takeIf { it.isNotEmpty() } ?: DashCard.usual
-fun dashCards(c: Context) = readCards(prefs(c).getString("cards", null))
-fun saveCards(c: Context, cards: List<DashCard>) = prefs(c).edit().putString("cards", cards.joinToString(",") { "${it.id}" }).apply()
+fun dashCards(c: Context) = readCards(prefs(c).getString("home_cards", null))
+fun saveCards(c: Context, cards: List<DashCard>) = prefs(c).edit().putString("home_cards", cards.joinToString(",") { "${it.id}" }).apply()
 
 @Composable
 fun DashboardSettings(changed: () -> Unit) {
@@ -62,21 +62,25 @@ fun DashboardSettings(changed: () -> Unit) {
 }
 
 /** What the newer cards show, read only for the ones that are on. */
-class CardFacts(val water: Double, val waterGoal: Double, val entries: List<FoodLogEntry>, val goals: Map<Nutrient, NutrientGoal>, val daily: List<DailyMetric>, val fast: Fast?, val doses: Pair<Int, Int>)
+class CardFacts(val water: Double, val waterGoal: Double, val entries: List<FoodLogEntry>, val goals: Map<Nutrient, NutrientGoal>, val daily: List<DailyMetric>, val fast: Fast?, val meds: List<Med>, val taken: List<Tracked>) {
+    /** Answered out of planned, for today. */
+    val doses get() = taken.size to meds.filter { it.active }.sumOf { it.minutes.size.coerceAtLeast(1) }
+}
 
 @Composable
 fun rememberCardFacts(on: List<DashCard>, today: LocalDate): CardFacts {
     val context = LocalContext.current
     val track = rememberTrack()
     val iso = "$today"
-    val water by produce(DashCard.WATER in on, iso, emptyList<Tracked>()) { track.since(TrackKind.WATER, iso) }
+    val day = DashCard.TODAY in on
+    val water by produce(DashCard.WATER in on || day, iso, emptyList<Tracked>()) { track.since(TrackKind.WATER, iso) }
     val food by produce(DashCard.NUTRIENTS in on, iso, emptyList<FoodLogEntry>()) { database(context).food().entries(iso) }
-    val daily by produce(DashCard.RECOVERY in on || DashCard.HABITS in on, iso, emptyList<DailyMetric>()) { track.daily() }
-    val fasts by produce(DashCard.FASTING in on, iso, emptyList<Fast>()) { track.fasts() }
-    val meds by produce(DashCard.HABITS in on, iso, emptyList<Med>()) { track.meds() }
-    val doses by produce(DashCard.HABITS in on, iso, emptyList<Tracked>()) { track.since(TrackKind.MED, iso) }
+    val daily by produce(DashCard.RECOVERY in on || DashCard.HABITS in on || day, iso, emptyList<DailyMetric>()) { track.daily() }
+    val fasts by produce(DashCard.FASTING in on || day, iso, emptyList<Fast>()) { track.fasts() }
+    val meds by produce(DashCard.HABITS in on || day, iso, emptyList<Med>()) { track.meds() }
+    val doses by produce(DashCard.HABITS in on || day, iso, emptyList<Tracked>()) { track.since(TrackKind.MED, iso) }
     val goals = remember(food) { nutrientGoals(context) }
-    return CardFacts(water.filter { it.date == iso }.sumOf { it.value }, waterGoal(context), food, goals, daily, fasts.lastOrNull { it.end == null }, doses.count { it.date == iso } to meds.filter { it.active }.sumOf { it.minutes.size.coerceAtLeast(1) })
+    return CardFacts(water.filter { it.date == iso }.sumOf { it.value }, waterGoal(context), food, goals, daily, fasts.lastOrNull { it.end == null }, meds, doses.filter { it.date == iso })
 }
 
 @Composable
@@ -113,7 +117,7 @@ fun ExtraCard(card: DashCard, f: CardFacts, d: Day, t: Targets, w: World, placed
             val (met, of) = nutrientScore(f)
             StatCard("Micronutrients", if (of == 0) "Nothing listed yet" else "$met of $of goals met", if (of == 0) "Foods from a database fill this in" else "From what today's foods list", Gold, if (of == 0) 0f else 4f * met / of, Glyph.Leaf, null, placed, fold) {
                 f.goals.filter { it.value.shown && it.value.target != null }.keys.filter { it in totals }.take(6).forEach { n -> val x = totals.getValue(n); Fact(n.label, "${n.text(x.value)}, ${f.goals.getValue(n).text(n)}", when (f.goals.getValue(n).met(x.value)) { true -> Green; false -> if (f.goals.getValue(n).aim == Aim.MIN) Ink else Orange; null -> Ink }) }
-                MainButton("Open Nutrients", Modifier.fillMaxWidth()) { w.go(Place.NUTRIENTS) }
+                MainButton("Nutrition Details", Modifier.fillMaxWidth()) { w.open(Section.NUTRITION) }
             }
         }
         DashCard.RECOVERY -> {
@@ -123,7 +127,7 @@ fun ExtraCard(card: DashCard, f: CardFacts, d: Day, t: Targets, w: World, placed
             StatCard("Recovery", hrv?.let { "${it.latest.value.roundToInt()} ms HRV" } ?: rest?.let { "${it.latest.value.roundToInt()} bpm resting" } ?: if (d.sleepMin > 0) "${hm(d.sleepMin)} of sleep" else "No readings yet", loadWords(load.ratio), Violet,
                 (hrv?.let { b -> b.usual?.let { (b.week / it).toFloat() } } ?: (d.sleepMin / t.sleepMin.toFloat())).coerceIn(0f, 1f) * 4, Glyph.Heart, null, placed, fold, way = if (hrv?.usual != null) "Ring: this week's HRV against your usual" else "Ring: last night's sleep against your goal") {
                 hrv?.usual?.let { Fact("Usual HRV", "${it.roundToInt()} ms") }; rest?.let { Fact("Resting heart rate", "${it.latest.value.roundToInt()} bpm" + (it.usual?.let { u -> ", usually ${u.roundToInt()}" } ?: "")) }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { MainButton("Load", Modifier.weight(1f)) { w.go(Place.LOAD) }; QuietButton("Heart", Modifier.weight(1f)) { w.go(Place.RECOVERY) } }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { MainButton("Open Recovery", Modifier.weight(1f)) { w.open(Section.RECOVERY) }; QuietButton("Training Load", Modifier.weight(1f)) { w.go(Place.LOAD) } }
             }
         }
         DashCard.HABITS -> {
@@ -131,9 +135,9 @@ fun ExtraCard(card: DashCard, f: CardFacts, d: Day, t: Targets, w: World, placed
             val mood = mine.firstOrNull { it.kind == TrackKind.MOOD }; val answers = mine.count { r -> CheckIn.entries.any { it.key == r.kind } }
             val (taken, planned) = f.doses
             val parts = listOfNotNull(mood != null, answers > 0, if (planned > 0) taken >= planned else null)
-            StatCard("Habits", "${parts.count { it }} of ${parts.size} done today", mood?.let { "Mood: ${moods[it.value.roundToInt().coerceIn(1, 5) - 1]}" } ?: "No mood yet", Teal, 4f * parts.count { it } / parts.size, Glyph.Leaf, null, placed, fold) {
+            StatCard("Wellness", "${parts.count { it }} of ${parts.size} done today", mood?.let { "Mood: ${moods[it.value.roundToInt().coerceIn(1, 5) - 1]}" } ?: "No mood yet", Teal, 4f * parts.count { it } / parts.size, Glyph.Leaf, null, placed, fold) {
                 Fact("Check-in", if (answers == 0) "Not yet" else "$answers answers"); if (planned > 0) Fact("Medication & supplements", "$taken of $planned")
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { MainButton("Mood", Modifier.weight(1f)) { w.go(Place.MOOD) }; QuietButton("Check-in", Modifier.weight(1f)) { w.go(Place.CHECKIN) }; if (planned > 0) QuietButton("Doses", Modifier.weight(1f)) { w.go(Place.MEDS) } }
+                MainButton("Open Wellness", Modifier.fillMaxWidth()) { w.open(Section.WELLNESS) }
             }
         }
         DashCard.FASTING -> {
@@ -146,12 +150,4 @@ fun ExtraCard(card: DashCard, f: CardFacts, d: Day, t: Targets, w: World, placed
         }
         else -> {}
     }
-}
-
-/** At the end of the dashboard in every template: the way to everything else. */
-@Composable
-fun TrackersCard(open: () -> Unit) = Row(Modifier.fillMaxWidth().card().tap(open).heightIn(min = 68.dp).padding(start = 18.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-    Icon24(Ico.SelectAll, null, Ink)
-    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) { Text("All Trackers", color = Ink, fontSize = 17.sp); Text("Water, muscles, programs, reports and more", color = Muted, fontSize = 13.sp) }
-    Icon24(Ico.Right, null, Muted, 20.dp)
 }

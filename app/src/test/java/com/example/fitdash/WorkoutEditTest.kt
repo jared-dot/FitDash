@@ -229,5 +229,5 @@ class WorkoutEditTest {
 private fun LogFixture(dao: SetDao) {
     val flow = androidx.compose.runtime.remember { dao.all() }
     val sets by flow.collectAsState(emptyList())
-    LogScreen(dao, sets, Targets(170.0, 4, 6500, 480, 1700, 160, 127, 60, 5.0, 90), Movements()) {}
+    LogScreen(dao, sets, Targets(170.0, 4, 6500, 480, 1700, 160, 127, 60, 5.0, 90), Movements(), testWorld(androidx.compose.ui.platform.LocalContext.current)) {}
 }

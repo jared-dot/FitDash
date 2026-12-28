@@ -51,6 +51,28 @@ private val rules = listOf(
     rule("oblique|side bend|twist|woodchop|side plank", listOf(Muscle.OBLIQUES), Muscle.ABS), rule("crunch|sit.?up|plank|leg raise|knee raise|ab wheel|rollout|\\babs?\\b", listOf(Muscle.ABS), Muscle.OBLIQUES),
     rule("fly|flye|pec|crossover", listOf(Muscle.CHEST), Muscle.FRONT_DELTS), rule("bench|chest|push.?up", listOf(Muscle.CHEST), Muscle.FRONT_DELTS, Muscle.TRICEPS))
 
+/** What a muscle is for, to see whether a week leans to one side. */
+enum class Work(val label: String, val muscles: Set<Muscle>) {
+    PUSH("Push", setOf(Muscle.CHEST, Muscle.FRONT_DELTS, Muscle.SIDE_DELTS, Muscle.TRICEPS)), PULL("Pull", setOf(Muscle.LATS, Muscle.UPPER_BACK, Muscle.REAR_DELTS, Muscle.TRAPS, Muscle.BICEPS, Muscle.FOREARMS)),
+    LEGS("Legs", setOf(Muscle.QUADS, Muscle.HAMSTRINGS, Muscle.GLUTES, Muscle.ADDUCTORS, Muscle.CALVES)), CORE("Core", setOf(Muscle.ABS, Muscle.OBLIQUES, Muscle.LOWER_BACK))
+}
+
+/** Sets that trained each kind of work directly, helpers left out, because every row also bends the arms. */
+fun balance(sets: List<SetEntry>, from: LocalDate, to: LocalDate, r: VolumeRules = VolumeRules()): Map<Work, Int> {
+    val mine = sets.filter { it.date >= "$from" && it.date <= "$to" && working(it, r) }.groupBy { it.exercise to it.category }.map { (e, l) -> musclesOf(e.first, e.second).primary to l.size }
+    return Work.entries.associateWith { w -> mine.sumOf { (m, n) -> if (m.any { it in w.muscles }) n else 0 } }
+}
+
+/** One line about pushing against pulling and the upper body against the legs. Null until there's enough to compare. */
+fun balanceWords(b: Map<Work, Int>): String? {
+    val push = b.getValue(Work.PUSH); val pull = b.getValue(Work.PULL); val legs = b.getValue(Work.LEGS)
+    if (push + pull + legs < 10) return null
+    return when {
+        legs == 0 -> "No direct leg work"; push == 0 -> "Nothing that pushes"; pull == 0 -> "Nothing that pulls"
+        push > pull * 1.4 -> "Leans toward pushing"; pull > push * 1.6 -> "Leans toward pulling"; legs * 4 < push + pull -> "Light on legs"; else -> "Evenly spread"
+    }
+}
+
 /** What an exercise trains, by its name, and by its category when the name says nothing. */
 fun musclesOf(name: String, category: String): Worked {
     val n = plainName(name).ifEmpty { name }.lowercase()

@@ -4,11 +4,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
@@ -18,21 +20,92 @@ import kotlin.math.roundToInt
 private class Source(val label: String, val text: (Double) -> String, val of: (FoodLogEntry) -> Double?)
 private val macroSources = listOf(Source("Calories", { "${it.roundToInt()} kcal" }) { it.macros.kcal }, Source("Protein", { "${fmt(tenth(it))} g" }) { it.macros.protein }, Source("Carbs", { "${fmt(tenth(it))} g" }) { it.macros.carbs }, Source("Fat", { "${fmt(tenth(it))} g" }) { it.macros.fat })
 
+// ---- In the diary ----
+
+/** The few nutrients with a goal that say the most about a day, small enough to read in passing. */
 @Composable
-fun NutrientsPlace(w: World) {
+fun DiaryNutrients(entries: List<FoodLogEntry>, open: () -> Unit) {
+    val context = LocalContext.current
+    val goals = remember { nutrientGoals(context) }
+    val totals = remember(entries) { nutrientTotals(entries) }
+    val shown = listOf(Nutrient.FIBER, Nutrient.SODIUM, Nutrient.SUGAR, Nutrient.SATURATED, Nutrient.POTASSIUM, Nutrient.CALCIUM, Nutrient.IRON).filter { it in totals && goals.getValue(it).shown }.take(3)
+    Column(Modifier.fillMaxWidth().clip(SmallShape).clickable(onClickLabel = "Open Nutrition", onClick = open), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Rule()
+        if (shown.isNotEmpty()) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            shown.forEach { n ->
+                val x = totals.getValue(n); val goal = goals.getValue(n); val good = goal.met(x.value)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(n.label, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(n.text(x.value), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    goal.target?.let { Bar((x.value / it).toFloat(), if (good == false && goal.aim == Aim.MAX) Orange else if (good == true) Green else Gold, Modifier.fillMaxWidth().height(4.dp)) }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) { Text("Nutrition Details", Modifier.weight(1f), color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium); Icon24(Ico.Right, null, Faint, 16.dp) }
+    }
+}
+
+/** Water and caffeine belong to what you had that day, so they're logged next to it. */
+@Composable
+fun DrinksCard(date: LocalDate, w: World) {
+    val context = LocalContext.current
+    val track = rememberTrack()
+    val iso = "$date"
+    val water by remember(iso) { track.since(TrackKind.WATER, iso) }.collectAsState(emptyList())
+    val caffeine by remember(iso) { track.since(TrackKind.CAFFEINE, iso) }.collectAsState(emptyList())
+    val had = water.filter { it.date == iso }.sumOf { it.value }; val mg = caffeine.filter { it.date == iso }.sumOf { it.value }; val goal = waterGoal(context)
+    Column(Modifier.fillMaxWidth().card().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Row(Modifier.fillMaxWidth().clip(SmallShape).clickable(onClickLabel = "Open Water") { w.go(Place.WATER) }.heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Icon24(Ico.Drop, null, Blue, 19.dp); Text("Water", Modifier.weight(1f), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold); Text("${waterText(context, had)} of ${waterText(context, goal)}", color = if (had >= goal) Green else Muted, fontSize = 14.sp)
+        }
+        Bar((had / goal).toFloat(), Blue, Modifier.fillMaxWidth().height(6.dp))
+        if (date <= LocalDate.now()) Chips(waterCups(context).map { "+ ${waterText(context, it)}" }) { i -> keep { addWater(context, waterCups(context)[i], date) } }
+        Rule()
+        Row(Modifier.fillMaxWidth().clip(SmallShape).clickable(onClickLabel = "Open Caffeine") { w.go(Place.CAFFEINE) }.heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Caffeine", Modifier.weight(1f), color = Ink, fontSize = 15.sp); Text(if (mg > 0) "${mg.roundToInt()} mg" else "Add", color = if (mg > caffeineMost(context)) Orange else if (mg > 0) Ink else Accent, fontSize = 14.sp); Icon24(Ico.Right, null, Faint, 16.dp)
+        }
+    }
+}
+
+/** What the meal plan has for the day and isn't in the diary yet. */
+@Composable
+fun PlannedCard(date: LocalDate, w: World) {
+    val context = LocalContext.current
+    val track = rememberTrack()
+    val all by remember(date) { track.planned("$date", "$date") }.collectAsState(emptyList())
+    val open = all.filter { !it.logged }
+    if (open.isEmpty()) return
+    val recipes = rememberRecipes()
+    val foods by remember { database(context).food().foods() }.collectAsState(emptyList())
+    Group {
+        Row(Modifier.clip(SmallShape).clickable(onClickLabel = "Open Meal Plan") { w.open(Section.PLAN) }, verticalAlignment = Alignment.CenterVertically) { Text("Planned", Modifier.weight(1f), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold); Text(open.map { it.macros }.total().short(), color = Muted, fontSize = 13.sp) }
+        open.forEach { m -> Rule(); Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Text(m.name, color = Ink, fontSize = 15.sp); Caption("${m.meal}, ${m.kcal.roundToInt()} kcal") }
+            IconBtn(Ico.Check, "Add ${m.name} to the diary", Accent) { keep { logPlanned(context, m.id, recipes, foods) }; toast(context, "Added to ${m.meal}") }
+        } }
+    }
+}
+
+// ---- Nutrition, the part next to the diary ----
+
+@Composable
+fun NutritionSection(w: World, date: LocalDate, turn: (LocalDate) -> Unit) {
     val context = LocalContext.current
     val foods = remember { database(context).food() }
     val today = LocalDate.now()
-    var date by remember { mutableStateOf(today) }
     val month by remember(date) { foods.entriesBetween("${date.minusDays(29)}", "$date") }.collectAsState(emptyList())
     val goals = remember { nutrientGoals(context) }
     val entries = month.filter { it.date == "$date" }
     val totals = remember(entries) { nutrientTotals(entries) }
     var open by remember { mutableStateOf<Nutrient?>(null) }
     var macro by remember { mutableIntStateOf(1) }
-    DayBar(date, 7) { date = it }
-    if (entries.isEmpty()) Group { Text("Nothing in the diary on this day.", color = Muted, fontSize = 15.sp) }
+    DayBar(date, 7, turn)
+    if (entries.isEmpty()) Group { Text("Nothing in the diary on this day.", color = Muted, fontSize = 15.sp); QuietButton("Open Food Diary", Modifier.fillMaxWidth()) { w.open(Section.DIARY) } }
     else {
+        val sum = remember(entries) { entries.map { it.macros }.total() }
+        Group {
+            Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { Big("%,d".format(sum.kcal.roundToInt()), "of %,d kcal".format(w.t.kcal)) }; val known = entries.count { it.nutrition.isNotEmpty() }; Caption("$known of ${entries.size} foods list nutrients") }
+            MacroSection(sum.protein, sum.carbs, sum.fat, w.t, wide = false)
+        }
         Group {
             CardHead("Where It Came From", Gold)
             Segments(macroSources.map { it.label }, macro, compact = true) { macro = it }
@@ -46,13 +119,13 @@ fun NutrientsPlace(w: World) {
         }
         Caption("Tap a nutrient for its sources and the last 30 days. Totals only add up what each food's source lists, so \"from 5 of 8 foods\" means the real number is probably higher. AI estimates and quick adds list only calories and macros.")
     }
+    if (entries.isNotEmpty()) DietCheck(entries, foods, w)
     val patterns = remember(month) { lowPatterns(month.groupBy { it.date }, goals) }
     if (patterns.isNotEmpty()) Group {
         CardHead("Often Low in Your Diary", Orange)
         patterns.take(5).forEach { (n, x) -> Fact(n.label, "under 70% of your goal on ${x.first} of ${x.second} days") }
         Caption("This is a pattern in what you logged over 30 days. It isn't a diagnosis, and only a blood test can show a deficiency.")
     }
-    QuietButton("Nutrient Goals", Modifier.fillMaxWidth(), icon = Ico.Pencil) { w.settings(SettingsPage.NUTRIENTS) }
     open?.let { n ->
         val goal = goals.getValue(n)
         Panel(n.label, { open = null }) {
@@ -201,6 +274,27 @@ fun NutrientFields(start: Nutrition, factor: Double, change: (Nutrition) -> Unit
         pair.forEach { n -> Entry(texts[n].orEmpty(), { t -> texts[n] = t; change(texts.mapNotNull { (k, v) -> number(v)?.takeIf { it >= 0 }?.let { k to it } }.toMap()) }, "${n.label} (${n.unit})", Modifier.weight(1f), KeyboardType.Decimal) }
         if (pair.size == 1) Spacer(Modifier.weight(1f))
     } }
+}
+
+/** Which of the day's foods have something in them you want to look out for, and what stands out about the rest. */
+@Composable
+private fun DietCheck(entries: List<FoodLogEntry>, dao: FoodDao, w: World) {
+    val context = LocalContext.current
+    val diet = remember { diet(context) }
+    val saved by remember { dao.foods() }.collectAsState(emptyList())
+    // What a food lists as ingredients is kept with the food, not with each time it was eaten
+    val full = remember(entries, saved) { entries.distinctBy { it.foodId ?: it.name }.map { e -> foodOf(e).let { f -> saved.firstOrNull { it.id == e.foodId }?.let { s -> f.copy(ingredients = s.ingredients, allergens = s.allergens) } ?: f } } }
+    Group {
+        CardHead("Allergies & Diet", Orange)
+        if (diet.empty) { Caption("Choose what you avoid, and foods that contain it are marked here and in the search."); QuietButton("Set Up", Modifier.fillMaxWidth()) { w.settings(SettingsPage.DIET) } }
+        else {
+            val hits = full.mapNotNull { f -> dietHits(f, diet)?.takeIf { it.isNotEmpty() }?.let { f.name to it } }
+            val unknown = full.count { dietHits(it, diet) == null }
+            hits.forEach { (name, l) -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Icon24(Ico.Alert, null, Orange, 17.dp); Text("$name: ${l.joinToString { it.label.lowercase() }}", Modifier.weight(1f), color = Ink, fontSize = 14.sp) } }
+            if (hits.isEmpty()) Text(if (unknown == full.size) "None of these foods list their ingredients." else "No match in the foods that list their ingredients.", color = Ink, fontSize = 14.sp)
+            if (unknown in 1 until full.size) Caption("$unknown of ${full.size} foods don't list any. Always read the package.") else Caption("This only knows what a database says about a food. Always read the package.")
+        }
+    }
 }
 
 /** What still fits: your own foods and recipes against the rest of the day. */

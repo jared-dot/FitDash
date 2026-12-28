@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -27,7 +28,11 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.time.LocalDate
 
-/** Every new page on a real screen with a real database, and what happens to data from before. */
+/** A world without a way out, or one that writes down where it would have led. */
+internal fun testWorld(c: Context, sets: List<SetEntry> = emptyList(), body: List<BodyEntry> = emptyList(), t: Targets = Targets(170.0, 4, 6500, 480, 1700, 150, 150, 60, 5.0, 90, goalWeight = 165.0, goalFat = 15.0), led: (String) -> Unit = {}) =
+    World(database(c).sets(), sets, body, body, listOf(DayFood("${LocalDate.now()}", 900.0, 60.0, 90.0, 30.0, 3)), Me(), t, samples[0], Movements(), false, {}, { led("log") }, { led("routines") }, { led("food $it") }, { led("$it") }, { led("$it") }, { led("$it") })
+
+/** Every page on a real screen with a real database, and what happens to data from before. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h800dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -44,15 +49,30 @@ class PlacesTest {
     @Before fun start() { runBlocking { lookStore(app).setTemplate(AppTemplate.GTA6); lookStore(app).setPalette(null) } }
     @After fun reset() { Look.show(Night); Meals.save(app, Meals.usual) }
 
-    private fun world(sets: List<SetEntry>, body: List<BodyEntry>) = World(database(app).sets(), sets, body, body, listOf(DayFood("$today", 900.0, 60.0, 90.0, 30.0, 3)), Me(), t, samples[0], Movements(), false, {}, {}, {}, {}, {}, {})
+    private fun world(sets: List<SetEntry>, body: List<BodyEntry>) = testWorld(app, sets, body, t)
+
+    /** A part of a tab the way the app shows it. */
+    @androidx.compose.runtime.Composable
+    private fun Part(p: Section, w: World) { val day = androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(today.toEpochDay()) }; when (p) {
+        Section.DIARY -> NutritionScreen(samples[0], t, false, false, day = day, w = w) {}
+        Section.RECIPES -> RecipesScreen(w, false) {}
+        Section.LOG -> LogScreen(w.dao, w.sets, t, Movements(), w) {}
+        Section.OVERVIEW -> ProgressScreen(w.dao, w.sets, w.raw, w.body, w.food, t, w.day, false, 0L, w) {}
+        Section.BODY -> BodyScreen(w.dao, w.raw, w.me, null, t, {}, w) {}
+        else -> SectionScreen(p, w, today, {}) {}
+    } }
 
     @Test fun `every page opens in every template, empty and full`() {
         val db = database(app)
         val sets = (0L..60L step 2).flatMap { d -> listOf("Barbell Squat", "Flat Barbell Bench Press", "Barbell Row").flatMapIndexed { e, n -> List(3) { i -> SetEntry(id = d * 100 + e * 10 + i + 1, date = "${today.minusDays(60 - d)}", exercise = n, category = "", weight = 100.0 + d, reps = 8, rpe = 8.0, position = e + 1) } } }
         val body = (0L..40L).map { BodyEntry("${today.minusDays(40 - it)}", 175 - it / 10.0, if (it % 10 == 0L) 20 - it / 20.0 else null, MANUAL) }
-        var world by mutableStateOf(world(emptyList(), emptyList())); var place by mutableStateOf(Place.WATER)
-        compose.setContent { AppTheme { key(place, world) { PlaceScreen(place, world) {} } } }
-        fun tour(what: String) { for (p in Place.entries) { compose.runOnIdle { place = p }; compose.waitForIdle(); try { compose.onAllNodesWithText(p.title, useUnmergedTree = true)[0].assertExists() } catch (e: AssertionError) { if (p != Place.SEARCH) throw AssertionError("$p, $what", e) } } }
+        var world by mutableStateOf(world(emptyList(), emptyList())); var place by mutableStateOf(Place.WATER); var part by mutableStateOf<Section?>(null)
+        compose.setContent { AppTheme { key(place, part, world) { part?.let { Part(it, world) } ?: PlaceScreen(place, world) {} } } }
+        fun titled(title: String, what: String) { compose.waitForIdle(); try { compose.onAllNodesWithText(title, useUnmergedTree = true)[0].assertExists() } catch (e: AssertionError) { throw AssertionError(what, e) } }
+        fun tour(what: String) {
+            for (p in Place.entries.filter { it.section == null && it != Place.SEARCH }) { compose.runOnIdle { part = null; place = p }; titled(p.title, "$p, $what") }
+            for (p in Section.entries) { compose.runOnIdle { part = p }; titled(p.title, "$p, $what"); Section.of(p.tab).forEach { titled(it.label, "$it next to $p, $what") } }
+        }
         tour("empty")
         val now = System.currentTimeMillis()
         runBlocking {
@@ -70,6 +90,37 @@ class PlacesTest {
         compose.runOnIdle { world = world(sets, body) }
         tour("full, GTA 6")
         for (look in listOf(AppTemplate.LIQUID_GLASS, AppTemplate.SWISS, AppTemplate.WARM_PAPER)) { runBlocking { lookStore(app).setTemplate(look); lookStore(app).setPalette(PalettePreset.OCEAN) }; compose.waitUntil(5_000) { Look.now.template == look }; tour("$look") }
+    }
+
+    @Test fun `everything new belongs to a tab, and the day can be done from Home`() {
+        assertEquals(listOf("Home", "Food", "Workouts", "Progress", "Health"), Tab.entries.map { it.label }); assertTrue(Tab.entries.drop(1).all { Section.of(it).size == 4 })
+        assertEquals("each part but the first of a tab can be searched for", Section.entries.toSet() - setOf(Section.DIARY, Section.LOG, Section.OVERVIEW), Place.entries.mapNotNull { it.section }.toSet()); assertTrue(Place.entries.all { it.section == null || it.section!!.tab == it.tab })
+
+        val db = database(app); val led = mutableListOf<String>()
+        runBlocking { db.track().run { saveMed(Med(id = 77, name = "Iron", dose = "18 mg", times = "0")); clearDaily("$today", TrackKind.MOOD); sinceNow(TrackKind.WATER, "$today").forEach { delete(it) } } }
+        val world = testWorld(app) { led += it }
+        compose.setContent { AppTheme { androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) { TodayCard(world, rememberCardFacts(DashCard.usual, today)) {} } } }
+        compose.onNodeWithContentDescription("Add 250 ml of water").performScrollTo().performClick()
+        compose.waitUntil(5_000) { runBlocking { db.track().sinceNow(TrackKind.WATER, "$today").sumOf { it.value } == 250.0 } }
+        compose.onNodeWithContentDescription("Mood Good").performScrollTo().performClick(); compose.waitUntil(5_000) { compose.onAllNodesWithText("Good Day").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Take Iron").performScrollTo().performClick(); compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Take Iron").fetchSemanticsNodes().isEmpty() }
+        assertEquals(1.0, runBlocking { db.track().sinceNow(TrackKind.MED, "$today") }.single { it.second == 77.0 }.value, 0.0)
+        compose.onNodeWithText("Good Day").performScrollTo().performClick(); compose.onNodeWithText("Water").performScrollTo().performClick(); assertEquals(listOf("WELLNESS", "WATER"), led)
+        runBlocking { db.track().deleteMed(Med(id = 77, name = "Iron")) }
+    }
+
+    @Test fun `a program shows on its days, and starting it fills the workout`() {
+        val db = database(app); val p = Program(id = 1, name = "Base", weeks = 4, start = "2026-12-21", active = true)
+        val days = listOf(ProgramDay(id = 1, programId = 1, week = 1, weekday = 1, routineDayId = 9), ProgramDay(id = 2, programId = 1, week = 2, weekday = 3, routineDayId = 9, phase = DELOAD), ProgramDay(id = 3, programId = 2, week = 1, weekday = 2, routineDayId = 9))
+        val by = plannedWorkouts(listOf(p, Program(id = 2, name = "Other", weeks = 4)), days)
+        assertEquals(setOf(LocalDate.of(2026, 12, 21), LocalDate.of(2026, 12, 30)), by.keys); assertEquals("Week 2 of 4, ${DELOAD.lowercase()}", by.getValue(LocalDate.of(2026, 12, 30)).title); assertTrue(plannedWorkouts(listOf(p.copy(active = false)), days).isEmpty())
+        runBlocking {
+            val routine = db.sets().addRoutine(Routine(name = "Push Pull")); val day = db.sets().addDay(RoutineDay(routineId = routine, name = "Push")); db.sets().addPlans(listOf(RoutineExercise(dayId = day, exercise = "Planned Press", category = "Chest", position = 1)))
+            db.track().createProgram(Program(name = "Now", weeks = 1, start = "${startOfWeek(today)}", active = true), listOf(ProgramDay(programId = 0, week = 1, weekday = 1, routineDayId = day)))
+            val now = db.track().programDays().first().last(); val book = Book(db.sets().routines().first(), db.sets().days().first(), db.sets().plans().first())
+            assertEquals("Push Pull, Push", book.nameOf(now)); startPlanned(app, db.sets(), book, now, emptyList(), Movements())
+            assertTrue(db.sets().snapshot().any { it.exercise == "Planned Press" && !it.done && it.date == "$today" }); assertEquals("$today", db.track().programDays().first().first { it.id == now.id }.done)
+        }
     }
 
     @Test fun `every muscle is on the body where it belongs, and a tap finds it at any size`() {

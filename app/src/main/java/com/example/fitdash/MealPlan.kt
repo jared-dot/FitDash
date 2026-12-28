@@ -83,8 +83,8 @@ fun PlanPlace(w: World) {
                 Column(Modifier.weight(1f)) {
                     CardHead(if (date == today) "Today" else date.format(short), if (date == today) Accent else Ink)
                     val planned = mine.map { it.macros }.total(); val had = eaten.filter { it.date == "$date" }.map { it.macros }.total()
-                    if (mine.isNotEmpty()) Caption("Planned ${planned.short()}")
-                    if (had.kcal > 0) Caption("Eaten ${had.short()}")
+                    if (mine.isNotEmpty()) { Caption("Planned ${planned.short()}"); Bar((planned.kcal / w.t.kcal).toFloat(), Gold, Modifier.padding(top = 3.dp, bottom = 5.dp).fillMaxWidth().height(5.dp)) }
+                    if (had.kcal > 0) { Caption("Eaten ${had.short()}"); Bar((had.kcal / w.t.kcal).toFloat(), if (had.kcal > w.t.kcal * 1.1) Orange else Green, Modifier.padding(top = 3.dp, bottom = 3.dp).fillMaxWidth().height(5.dp)) }
                 }
                 IconBtn(Ico.Plus, "Plan a meal on ${date.format(short)}", Accent) { adding = date }
             }
@@ -108,8 +108,9 @@ fun PlanPlace(w: World) {
         } }
         QuietButton("Shopping List", Modifier.weight(1f), icon = Ico.Label) { keep { track.newShopping(shoppingFor(track.plannedNow("${maxOf(monday, today)}", "${monday.plusDays(6)}"), recipes.associateBy { it.saved.id })) }; w.go(Place.SHOPPING) }
     }
+    QuietButton("What Fits Today", Modifier.fillMaxWidth()) { w.go(Place.FITS) }
     if (meals.isNotEmpty()) QuietButton("Clear This Week", Modifier.fillMaxWidth(), Red) { clearing = true }
-    Caption("Planned meals don't count toward your day until you tick them. The shopping list takes what's left of the week and replaces the list from before.")
+    Caption("The bars go up to your ${"%,d".format(w.t.kcal)} kcal. Planned meals don't count toward your day until you tick them. The shopping list takes what's left of the week and replaces the list from before.")
     if (clearing) ConfirmPanel("Clear this week's plan?", "What's already in your diary stays there.", "Clear", { clearing = false }) { keep { meals.forEach { track.deletePlan(it) } } }
     adding?.let { date -> PlanPanel(date, recipes, recentFoods(foods), { adding = null }) { m -> keep { track.plan(listOf(m)) } } }
 }

@@ -82,7 +82,7 @@ fun nextExercise(day: List<SetEntry>): String? {
 private enum class Sheet { None, Calendar, Copy, SaveRoutine, Finish }
 
 @Composable
-fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movements, back: () -> Unit) {
+fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movements, w: World, routines: Boolean = false, routinesDone: () -> Unit = {}, back: () -> Unit) {
     val scope = rememberCoroutineScope()
     // Each pager page is one day, counted from 1970
     val today = LocalDate.now().toEpochDay().toInt()
@@ -91,6 +91,9 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
     val iso = date.toString()
     var training by rememberSaveable { mutableStateOf<String?>(null) }
     var picking by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(routines) { if (routines) { picking = true; routinesDone() } }
+    // What the running program has for each day
+    val planned = rememberPlanned()
     var sheet by remember { mutableStateOf(Sheet.None) }
     var menu by remember { mutableStateOf(false) }
     var options by remember { mutableStateOf<Session?>(null) }
@@ -185,6 +188,7 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
                     }
                 }
             }
+            SectionTabs(Section.LOG, w.open)
             Row(Modifier.fillMaxWidth().barRow(), verticalAlignment = Alignment.CenterVertically) {
                 IconBtn(Ico.Left, "Previous day") { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }
                 Column(Modifier.weight(1f).clip(SmallShape).clickable(onClickLabel = "Go to today") { scope.launch { pager.scrollToPage(today) } }.padding(vertical = 10.dp),
@@ -207,6 +211,7 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
             val shown = mover.view(day) { it.name }
             val groups = shown.map { it.superset }
             LazyColumn(Modifier.fillMaxSize(), list, contentPadding = pagePad.let { PaddingValues(top = it.top + 12.dp, bottom = it.bottom + 12.dp) }) {
+                if (!compact) planned[LocalDate.ofEpochDay(page.toLong())]?.takeIf { !it.done }?.let { p -> item(key = "planned") { PlannedWorkoutCard(p, book, page <= today) { save { startPlanned(context, dao, book, p.day, sets, movements, LocalDate.ofEpochDay(page.toLong())) } } } }
                 if (day.isEmpty()) item { EmptyDay(book.routines.isNotEmpty(), { picking = true }) { sheet = Sheet.Copy } }
                 // An exercise is in a day once, so its name stands for the row wherever it moves
                 itemsIndexed(shown, key = { _, s -> s.name }, contentType = { _, _ -> compact }) { i, session ->
@@ -229,7 +234,7 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
 
     val close = { sheet = Sheet.None }
     when (sheet) {
-        Sheet.Calendar -> CalendarPanel(byDate.filterValues { day -> day.any { it.done } }.keys, date, close) {
+        Sheet.Calendar -> CalendarPanel(byDate.filterValues { day -> day.any { it.done } }.keys, date, close, planned.values.filter { !it.done }.map { "${it.date}" }.toSet()) {
             close()
             scope.launch { pager.scrollToPage(it.toEpochDay().toInt().coerceIn(0, today + 3649)) }
         }
@@ -301,6 +306,15 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
             ActionRow(Ico.Refresh, if (count == 1) "Start over with 1 open set" else "Start over with $count open sets") { close(); replace(old, lift, false) }
         }
     }
+}
+
+/** What the program has for this day, at the top of it. */
+@Composable
+private fun PlannedWorkoutCard(p: PlannedWorkout, book: Book, now: Boolean, start: () -> Unit) = Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).card().padding(horizontal = 16.dp, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Text(p.program.name, color = Pink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    Text(book.nameOf(p.day), color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+    Text(p.title + if (p.day.target.isBlank()) "" else ". ${p.day.target}", color = Muted, fontSize = 13.sp)
+    if (now) MainButton("Start This Workout", Modifier.fillMaxWidth(), onClick = start)
 }
 
 @Composable

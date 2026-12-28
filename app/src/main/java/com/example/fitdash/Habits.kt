@@ -152,8 +152,8 @@ fun FastingPlace() {
 // ---- Mood and the check-in ----
 
 val moods = listOf("Awful", "Bad", "Okay", "Good", "Great")
-private val moodColors get() = listOf(Red, Orange, Gold, Teal, Green)
-private suspend fun answer(track: TrackDao, date: LocalDate, kind: String, value: Int?, note: String = "") { if (value == null) track.clearDaily("$date", kind) else track.saveDaily(listOf(DailyMetric("$date", kind, value.toDouble(), note = note, at = System.currentTimeMillis()))) }
+val moodColors get() = listOf(Red, Orange, Gold, Teal, Green)
+suspend fun answer(track: TrackDao, date: LocalDate, kind: String, value: Int?, note: String = "") { if (value == null) track.clearDaily("$date", kind) else track.saveDaily(listOf(DailyMetric("$date", kind, value.toDouble(), note = note, at = System.currentTimeMillis()))) }
 
 @Composable
 fun MoodPlace() {
@@ -166,13 +166,7 @@ fun MoodPlace() {
     DayBar(date) { date = it }
     Group {
         CardHead(mine?.let { moods[it.value.roundToInt().coerceIn(1, 5) - 1] } ?: "How was the day?", Violet)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            moods.forEachIndexed { i, m ->
-                Column(Modifier.weight(1f).clip(SmallShape).then(if (mine?.value?.roundToInt() == i + 1) Modifier.background(fillOf(moodColors[i])) else Modifier.background(Well)).semantics { contentDescription = "Mood $m" }.tap { keep { answer(track, date, TrackKind.MOOD, if (mine?.value?.roundToInt() == i + 1) null else i + 1, mine?.note.orEmpty()) } }.padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("${i + 1}", color = if (mine?.value?.roundToInt() == i + 1) textOn(fillOf(moodColors[i])) else Ink, fontSize = 18.sp); Text(m, color = if (mine?.value?.roundToInt() == i + 1) textOn(fillOf(moodColors[i])) else Muted, fontSize = 11.sp, maxLines = 1)
-                }
-            }
-        }
+        MoodRow(date, mine?.value?.roundToInt())
         if (mine != null) key(date) {
             var note by remember { mutableStateOf(mine.note) }
             Entry(note, { note = it.take(500); val text = note; keep { answer(track, date, TrackKind.MOOD, mine.value.roundToInt(), text) } }, "Note, optional", singleLine = false)
@@ -267,6 +261,22 @@ fun CaffeinePlace() {
 
 // ---- Medication and supplements ----
 
+/** The times of one of them on a day, each to be ticked off. One without times can still be ticked off once a day. */
+@Composable
+fun DoseRows(m: Med, iso: String, given: List<Tracked>) {
+    val track = rememberTrack()
+    m.minutes.ifEmpty { listOf(-1) }.forEach { minute ->
+        val done = given.lastOrNull { it.second == m.id.toDouble() && it.third == minute.toDouble() }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (minute < 0) "Any time" else clock(minute), Modifier.weight(1f), color = Muted, fontSize = 14.sp)
+            Chips(listOf("Taken", "Skipped"), { done != null && (done.value == 1.0) == (it == 0) }) { i ->
+                val again = done != null && (done.value == 1.0) == (i == 0)
+                keep { if (again) track.forgetDose(iso, m.id.toDouble(), minute.toDouble()) else track.dose(m, iso, minute, i == 0, System.currentTimeMillis()) }
+            }
+        }
+    }
+}
+
 @Composable
 fun MedsPlace() {
     val context = LocalContext.current
@@ -285,17 +295,7 @@ fun MedsPlace() {
             list.forEach { m ->
                 Rule()
                 ActionTitle(m.name + if (m.dose.isBlank()) "" else ", ${m.dose}", if (!m.active) "Paused" else m.note) { editing = m }
-                // One without times can still be ticked off once a day
-                if (m.active) m.minutes.ifEmpty { listOf(-1) }.forEach { minute ->
-                    val done = mine.lastOrNull { it.second == m.id.toDouble() && it.third == minute.toDouble() }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(if (minute < 0) "Any time" else clock(minute), Modifier.weight(1f), color = Muted, fontSize = 14.sp)
-                        Chips(listOf("Taken", "Skipped"), { done != null && (done.value == 1.0) == (it == 0) }) { i ->
-                            val again = done != null && (done.value == 1.0) == (i == 0)
-                            keep { if (again) track.forgetDose("$date", m.id.toDouble(), minute.toDouble()) else track.dose(m, "$date", minute, i == 0, System.currentTimeMillis()) }
-                        }
-                    }
-                }
+                if (m.active) DoseRows(m, "$date", mine)
             }
         }
     }

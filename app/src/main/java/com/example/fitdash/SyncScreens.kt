@@ -67,6 +67,9 @@ fun FinishCard(day: List<SetEntry>, detail: WorkoutDetail?, today: Boolean, open
     val more = listOfNotNull(when_.ifEmpty { null }, detail?.rpe?.let { "RPE ${fmt(it)}: ${effortWords(it).replaceFirstChar { c -> c.lowercase() }}" }, detail?.notes?.ifBlank { null }).joinToString(". ")
     Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (more.isNotEmpty()) Text(more, color = Muted, fontSize = 13.sp)
+        // What the day trained, in sets for each muscle
+        val trained = remember(day) { day.firstOrNull()?.let { java.time.LocalDate.parse(it.date) }?.let { d -> muscleVolume(day, d, d).filterValues { it >= 1 }.toList().sortedByDescending { it.second }.take(5) }.orEmpty() }
+        if (trained.isNotEmpty()) Text("Sets: " + trained.joinToString(", ") { (m, n) -> "${m.label} ${fmt(tenth(n))}" }, color = Muted, fontSize = 13.sp)
         if (today && detail?.finished != true) MainButton("Finish Workout", Modifier.fillMaxWidth(), Teal, onClick = open) else QuietButton("Workout Details", Modifier.fillMaxWidth(), onClick = open)
     }
 }

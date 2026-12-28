@@ -116,7 +116,7 @@ class TemplateTest {
             StatCard("Strength", "2/4 workouts this week", "Novice • Level 2/5", Pink, 2f, Glyph.Heart, null, {}, if (folds) Fold(open) { flips++; open = !open } else null, { doubles++ }, info = { standards++ }, chip = true, way = "45% to Intermediate") {
                 MainButton("Open Workout Log") { log++ }
             }
-            ProgressCard { progress++ }
+            NavCard(Ico.Trend, "Progress", "Trends & Body Composition") { progress++ }
         } } }
         compose.waitUntil(5_000) { Look.now.signature }
         compose.onNodeWithText("Open Workout Log").performClick(); compose.onNodeWithText("Novice • Level 2/5").performClick()

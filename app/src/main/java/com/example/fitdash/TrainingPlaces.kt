@@ -57,8 +57,9 @@ private fun VolumeLegend(r: VolumeRules) = Column(verticalArrangement = Arrangem
 
 fun volumeRules(c: Context): VolumeRules = prefs(c).let { p -> VolumeRules(p.getString("volume_low", null)?.toIntOrNull()?.takeIf { it in 1..40 } ?: 10, p.getString("volume_high", null)?.toIntOrNull()?.takeIf { it in 2..60 } ?: 20, p.getString("volume_half", null)?.toDoubleOrNull()?.takeIf { it in 0.0..1.0 } ?: 0.5, p.getBoolean("volume_hard", false)) }
 
+/** How the week's training is spread, how hard it was, and what came of it. */
 @Composable
-fun MusclesPlace(w: World) {
+fun AnalysisSection(w: World) {
     val context = LocalContext.current
     val today = LocalDate.now()
     var rules by remember { mutableStateOf(volumeRules(context)) }
@@ -111,18 +112,54 @@ fun MusclesPlace(w: World) {
     }
     Group {
         CardHead("Sets per Muscle", Pink)
-        sets.toList().sortedByDescending { it.second }.forEach { (m, n) ->
+        var whole by rememberSaveable { mutableStateOf(false) }
+        sets.toList().sortedByDescending { it.second }.take(if (whole) 18 else 6).forEach { (m, n) ->
             val state = volumeState(n, rules)
             Column(Modifier.clip(SmallShape).clickable(onClickLabel = "Show ${m.label}") { chosen = m; if (back && !m.back || !back && !m.front) back = !back; opened = true }.padding(vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Text(m.label, Modifier.weight(1f), color = if (n == 0.0) Muted else Ink, fontSize = 15.sp); if (n > 0) Icon24(iconOf(state), state.label, colorOf(state), 15.dp); Text(fmt(tenth(n)), color = if (n == 0.0) Muted else Ink, fontSize = 15.sp) }
                 Bar((n / rules.high).toFloat(), colorOf(state), Modifier.fillMaxWidth().height(4.dp))
             }
         }
+        QuietButton(if (whole) "Show Less" else "Show All Muscles", Modifier.fillMaxWidth()) { whole = !whole }
     }
-    val quiet = remember(w.sets, rules) { neglected(w.sets, today, rules) }
-    if (quiet.isNotEmpty()) Group { CardHead("Little Work in Two Weeks", Orange); Text(quiet.joinToString { it.label }, color = Ink, fontSize = 15.sp) }
+    val spread = remember(w.sets, ago, rules) { balance(w.sets, from, from.plusDays(6), rules) }
+    if (spread.values.sum() > 0) Group {
+        CardHead("Balance", Violet)
+        balanceWords(spread)?.let { Text(it, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
+        val most = spread.values.max()
+        spread.forEach { (k, n) -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Text(k.label, Modifier.width(44.dp), color = Muted, fontSize = 14.sp); Bar(n / most.toFloat(), when (k) { Work.PUSH -> Pink; Work.PULL -> Blue; Work.LEGS -> Teal; Work.CORE -> Gold }, Modifier.weight(1f).height(9.dp)); Text("$n", Modifier.width(26.dp), color = Ink, fontSize = 14.sp, textAlign = TextAlign.End) } }
+        val quiet = remember(w.sets, rules) { neglected(w.sets, today, rules) }
+        if (quiet.isNotEmpty()) { Rule(); Text("Little work in two weeks: ${quiet.joinToString { it.label.lowercase() }}", color = Orange, fontSize = 14.sp, lineHeight = 20.sp) }
+        Caption("Sets that train it directly.")
+    }
+
+    val (load, advice, _) = rememberLoad(w)
     Group {
-        CardHead("How Sets Are Counted")
+        CardHead("Load & Recovery", Pink)
+        Text(loadWords(load.last().ratio), color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Bars((27 downTo 0).map { d -> load.getOrNull(load.lastIndex - d)?.short?.takeIf { it > 0 } }, Pink, load.last().long.takeIf { it > 0 }, "Pounds lifted a day, over the last four weeks")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Icon24(if (advice.worthIt) Ico.Alert else Ico.Check, null, if (advice.worthIt) Orange else Green, 17.dp); Text(if (advice.worthIt) "An easier week may help: ${advice.signs.first().replaceFirstChar { it.lowercase() }}" else "No reason for a deload right now", Modifier.weight(1f), color = Ink, fontSize = 14.sp, lineHeight = 20.sp) }
+        QuietButton("Open Load & Recovery", Modifier.fillMaxWidth()) { w.go(Place.LOAD) }
+    }
+    val steady = remember(w.sets, w.t.gym) { consistency(w.sets, w.t.gym, today) }
+    Group {
+        CardHead("Consistency", Teal)
+        Big("${steady.thisWeek} of ${w.t.gym}", "workouts this week", if (steady.thisWeek >= w.t.gym) Green else Ink)
+        val trained = remember(w.sets) { w.sets.filter { it.done }.map { it.date }.toSet() }
+        Bars((11 downTo 0).map { a -> startOfWeek(today).minusWeeks(a.toLong()).let { s -> (0L..6L).count { "${s.plusDays(it)}" in trained }.toDouble().takeIf { it > 0 } } }, Teal, w.t.gym.toDouble(), "Workouts each week")
+        Caption("Streak: ${if (steady.current == 1) "1 week" else "${steady.current} weeks"} at your goal, longest ${steady.longest}")
+        QuietButton("Open Consistency", Modifier.fillMaxWidth()) { w.go(Place.CONSISTENCY) }
+    }
+    val won = remember(w.sets) { recordHistory(w.sets).sortedWith(compareByDescending<SetEntry> { it.date }.thenByDescending { it.weight }) }
+    Group {
+        CardHead("Latest Records", Gold)
+        if (won.isEmpty()) Caption("The first day of an exercise sets the mark, so records start with the second.")
+        won.distinctBy { it.exercise to it.date }.take(4).forEach { x -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) { Icon24(Ico.Trophy, null, Gold, 16.dp); Column(Modifier.weight(1f)) { Text(plainName(x.exercise).ifEmpty { x.exercise }, color = Ink, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Caption(dayTitle(LocalDate.parse(x.date))) }; Text("${fmt(x.weight)} lbs × ${x.reps}", color = Ink, fontSize = 15.sp) } }
+        QuietButton("All Records", Modifier.fillMaxWidth(), icon = Ico.Trophy) { w.go(Place.RECORDS) }
+    }
+    var counting by remember { mutableStateOf(false) }
+    QuietButton("How Sets Are Counted", Modifier.fillMaxWidth(), icon = Ico.Pencil) { counting = true }
+    if (counting) Panel("How Sets Are Counted", { counting = false }) {
         var low by remember { mutableStateOf("${rules.low}") }; var high by remember { mutableStateOf("${rules.high}") }
         fun save(key: String, value: String) { prefs(context).edit().putString(key, value).apply(); rules = volumeRules(context) }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Entry(low, { low = it; save("volume_low", it.trim()) }, "Target from", Modifier.weight(1f), KeyboardType.Number); Entry(high, { high = it; save("volume_high", it.trim()) }, "Target to", Modifier.weight(1f), KeyboardType.Number) }
@@ -192,16 +229,24 @@ fun RecordsPlace(w: World) {
 
 // ---- Load ----
 
+/** The load of each day, whether an easier week makes sense, and the minutes slept by day. */
 @Composable
-fun LoadPlace(w: World) {
+fun rememberLoad(w: World): Triple<List<Load>, DeloadAdvice, Map<LocalDate, Int>> {
     val today = LocalDate.now()
     val track = rememberTrack()
     val daily by remember { track.daily() }.collectAsState(emptyList())
     val load = remember(w.sets) { trainingLoad(w.sets, today) }
-    val last = load.last()
     val by = remember(daily) { daily.groupBy { it.kind }.mapValues { (_, l) -> l.map { Point(LocalDate.parse(it.date), it.value) } } }
     val sleep = (by[TrackKind.SLEEP].orEmpty().associate { it.date to it.value.roundToInt() } + (w.day.sleepDays.reversed().mapIndexed { i, m -> today.minusDays(i.toLong()) to m }.filter { it.second > 0 }))
     val advice = remember(w.sets, daily) { deloadAdvice(w.sets, today, (6 downTo 0).map { sleep[today.minusDays(it.toLong())] ?: 0 }, w.t.sleepMin, by[CheckIn.SORENESS.key].orEmpty().filter { it.date > today.minusDays(7) }.map { it.value.roundToInt() }, baseline(by[TrackKind.RESTING].orEmpty(), today)?.let { b -> b.usual?.let { b.week to it } }) }
+    return Triple(load, advice, sleep)
+}
+
+@Composable
+fun LoadPlace(w: World) {
+    val today = LocalDate.now()
+    val (load, advice, sleep) = rememberLoad(w)
+    val last = load.last()
     Group {
         CardHead("Measured", Pink)
         Fact("Lifted a day, last 7 days", "%,.0f lbs".format(last.short)); Fact("Lifted a day, last 28 days", "%,.0f lbs".format(last.long))
@@ -455,12 +500,8 @@ fun ProgramsPlace(w: World) {
     var deleting by remember { mutableStateOf<Program?>(null) }
     val today = LocalDate.now()
     val trained = remember(w.sets) { w.sets.filter { it.done }.map { it.date }.toSet() }
-    fun nameOf(d: ProgramDay) = book.days.firstOrNull { it.id == d.routineDayId }?.let { day -> listOfNotNull(book.routines.firstOrNull { it.id == day.routineId }?.name, day.name).joinToString(", ") } ?: "Deleted routine day"
-    /** Its exercises go into today's workout unticked, as when a routine is started from the log. */
-    fun start(d: ProgramDay) { keep {
-        val routine = book.days.firstOrNull { it.id == d.routineDayId } ?: return@keep
-        w.dao.insert(setsForPhase(planSets(book.plansOf(routine), w.sets, "$today", w.movements), d.phase)); track.updateProgramDay(d.copy(done = "$today"))
-    }; w.openLog() }
+    fun nameOf(d: ProgramDay) = book.nameOf(d)
+    fun start(d: ProgramDay) { keep { startPlanned(context, w.dao, book, d, w.sets, w.movements) }; w.openLog() }
 
     val active = programs.firstOrNull { it.active }
     active?.start?.let { LocalDate.parse(it) }?.let { begin ->
@@ -505,7 +546,24 @@ fun ProgramsPlace(w: World) {
             }
         }
     }
-    MainButton("New Program", Modifier.fillMaxWidth()) { if (book.days.isEmpty()) toast(context, "Make a routine in the workout log first") else making = true }
+    MainButton("New Program", Modifier.fillMaxWidth()) { if (book.days.isEmpty()) toast(context, "Make a routine first. A program repeats its days.") else making = true }
+    GroupTitle("Routines")
+    if (book.routines.isEmpty()) Group { Text("A routine is a set of workouts you repeat, such as push, pull and legs. Start one whenever you like, or put it into a program.", color = Muted, fontSize = 15.sp, lineHeight = 21.sp) }
+    book.routines.forEach { r ->
+        Group {
+            CardHead(r.name)
+            val mine = book.daysOf(r)
+            if (mine.isEmpty()) Caption("No days yet")
+            mine.forEach { day ->
+                val plans = book.plansOf(day)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f)) { Text(day.name, color = Ink, fontSize = 15.sp); Caption(if (plans.isEmpty()) "No exercises yet" else plans.map { it.exercise }.distinct().let { l -> l.take(3).joinToString { plainName(it).ifEmpty { it } } + if (l.size > 3) " and ${l.size - 3} more" else "" }) }
+                    if (plans.isNotEmpty()) QuietButton("Start") { keep { w.dao.insert(planSets(plans, w.sets, "$today", w.movements)) }; w.openLog() }
+                }
+            }
+        }
+    }
+    QuietButton(if (book.routines.isEmpty()) "Create a Routine" else "Edit Routines", Modifier.fillMaxWidth(), icon = Ico.Pencil, onClick = w.openRoutines)
     if (making) NewProgramPanel(book, { making = false }) { p, d -> keep { track.createProgram(p, d) } }
     deleting?.let { p -> ConfirmPanel("Delete ${p.name}?", "Your routines and workouts stay.", "Delete", { deleting = null }) { keep { track.deleteProgram(p.id) } } }
     editing?.let { d ->
