@@ -56,7 +56,7 @@ val FoodLogEntry.nutrition: Nutrition get() = readNutrition(nutrients).scaledBy(
 fun sumKnown(all: List<Nutrition>): Nutrition = if (all.isEmpty()) emptyMap() else all.first().keys.filter { n -> all.all { n in it } }.associateWith { n -> all.sumOf { it.getValue(n) } }
 
 fun offNutrition(o: JSONObject): Nutrition = Nutrient.entries.mapNotNull { n -> o.optDouble("${n.off}_100g").takeIf { !it.isNaN() && it >= 0 }?.let { it * n.perGram }?.takeIf { it <= n.possible }?.let { n to it } }.toMap()
-fun usdaNutrition(value: (Int) -> Double?): Nutrition = Nutrient.entries.mapNotNull { n -> n.usda.firstNotNullOfOrNull { value(it) }?.takeIf { it <= n.possible }?.let { n to it } }.toMap()
+fun usdaNutrition(value: (Int) -> Double?): Nutrition = Nutrient.entries.mapNotNull { n -> n.usda.asList().firstNotNullOfOrNull { value(it) }?.takeIf { it <= n.possible }?.let { n to it } }.toMap()
 
 // ---- A day's totals ----
 

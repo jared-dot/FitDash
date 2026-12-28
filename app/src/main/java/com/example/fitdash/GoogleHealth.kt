@@ -84,13 +84,14 @@ fun googleHeart(rollup: String, resting: String): Map<LocalDate, HeartDay> {
 private class SleepStretch(val start: Instant, val end: Instant, val minutes: Int, val stages: Map<String, Int>)
 
 /** exercise, dataPoints. What wasn't measured stays out. */
-fun googleActivities(pages: List<String>, zone: ZoneId): List<Activity> = pages.flatMap { JSONObject(it).list("dataPoints") }.mapNotNull { it.optJSONObject("exercise") }.mapNotNull { e ->
-    val span = e.optJSONObject("interval") ?: return@mapNotNull null
-    val start = span.instant("startTime") ?: return@mapNotNull null
-    val end = span.instant("endTime")?.takeIf { it > start } ?: return@mapNotNull null
+fun googleActivities(pages: List<String>, zone: ZoneId): List<Activity> = pages.flatMap { JSONObject(it).list("dataPoints") }.mapNotNull { it.optJSONObject("exercise") }.mapNotNull { googleActivity(it, zone) }
+private fun googleActivity(e: JSONObject, zone: ZoneId): Activity? {
+    val span = e.optJSONObject("interval") ?: return null
+    val start = span.instant("startTime") ?: return null
+    val end = span.instant("endTime")?.takeIf { it > start } ?: return null
     val m = e.optJSONObject("metricsSummary")
     val name = e.optString("displayName").ifBlank { e.optString("exerciseType").lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() } }.ifBlank { "Workout" }
-    Activity(name, start.atZone(zone).toLocalDateTime(), Duration.between(start, end).toMinutes().toInt().coerceAtLeast(1), "Google Health", m?.num("distanceMillimeters")?.div(1000)?.takeIf { it >= 50 }, m?.num("caloriesKcal")?.takeIf { it >= 1 },
+    return Activity(name, start.atZone(zone).toLocalDateTime(), Duration.between(start, end).toMinutes().toInt().coerceAtLeast(1), "Google Health", m?.num("distanceMillimeters")?.div(1000)?.takeIf { it >= 50 }, m?.num("caloriesKcal")?.takeIf { it >= 1 },
         m?.num("elevationGainMillimeters")?.div(1000)?.takeIf { it >= 1 }, m?.num("averageHeartRateBeatsPerMinute")?.roundToInt()?.takeIf { it > 0 })
 }
 

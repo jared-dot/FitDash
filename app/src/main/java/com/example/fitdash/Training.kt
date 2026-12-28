@@ -23,7 +23,7 @@ private class MuscleRule(words: String, val worked: Worked) { val find = Regex(w
 private fun rule(words: String, primary: List<Muscle>, vararg secondary: Muscle) = MuscleRule(words, Worked(primary.toSet(), secondary.toSet()))
 
 /** Read from the top, and the first that fits counts, so the special cases come before the general ones. */
-private val rules = Muscle.run { listOf(
+private val rules = listOf(
     rule("close.?grip.*(bench|press)", listOf(Muscle.TRICEPS), Muscle.CHEST, Muscle.FRONT_DELTS),
     rule("(rear|reverse).*(delt|fly|raise)|face pull|reverse pec", listOf(Muscle.REAR_DELTS), Muscle.UPPER_BACK),
     rule("lateral|side raise|side delt", listOf(Muscle.SIDE_DELTS), Muscle.TRAPS),
@@ -49,7 +49,7 @@ private val rules = Muscle.run { listOf(
     rule("\\brows?\\b|t.?bar", listOf(Muscle.UPPER_BACK, Muscle.LATS), Muscle.BICEPS, Muscle.REAR_DELTS),
     rule("wrist|forearm|farmer|grip", listOf(Muscle.FOREARMS)), rule("reverse.*curl|hammer", listOf(Muscle.BICEPS, Muscle.FOREARMS)), rule("curl", listOf(Muscle.BICEPS), Muscle.FOREARMS),
     rule("oblique|side bend|twist|woodchop|side plank", listOf(Muscle.OBLIQUES), Muscle.ABS), rule("crunch|sit.?up|plank|leg raise|knee raise|ab wheel|rollout|\\babs?\\b", listOf(Muscle.ABS), Muscle.OBLIQUES),
-    rule("fly|flye|pec|crossover", listOf(Muscle.CHEST), Muscle.FRONT_DELTS), rule("bench|chest|push.?up", listOf(Muscle.CHEST), Muscle.FRONT_DELTS, Muscle.TRICEPS)) }
+    rule("fly|flye|pec|crossover", listOf(Muscle.CHEST), Muscle.FRONT_DELTS), rule("bench|chest|push.?up", listOf(Muscle.CHEST), Muscle.FRONT_DELTS, Muscle.TRICEPS))
 
 /** What an exercise trains, by its name, and by its category when the name says nothing. */
 fun musclesOf(name: String, category: String): Worked {
