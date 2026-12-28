@@ -926,7 +926,7 @@ def training():
     back()
     place('Plate Calculator')
     fill(0, '225')
-    back()
+    hide_keyboard()
     expect(shows('Each side: 2 × 45'), 'two plates a side')
     shot('85_plates', log=True)
     back()
@@ -945,7 +945,7 @@ def training():
     tap('Add exercise', scroll=False)
     time.sleep(1)
     fill(0, 'pulldown')
-    back()
+    hide_keyboard()
     tap('Lat Pulldown', scroll=False)
     time.sleep(1.5)
     expect(shows('Try ', False) and find('Use'), 'the last workout leads to a suggestion')
@@ -987,7 +987,7 @@ def body_and_reports():
     tap('All Trackers')
     tap('Search everything', scroll=False)
     fill(0, 'protein goal')
-    back()
+    hide_keyboard()
     expect(shows('Calories & Macros'), 'the search finds a setting')
     alive('body and reports')
 
@@ -1021,6 +1021,38 @@ def dashboard_cards():
     alive('the dashboard cards')
 
 
+def meals_and_plan():
+    """A meal with another name keeps its foods, and a planned meal goes into the diary once it's ticked."""
+    foods = sql("SELECT count(*) FROM FoodLogEntry WHERE meal='Lunch'")
+    fresh()
+    settings_page('Meals')
+    tap('Lunch', scroll=False)
+    fill(0, 'Midday Meal')
+    hide_keyboard()
+    tap('Save', scroll=False)
+    time.sleep(1)
+    expect(find('Midday Meal') and not find('Lunch'), 'a meal can be renamed')
+    check_food.open_diary()
+    expect(shows('Midday Meal') and sql("SELECT count(*) FROM FoodLogEntry WHERE meal='Lunch'") == foods, 'and keeps its foods')
+    sh(f'am force-stop {PKG}')
+    sh(f"sqlite3 {DB} \"INSERT INTO PlannedMeal(date,meal,name,servings,kcal,protein,carbs,fat,logged) VALUES('{check_food.today()}','Lunch','Planned Curry',1,600,40,60,20,0)\"; chown $(stat -c %u:%g {DATA}/databases) {DB}*")
+    fresh()
+    place('Meal Plan')
+    expect(shows('Planned Curry'), 'the plan shows its meals')
+    expect(count("FoodLogEntry WHERE name='Planned Curry'") == 0, 'which do not count yet')
+    tap('Add Planned Curry to the diary', scroll=False)
+    time.sleep(1.5)
+    expect(count("FoodLogEntry WHERE name='Planned Curry' AND meal='Lunch' AND round(kcal)=600") == 1 and find('In the diary'), 'one tap logs it')
+    shot('88_planned', log=True)
+    fresh()
+    settings_page('Meals')
+    tap('Midday Meal', scroll=False)
+    fill(0, 'Lunch')
+    hide_keyboard()
+    tap('Save', scroll=False)
+    alive('meals and the plan')
+
+
 def upgraded():
     """Installs this version over the last release, with data in it. Run on its own, because it starts with a clean phone."""
     old = os.environ.get('OLD_APK')
@@ -1034,7 +1066,7 @@ def upgraded():
     launch()
     sets = count('SetEntry')
     sh(f'am force-stop {PKG}')
-    sh(f"sqlite3 {DB} \"INSERT INTO FoodLogEntry(date,meal,name,brand,source,amount,unit,amountText,grams,kcal,protein,carbs,fat,note,at,run,wasteGrams) VALUES('{check_food.today()}','Dinner','Old Adobo','','LOCAL',100,'GRAM','100 g',100,250,20,5,15,'',1,0,0)\"")
+    sh(f"sqlite3 {DB} \"INSERT INTO FoodLogEntry(date,meal,name,brand,source,amount,unit,amountText,grams,kcal,protein,carbs,fat,note,at,run,wasteGrams) VALUES('{check_food.today()}','Dinner','Old Adobo','','LOCAL',100,'GRAM','100 g',100,250,20,5,15,'',1,0,0)\\"; chown $(stat -c %u:%g {DATA}/databases) {DB}*")
     result = adb('install', '-r', sys.argv[1])
     expect('Success' in result, f'this version installs over it with the same signature: {result.strip()[-60:]}')
     launch()
@@ -1064,7 +1096,8 @@ if __name__ == '__main__':
              'scan': (seed, dexa_data, check_food.labels, check_food.usda),
              'ai': (seed, check_food.angles, check_food.pieces, check_food.background),
              'setup': (check_setup.guide,),
-             'trackers': (upgraded, superset, trackers, training, body_and_reports, dashboard_cards, check_food.plates)}
+             'trackers': (upgraded, superset, trackers, training),
+             'places': (seed, body_and_reports, dashboard_cards, check_food.plates, meals_and_plan)}
     for part in parts[sys.argv[2]] if len(sys.argv) > 2 else dict.fromkeys(sum((parts[p] for p in ('app', 'looks', 'glass', 'food', 'meals', 'data')), ())):
         try:
             part()

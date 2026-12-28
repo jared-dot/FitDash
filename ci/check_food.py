@@ -943,7 +943,7 @@ def plates():
     sh(f'am force-stop {PKG}')
     values = ','.join(f"('{day}','{meal}','{name}','','PHOTO',100,'GRAM','100 g',100,{kcal},10,10,5,'',{i + 1},0,0,{scan})" for i, (name, kcal, meal, scan) in enumerate(
         (('Scan Rice', 200, 'Lunch', "'plate'"), ('Scan Fish', 150, 'Lunch', "'plate'"), ('Scan Greens', 40, 'Lunch', "'plate'"), ('By Hand', 90, 'Lunch', 'NULL'))))
-    sh(f'sqlite3 {DB} "INSERT INTO FoodLogEntry(date,meal,name,brand,source,amount,unit,amountText,grams,kcal,protein,carbs,fat,note,at,run,wasteGrams,scan) VALUES {values}"')
+    sh(f'sqlite3 {DB} "INSERT INTO FoodLogEntry(date,meal,name,brand,source,amount,unit,amountText,grams,kcal,protein,carbs,fat,note,at,run,wasteGrams,scan) VALUES {values}"; chown $(stat -c %u:%g {DATA}/databases) {DB}*')
     fresh()
     open_diary()
     expect(shows('Photo scan, 3 foods') and shows('390 kcal', False), 'three foods are one plate with its total')
