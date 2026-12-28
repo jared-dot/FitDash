@@ -82,7 +82,7 @@ def folding():
     # Next to the chevron, on the line with this week's workouts
     expect(find('% to ', False), 'the ring says how far the next level is')
     shot('03w_level', log=True)
-    line = find('workouts this week', False)
+    line = find('/4 workouts this week', False)
     touch(line[2], line[3])
     expect(title and find('Expand Strength') and not find('Open Workout Log'), 'a tap on the top part folds it')
     shot('03x_folded', log=True)
@@ -870,7 +870,7 @@ def superset():
 def today_card():
     """The day, done from Home. And nothing is left of the list everything used to be in."""
     fresh()
-    expect(find('How are you today?') and find('Water') and find('Workout'), 'Home starts with the day')
+    expect(find('How are you today?') and find('Water') and find('Workout', False), 'Home starts with the day')
     shot('81_today', log=True)
     tap('Add 250 ml of water', scroll=False)
     time.sleep(1)
@@ -889,7 +889,7 @@ def today_card():
     time.sleep(2)
     expect(count("Tracked WHERE kind='water'") == 1, 'and other apps are ignored until they are allowed')
     # What a summary is about is one tap away
-    for name, button, inside in (('Sleep', 'Sleep Details', 'Latest Night'), ('Nutrition', 'Nutrition Details', 'Nothing in the diary'), ('Weight', 'Log weight', None)):
+    for name, button, inside in (('Sleep', 'Sleep Details', 'Latest Night'), ('Nutrition', 'Nutrition Details', 'kcal'), ('Weight', 'Log weight', None)):
         fresh()
         card(name)
         if inside:
@@ -1008,7 +1008,7 @@ def workout_parts():
         back()
         expect(find('Training Analysis'), 'and back to the analysis')
     part('Workouts', 'Programs')
-    expect(shows('New Program') and shows('Routines'), 'programs are next to the routines they repeat')
+    expect(shows('New Program') and shows('ROUTINES'), 'programs are next to the routines they repeat')
     shot('84_programs', log=True)
     part('Workouts', 'Cardio')
     expect(shows('Add an Activity'), 'cardio is a part of Workouts')
@@ -1060,7 +1060,7 @@ def program():
     part('Workouts')
     expect(find('Start This Workout') and find('Winter Base'), 'the log has it on its day')
     tap('Calendar', scroll=False)
-    expect(find('Days with a gold ring are planned in your program.'), 'and the calendar marks it')
+    expect(find('Days in gold are planned in your program.'), 'and the calendar marks it')
     shot('86_calendar', log=True)
     tap('Close', scroll=False)
     tap('Start This Workout')
@@ -1129,12 +1129,12 @@ def dashboard_cards():
     tap('General Health')
     shot('89_cards', log=True)
     fresh()
-    expect(shows('Water') and shows('Recovery') and shows('Wellness'), 'a preset changes the cards')
+    expect(shows('Collapse Recovery') and shows('Collapse Micronutrients'), 'a preset changes the cards')
     up()
     shot('89_health', log=True)
-    tap('Water', scroll=False)
+    tap('Recovery', scroll=False)
     time.sleep(1.5)
-    expect(find('Collapse Water') and find('Open Water'), 'a new tile leads to its card')
+    expect(find('Collapse Recovery') and find('Collapse Recovery')[3] < 900 and find('Open Recovery'), 'a new tile leads to its own card')
     fresh()
     settings_page('Dashboard Cards')
     tap('Standard')
@@ -1145,7 +1145,7 @@ def dashboard_cards():
     fresh()
     shot('89_ocean', log=True)
     expect(find('Strength') and shows('Trends & Body Composition'), 'the signature look wears a palette')
-    up()
+    fresh()
     tap('Settings')
     up()
     tap('Original colors')

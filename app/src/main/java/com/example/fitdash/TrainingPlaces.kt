@@ -81,8 +81,8 @@ fun AnalysisSection(w: World) {
         IconBtn(Ico.Right, "Week after", if (ago > 0) Ink else Faint) { if (ago > 0) ago-- }
     }
     Group {
-        // Tall enough to see the muscles, and never taller than what fits under the bars
-        val tall = (LocalConfiguration.current.screenHeightDp * 0.66f).coerceIn(400f, 760f)
+        // Tall enough to see the muscles, and on a phone low enough for what a tap brings up to show below it
+        val tall = (LocalConfiguration.current.screenHeightDp * if (wide) 0.66f else 0.53f).coerceIn(380f, 760f)
         // A second tap on the same muscle opens everything about it
         val tapped = { m: Muscle -> if (chosen == m) opened = true else chosen = m }
         if (wide) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { listOf(false, true).forEach { b ->
@@ -129,7 +129,7 @@ fun AnalysisSection(w: World) {
         val most = spread.values.max()
         spread.forEach { (k, n) -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Text(k.label, Modifier.width(44.dp), color = Muted, fontSize = 14.sp); Bar(n / most.toFloat(), when (k) { Work.PUSH -> Pink; Work.PULL -> Blue; Work.LEGS -> Teal; Work.CORE -> Gold }, Modifier.weight(1f).height(9.dp)); Text("$n", Modifier.width(26.dp), color = Ink, fontSize = 14.sp, textAlign = TextAlign.End) } }
         val quiet = remember(w.sets, rules) { neglected(w.sets, today, rules) }
-        if (quiet.isNotEmpty()) { Rule(); Text("Little work in two weeks: ${quiet.joinToString { it.label.lowercase() }}", color = Orange, fontSize = 14.sp, lineHeight = 20.sp) }
+        if (quiet.isNotEmpty()) { Rule(); Text(if (quiet.size > 6) "Most muscles got little work in the last two weeks" else "Little work in two weeks: ${quiet.joinToString { it.label.lowercase() }}", color = Orange, fontSize = 14.sp, lineHeight = 20.sp) }
         Caption("Sets that train it directly.")
     }
 
@@ -512,7 +512,7 @@ fun ProgramsPlace(w: World) {
         Group {
             CardHead(active.name, Pink)
             Big(if (week < 1) "Starts ${dayTitle(begin)}" else if (week > active.weeks) "Finished" else "Week $week of ${active.weeks}")
-            Bar(mine.count { it.done != null } / mine.size.coerceAtLeast(1).toFloat(), Pink); Caption("${mine.count { it.done != null }} of ${mine.size} workouts done")
+            Bar(mine.count { it.done != null } / mine.size.coerceAtLeast(1).toFloat(), Pink); Caption("${mine.count { it.done != null }} of ${mine.size} ${if (mine.size == 1) "workout" else "workouts"} done")
             if (due != null) { Text(nameOf(due) + if (due.phase.isEmpty()) "" else " • ${due.phase}", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium); if (due.target.isNotBlank()) Caption(due.target); Caption("Planned for ${dayTitle(programDate(begin, due))}"); MainButton("Start This Workout", Modifier.fillMaxWidth(), Pink) { start(due) } }
             else if (next != null) Caption("Next: ${nameOf(next)}, ${dayTitle(programDate(begin, next))}")
         }
@@ -521,7 +521,7 @@ fun ProgramsPlace(w: World) {
     programs.forEach { p ->
         val mine = days.filter { it.programId == p.id }
         Group {
-            ActionTitle(p.name, "${p.weeks} weeks, ${mine.size} workouts" + if (p.active) ", running" else "") { open = if (open == p.id) null else p.id }
+            ActionTitle(p.name, "${p.weeks} weeks, ${mine.size} ${if (mine.size == 1) "workout" else "workouts"}" + if (p.active) ", running" else "") { open = if (open == p.id) null else p.id }
             if (open == p.id) {
                 val begin = p.start?.let { LocalDate.parse(it) }
                 (1..p.weeks).forEach { week ->

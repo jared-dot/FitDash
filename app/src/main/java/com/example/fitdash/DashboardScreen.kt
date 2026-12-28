@@ -142,8 +142,10 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             DashCard.SLEEP to Glance("Sleep", if (d.sleepMin > 0) hm(d.sleepMin) else "–", d.sleepMin / t.sleepMin.toFloat(), Violet, Glyph.Eye, sleepFlag(d, t)),
             DashCard.NUTRITION to Glance("Nutrition", "%,d".format(d.kcal), d.kcal / t.kcal.toFloat(), Gold, Glyph.Flame, nutritionFlag(d, t, minute)),
             DashCard.WEIGHT to Glance("Weight", b.weight?.let { "%.1f".format(it.value) } ?: "–", b.progress, Blue, Glyph.Scale, weightFlag(b, t.goalWeight)))
-        AtAGlance((cards - DashCard.TODAY).map { card -> glances[card] ?: glanceOf(card, extra, d, t, context).let { (value, share) -> Glance(if (card == DashCard.NUTRIENTS) "Micros" else card.title, value, share,
-            when (card) { DashCard.WATER -> Blue; DashCard.MACROS -> Pink; DashCard.HABITS -> Teal; DashCard.RECOVERY -> Violet; else -> Gold }, when (card) { DashCard.WATER -> Glyph.Drop; DashCard.MACROS -> Glyph.Bolt; DashCard.RECOVERY -> Glyph.Heart; DashCard.FASTING -> Glyph.Clock; else -> Glyph.Leaf }, null) } }) { i -> scope.launch { show(cards[i].id) } }
+        // Today has no tile, because it's the first thing under them anyway
+        val tiles = cards - DashCard.TODAY
+        AtAGlance(tiles.map { card -> glances[card] ?: glanceOf(card, extra, d, t, context).let { (value, share) -> Glance(if (card == DashCard.NUTRIENTS) "Micros" else card.title, value, share,
+            when (card) { DashCard.WATER -> Blue; DashCard.MACROS -> Pink; DashCard.HABITS -> Teal; DashCard.RECOVERY -> Violet; else -> Gold }, when (card) { DashCard.WATER -> Glyph.Drop; DashCard.MACROS -> Glyph.Bolt; DashCard.RECOVERY -> Glyph.Heart; DashCard.FASTING -> Glyph.Clock; else -> Glyph.Leaf }, null) } }) { i -> scope.launch { show(tiles[i].id) } }
         SyncBanner(sync)
         UpdateBanner()
         CoachCard(desk, go.coach)

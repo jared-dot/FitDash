@@ -26,10 +26,10 @@ enum class DashCard(val id: Int, val title: String, val section: String) {
 
 /** A preset only says which cards show and in what order. It never touches a goal or anything you logged. */
 enum class DashPreset(val label: String, val about: String, val cards: List<DashCard>) {
-    STANDARD("Standard", "Your day, and the five that were always there", DashCard.usual), NUTRITION("Nutrition", "Food, macros and water first", listOf(DashCard.TODAY, DashCard.NUTRITION, DashCard.MACROS, DashCard.NUTRIENTS, DashCard.WATER, DashCard.WEIGHT, DashCard.STEPS)),
+    STANDARD("Standard", "Your day, and the five that were always there", DashCard.usual), NUTRITION("Nutrition", "Food, macros and nutrients first", listOf(DashCard.TODAY, DashCard.NUTRITION, DashCard.MACROS, DashCard.NUTRIENTS, DashCard.WEIGHT, DashCard.STEPS)),
     STRENGTH("Strength", "Training and recovery", listOf(DashCard.TODAY, DashCard.STRENGTH, DashCard.RECOVERY, DashCard.SLEEP, DashCard.MACROS, DashCard.WEIGHT)), LOSING("Weight Loss", "Calories, steps and the scale", listOf(DashCard.TODAY, DashCard.NUTRITION, DashCard.WEIGHT, DashCard.STEPS, DashCard.STRENGTH, DashCard.SLEEP)),
     BUILDING("Muscle Building", "Training, protein and sleep", listOf(DashCard.TODAY, DashCard.STRENGTH, DashCard.MACROS, DashCard.NUTRITION, DashCard.SLEEP, DashCard.RECOVERY, DashCard.WEIGHT)),
-    HEALTH("General Health", "A bit of everything", listOf(DashCard.TODAY, DashCard.STEPS, DashCard.SLEEP, DashCard.RECOVERY, DashCard.NUTRITION, DashCard.WATER, DashCard.HABITS)), MINIMAL("Minimal", "Your day and three cards", listOf(DashCard.TODAY, DashCard.STRENGTH, DashCard.NUTRITION, DashCard.STEPS))
+    HEALTH("General Health", "A bit of everything", listOf(DashCard.TODAY, DashCard.STEPS, DashCard.SLEEP, DashCard.RECOVERY, DashCard.NUTRITION, DashCard.NUTRIENTS, DashCard.WEIGHT)), MINIMAL("Minimal", "Your day and three cards", listOf(DashCard.TODAY, DashCard.STRENGTH, DashCard.NUTRITION, DashCard.STEPS))
 }
 
 fun readCards(text: String?): List<DashCard> = text?.split(",")?.mapNotNull { it.trim().toIntOrNull()?.let { id -> DashCard.of(id) } }?.distinct()?.takeIf { it.isNotEmpty() } ?: DashCard.usual

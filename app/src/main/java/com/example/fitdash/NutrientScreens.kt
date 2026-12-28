@@ -8,6 +8,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -24,14 +25,14 @@ private val macroSources = listOf(Source("Calories", { "${it.roundToInt()} kcal"
 
 /** The few nutrients with a goal that say the most about a day, small enough to read in passing. */
 @Composable
-fun DiaryNutrients(entries: List<FoodLogEntry>, open: () -> Unit) {
+fun DiaryNutrients(entries: List<FoodLogEntry>, open: () -> Unit, fits: (() -> Unit)?) {
     val context = LocalContext.current
     val goals = remember { nutrientGoals(context) }
     val totals = remember(entries) { nutrientTotals(entries) }
     val shown = listOf(Nutrient.FIBER, Nutrient.SODIUM, Nutrient.SUGAR, Nutrient.SATURATED, Nutrient.POTASSIUM, Nutrient.CALCIUM, Nutrient.IRON).filter { it in totals && goals.getValue(it).shown }.take(3)
-    Column(Modifier.fillMaxWidth().clip(SmallShape).clickable(onClickLabel = "Open Nutrition", onClick = open), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Rule()
-        if (shown.isNotEmpty()) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (shown.isNotEmpty()) Row(Modifier.clip(SmallShape).clickable(onClickLabel = "Open Nutrition", onClick = open).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             shown.forEach { n ->
                 val x = totals.getValue(n); val goal = goals.getValue(n); val good = goal.met(x.value)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -40,7 +41,8 @@ fun DiaryNutrients(entries: List<FoodLogEntry>, open: () -> Unit) {
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) { Text("Nutrition Details", Modifier.weight(1f), color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium); Icon24(Ico.Right, null, Faint, 16.dp) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { listOfNotNull("Nutrition Details" to open, fits?.let { "What Fits Today" to it }).forEach { (text, act) ->
+            Row(Modifier.clip(SmallShape).clickable(role = Role.Button, onClick = act).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) { Text(text, color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium); Icon24(Ico.Right, null, Accent, 14.dp) } } }
     }
 }
 
@@ -111,13 +113,16 @@ fun NutritionSection(w: World, date: LocalDate, turn: (LocalDate) -> Unit) {
             Segments(macroSources.map { it.label }, macro, compact = true) { macro = it }
             Sources(entries, macroSources[macro])
         }
-        goals.filterValues { it.shown }.keys.groupBy { it.group }.forEach { (group, list) ->
+        // What nothing lists is one line at the end, so the numbers that are there stand out
+        val (listed, silent) = goals.filterValues { it.shown }.keys.partition { it in totals }
+        listed.groupBy { it.group }.forEach { (group, list) ->
             Group {
                 CardHead(group, when (group) { "Carbs" -> Teal; "Fats" -> Violet; "Minerals" -> Blue; else -> Gold })
                 list.forEach { n -> NutrientRow(n, goals.getValue(n), totals[n], entries.size) { open = n } }
             }
         }
-        Caption("Tap a nutrient for its sources and the last 30 days. Totals only add up what each food's source lists, so \"from 5 of 8 foods\" means the real number is probably higher. AI estimates and quick adds list only calories and macros.")
+        if (silent.isNotEmpty()) Group { Text(if (listed.isEmpty()) "None of these foods list vitamins, minerals or fiber" else "Not listed by any of these foods", color = Ink, fontSize = 15.sp); Caption(silent.joinToString { it.label }) }
+        if (listed.isNotEmpty()) Caption("Tap a nutrient for its sources and the last 30 days. Totals only add up what each food's source lists, so \"from 5 of 8 foods\" means the real number is probably higher. AI estimates and quick adds list only calories and macros.")
     }
     if (entries.isNotEmpty()) DietCheck(entries, foods, w)
     val patterns = remember(month) { lowPatterns(month.groupBy { it.date }, goals) }

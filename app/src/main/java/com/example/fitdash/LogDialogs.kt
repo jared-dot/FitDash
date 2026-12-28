@@ -51,14 +51,14 @@ fun CalendarPanel(workoutDays: Set<String>, selected: LocalDate, close: () -> Un
                                 .background(if (worked) Pink else Color.Transparent).border(2.dp, ring, CircleShape)
                                 .clickable(onClickLabel = if (worked) "Open workout" else if (due) "Open planned day" else "Open day") { pick(day) },
                                 contentAlignment = Alignment.Center) {
-                                Text("$n", color = if (worked) textOn(Pink) else Ink, fontSize = 15.sp, fontWeight = if (worked) FontWeight.SemiBold else FontWeight.Normal)
+                                Text("$n", color = if (worked) textOn(Pink) else if (due) Gold else Ink, fontSize = 15.sp, fontWeight = if (worked || due) FontWeight.SemiBold else FontWeight.Normal)
                             }
                         }
                     }
                 }
             }
         }
-        if (planned.isNotEmpty()) Text("Days with a gold ring are planned in your program.", color = Muted, fontSize = 13.sp)
+        if (planned.isNotEmpty()) Text("Days in gold are planned in your program.", color = Muted, fontSize = 13.sp)
     }
 }
 

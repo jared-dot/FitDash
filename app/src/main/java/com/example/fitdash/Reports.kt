@@ -106,7 +106,7 @@ fun ReportsPlace(w: World) {
             if (now == null) Caption("Nothing in these days.")
             else {
                 Big(m.text(now.value), if (m.sum) "in $length days" else "on average")
-                if (before != null) { val change = now.value - before.value; Fact("The $length days before", m.text(before.value)); Fact("Change", (if (change >= 0) "+" else "−") + m.text(abs(change)) + if (before.value != 0.0) " (${(change / before.value * 100).roundToInt()}%)" else "") } else Caption("Nothing to compare with in the $length days before.")
+                if (before != null) { val change = now.value - before.value; Fact("The $length days before", m.text(before.value)); if (change == 0.0) Fact("Change", "None") else Fact("Change", (if (change >= 0) "+" else "−") + m.text(abs(change)) + if (before.value != 0.0) " (${(change / before.value * 100).roundToInt()}%)" else "") } else Caption("Nothing to compare with in the $length days before.")
                 Fact("Lowest and highest day", "${m.text(now.low)} to ${m.text(now.high)}"); Fact("Days with a number", "${now.count} of $length")
                 val points = m.days.filterKeys { it in from..to }.toSortedMap().map { Point(it.key, it.value) }
                 if (points.size > 1) { var picked by remember(points) { mutableIntStateOf(points.lastIndex) }; points.getOrNull(picked)?.let { Fact(dayTitle(it.date), m.text(it.value)) }; LineChart(points, picked, { picked = it }, m.color(), m.label, 170.dp, showPoints = points.size <= 45, showTrend = points.size > 6, fromZero = m.sum) }

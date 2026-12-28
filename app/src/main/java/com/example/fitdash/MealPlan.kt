@@ -76,9 +76,10 @@ fun PlanPlace(w: World) {
         Text(if (monday == startOfWeek(today)) "This Week" else "Week of ${monday.format(DateTimeFormatter.ofPattern("MMM d"))}", Modifier.weight(1f), color = Ink, fontSize = 17.sp, textAlign = TextAlign.Center)
         IconBtn(Ico.Right, "Next week") { monday = monday.plusWeeks(1) }
     }
-    (0L..6L).map { monday.plusDays(it) }.forEach { date ->
+    Column(Modifier.fillMaxWidth().card()) { (0L..6L).map { monday.plusDays(it) }.forEachIndexed { at, date ->
+        if (at > 0) Rule()
         val mine = meals.filter { it.date == "$date" }
-        Group {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     CardHead(if (date == today) "Today" else date.format(short), if (date == today) Accent else Ink)
@@ -99,7 +100,7 @@ fun PlanPlace(w: World) {
                 }
             }
         }
-    }
+    } }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         QuietButton("Copy Last Week", Modifier.weight(1f), icon = Ico.Copy) { keep {
             val old = shiftedPlan(track.plannedNow("${monday.minusWeeks(1)}", "${monday.minusDays(1)}"), 1)

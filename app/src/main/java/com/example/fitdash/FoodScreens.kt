@@ -205,12 +205,10 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, wa
             val local = if (entries.isEmpty()) null else entries.map { it.macros }.total().let { DayFood(iso, it.kcal, it.protein, it.carbs, it.fat, entries.size) }
             val sum = nutritionOn(local, reported)
             TotalsCard(sum, reported, t, live, here.count { it.food == null }) {
-                DiaryNutrients(entries) { w.open(Section.NUTRITION) }
-                if (date == today && t.kcal - sum.macros.kcal >= 100) QuietButton("What Fits Today", Modifier.fillMaxWidth()) { w.go(Place.FITS) }
+                DiaryNutrients(entries, { w.open(Section.NUTRITION) }, if (date == today && t.kcal - sum.macros.kcal >= 100) ({ w.go(Place.FITS) }) else null)
             }
-            DrinksCard(date, w)
-            PlannedCard(date, w)
             if (here.isNotEmpty()) QueueCard(here) { page = FoodPage.Queue }
+            PlannedCard(date, w)
             Meals.and(entries.map { it.meal } + here.map { it.meal }).forEach { m ->
                 val mine = entries.filter { it.meal == m }
                 MealCard(m, mine, here.filter { it.meal == m }, { open(it, false) }, { if (picked.isNotEmpty()) picked = if (it.id in picked) picked - it.id else picked + it.id else if (it.isQuick) quick = it.meal to it else editing = it }, { picked = picked + it.id }, { meal = m; page = FoodPage.Add }, { quick = m to null },
@@ -219,6 +217,7 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, wa
                         toast(context, "Saved to Recipes") } },
                     picked, m.key in shut, { foldMeal(m) }, { l -> picked = picked + l.map { it.id } }, { l -> placing = l to false }, { l -> removing = l })
             }
+            DrinksCard(date, w)
             if (entries.isNotEmpty()) QuietButton(if (iso in finished) "Day Complete" else "Complete This Day", Modifier.fillMaxWidth(), if (iso in finished) Green else Ink, icon = Ico.Check) {
                 keep { if (iso in finished) track.clearDaily(iso, DIARY_DONE) else track.saveDaily(listOf(DailyMetric(iso, DIARY_DONE, 1.0, at = System.currentTimeMillis()))) }
             }
