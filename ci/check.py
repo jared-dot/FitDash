@@ -73,7 +73,7 @@ def folding():
     tap('Strength', scroll=False)
     time.sleep(1)
     expect(find('Open Workout Log'), 'the Strength card is open')
-    tap('Strength Standards', scroll=False)
+    tap('Standards', scroll=False)
     time.sleep(0.8)
     expect(find('Close'), 'the level opens the standards')
     tap('Close', scroll=False)
@@ -118,7 +118,7 @@ def folding():
 def strength():
     launch()
     up()
-    tap('Strength Standards')
+    tap('Standards')
     expect(shows('Based on 3 of 6 lifts', False), 'the level comes from the lifts that were logged')
     shot('03a_standards')
     sh('input swipe 540 1500 540 700 300')
@@ -440,10 +440,10 @@ def tour(looks):
         tap('Expand Strength', scroll=False)
         expect(find('Collapse Strength'), 'and open again')
         shows('4-week trend')
-        expect(shows('Log weight') or shows('Open Weight & Body Fat'), 'with its buttons')
-        expect(not find('Quick launch') and not find('Trends & Body Composition') and not find('Analyze'), 'without the coach and the app launchers, which have a tab or an icon of their own')
+        expect(shows('Log weight') or shows('Open Weight & Body'), 'with its buttons')
+        expect(not find('Trends & Body Composition') and not find('Recovery, Sleep & Vitals'), 'without the rows that stand in for the bar')
         shot(f'52_{name}_home_end')
-        for tab, title in (('Food', 'Food Diary'), ('Workouts', 'Workout Log'), ('Progress', '7 days'), ('Coach', 'Week')):
+        for tab, title in (('Food', 'Food Diary'), ('Workouts', 'Workout Log'), ('Progress', '7 days'), ('Health', 'Training Load')):
             tap_last(tab)
             time.sleep(1)
             expect(find(title), f'{label}, {mode}: {tab} opens')
@@ -462,7 +462,7 @@ def glass():
 
 def drag():
     """The lens on the bar follows a finger and snaps to the nearest tab."""
-    tab = {x[0]: x for x in nodes() if x[0] in ('Home', 'Food', 'Workouts', 'Progress', 'Coach') and x[3] > 1900}
+    tab = {x[0]: x for x in nodes() if x[0] in ('Home', 'Food', 'Workouts', 'Progress', 'Health') and x[3] > 1900}
     if len(tab) < 5:
         return fail(f'only {list(tab)} on the bar')
     y = tab['Home'][3]
@@ -537,11 +537,23 @@ def looks():
     tap('Save', scroll=False)
     time.sleep(1)
     expect(sql("SELECT count(*) FROM BodyEntry WHERE weight=171.2") == '1' and shows('171.2 lbs'), 'a weigh-in can be logged from Progress')
-    tap('Weight & Body Fat')
-    expect(find('Log weight'), 'the weight page opens')
-    shot('55_body')
-    back()
-    expect(find('30 days'), 'and leads back to Progress')
+    tap('Body Details')
+    expect(find('Log weight') and find('Lean mass'), 'the body is a part of Progress')
+    shot('55_body', log=True)
+    # The lit tab goes back to its first part
+    tap_last('Progress')
+    time.sleep(1)
+    expect(find('30 days'), 'and Progress again leads to its overview')
+    tap_last('Health')
+    time.sleep(1)
+    shot('55_health', log=True)
+    tap('Wellness', scroll=False)
+    time.sleep(1)
+    expect(find('How Are You Today?'), 'Health has its parts')
+    tap_last('Progress')
+    tap_last('Health')
+    time.sleep(1)
+    expect(find('How Are You Today?'), 'and a tab stays on the part you left')
     tap('Home', scroll=False)
     tap('Settings')
     up()
@@ -549,7 +561,7 @@ def looks():
     expect(shows('Faithful dark palette'), 'the signature look says that it is locked')
     shot('56_signature')
     back()
-    expect(not find('Coach') and shows('Open Workout Log'), 'and has its buttons on the cards instead of a bar')
+    expect(not [x for x in nodes() if x[0] == 'Workouts' and x[3] > 1900] and shows('Open Workout Log'), 'and has its buttons on the cards instead of a bar')
 
 
 LIFTS = ('Barbell Squat', 'Deadlift', 'Leg Press', 'Hack Squat', 'Barbell Row', 'Lat Pulldown', 'Pull Up', 'Overhead Press', 'Lateral Raise', 'Barbell Curl', 'Hammer Curl', 'Seated Leg Curl', 'Leg Extension Machine', 'Cable Crunch', 'Standing Calf Raise Machine', 'Flat Barbell Bench Press')
@@ -564,7 +576,7 @@ def long_day():
     sh(f'sqlite3 {DB} < /sdcard/day.sql; chown $(stat -c %u:%g {DATA}/databases) {DB}*')
     launch()
     time.sleep(3)
-    if find('Workouts') and find('Coach'):
+    if [x for x in nodes() if x[0] == 'Workouts' and x[3] > 1900]:
         tap_last('Workouts')
     else:
         open_log()
@@ -855,28 +867,20 @@ def superset():
     alive('supersets')
 
 
-def place(name):
-    """Opens a page from All Trackers."""
-    tap('All Trackers')
-    time.sleep(0.8)
-    tap(name)
-    time.sleep(1.2)
-
-
-def trackers():
-    """The pages behind All Trackers, by using them the way somebody would."""
+def today_card():
+    """The day, done from Home. And nothing is left of the list everything used to be in."""
     fresh()
-    shows('All Trackers')
-    tap('All Trackers')
+    expect(find('How are you today?') and find('Water') and find('Workout'), 'Home starts with the day')
+    shot('81_today', log=True)
+    tap('Add 250 ml of water', scroll=False)
     time.sleep(1)
-    expect(shows('Muscle Map') and shows('Year in Review'), 'All Trackers lists everything')
-    back()
-    # Water, from the page, the notification's button and a link
-    place('Water')
-    shot('81_water', log=True)
-    tap('+ 250 ml', scroll=False)
+    expect(count("Tracked WHERE kind='water' AND value=250") == 1 and find('250 ml of 2 L'), 'a glass is one tap')
+    tap('Mood Good', scroll=False)
     time.sleep(1)
-    expect(count("Tracked WHERE kind='water' AND value=250") == 1 and shows('250 ml', False), 'a glass is one tap')
+    expect(count("DailyMetric WHERE kind='mood' AND value=4") == 1 and find('Good Day'), 'and so is how you are')
+    expect(not shows('All Trackers') and shows('Recovery, Sleep & Vitals'), 'there is no list of trackers')
+    shot('81_home_end', log=True)
+    # A link asks first, and other apps need to be allowed
     sh(f"am start -a android.intent.action.VIEW -d 'fitdash://water/500' {PKG}")
     time.sleep(2)
     expect(find('Add 500 ml of water?'), 'a link asks first')
@@ -884,50 +888,107 @@ def trackers():
     sh(f"am broadcast -a com.example.fitdash.LOG -n {PKG}/.LogReceiver --es log fitdash://water/500")
     time.sleep(2)
     expect(count("Tracked WHERE kind='water'") == 1, 'and other apps are ignored until they are allowed')
-    # Fasting
-    fresh()
-    place('Fasting')
-    tap('Start Fasting')
+    # What a summary is about is one tap away
+    for name, button, inside in (('Sleep', 'Sleep Details', 'Latest Night'), ('Nutrition', 'Nutrition Details', 'Nothing in the diary'), ('Weight', 'Log weight', None)):
+        fresh()
+        card(name)
+        if inside:
+            tap(button)
+            time.sleep(1.2)
+            expect(shows(inside, False), f'{name} leads to its page')
+            back()
+            expect(find('Settings'), 'and back leads home')
+    alive('the day')
+
+
+def food_parts():
+    """Everything about food is next to the diary."""
+    part('Food')
+    expect(find('Diary') and find('Nutrition') and find('Plan') and find('Recipes'), 'the diary has its parts')
+    expect(shows('Caffeine') and shows('+ 500 ml'), 'drinks are in the diary')
+    shot('82_diary', log=True)
+    tap('Caffeine')
+    time.sleep(1)
+    expect(shows('Still active, estimated'), 'caffeine opens from there')
+    back()
+    expect(find('Food Diary'), 'and back leads to the diary')
+    for name, inside in (('Nutrition', 'Allergies & Diet'), ('Plan', 'What Fits Today'), ('Recipes', 'New Recipe')):
+        part('Food', name)
+        expect(shows(inside) or shows('Open Food Diary', False), f'{name} is a part of Food')
+        shot('82_' + name.lower(), log=True)
+    part('Food', 'Plan')
+    tap('Shopping list', scroll=False)
+    time.sleep(1)
+    expect(find('Add something'), 'the shopping list belongs to the plan')
+    back()
+    expect(find('Meal Plan'), 'and leads back to it')
+    alive('food')
+
+
+def health_parts():
+    part('Health')
+    expect(find('Recovery') and find('Sleep') and find('Vitals') and find('Wellness'), 'Health has its parts')
+    expect(shows('Training Load') and shows('without a made-up score', False), 'recovery puts the signs together')
+    up()
+    shot('83_recovery', log=True)
+    tap('Sleep', scroll=False)
+    time.sleep(1)
+    expect(shows('Latest Night') and shows('Balance & Rhythm'), 'sleep has its details')
+    up()
+    shot('83_sleep', log=True)
+    tap('Vitals', scroll=False)
+    time.sleep(1)
+    tap('Add Reading')
+    for label, value in (('Systolic', '121'), ('Diastolic', '79'), ('Pulse', '61')):
+        fill_in(label, value)
+    tap('Save', scroll=False)
+    time.sleep(1.2)
+    expect(count("Tracked WHERE kind='pressure' AND value=121 AND second=79 AND third=61") == 1 and find('121/79') and shows('Typed in', False), 'a reading is saved and says that it was typed in')
+    shot('83_vitals', log=True)
+    up()
+    tap('Wellness', scroll=False)
+    time.sleep(1)
+    expect(find('How Are You Today?') and shows('Fasting') and shows('Medication & Supplements'), 'wellness is one page')
+    up()
+    shot('83_wellness', log=True)
+    tap('Start 16:8')
     time.sleep(1.5)
-    expect(find('Fasting') and shows('End Fast'), 'a fast counts down')
-    shot('82_fasting', log=True)
+    expect(shows('End Fast'), 'a fast counts down')
+    fresh()
+    expect(shows('Fasting, ', False), 'and shows on Home while it runs')
+    tap('Fasting, ', exact=False)
+    time.sleep(1.5)
+    shot('83_fasting', log=True)
     tap('End Fast')
     time.sleep(1)
     expect(count('Fast WHERE end IS NOT NULL') == 1, 'and ends')
-    back()
-    back()
-    for name, inside in (('Mood', 'How was the day?'), ('Daily Check-in', 'Energy'), ('Caffeine', 'Still active, estimated'), ('Medication & Supplements', 'Add Medication or Supplement')):
-        place(name)
-        expect(shows(inside), f'{name} opens')
-        if name == 'Mood':
-            tap('Mood Good', scroll=False)
-            time.sleep(1)
-            expect(count("DailyMetric WHERE kind='mood' AND value=4") == 1, 'a mood is saved for the day')
-            shot('82_mood', log=True)
+    part('Health', 'Wellness')
+    for button, title in (('Mood History', 'Over Time'), ('Check-in Trends', 'Over Time'), ('Add the First One', 'Add Medication or Supplement')):
+        tap(button)
+        time.sleep(1)
+        expect(shows(title), f'{button} opens')
         back()
-        back()
-    alive('habits')
+        expect(find('Wellness'), 'and leads back')
+    alive('health')
 
 
-def training():
-    """The muscle map, records, programs and the plate calculator with ten weeks of workouts."""
-    fresh()
-    place('Muscle Map')
+def workout_parts():
+    """The analysis with ten weeks of workouts, programs next to routines, and what helps while logging."""
+    part('Workouts', 'Analysis')
     tap('Week before', scroll=False)
-    time.sleep(1)
-    time.sleep(2)
-    shot('83_muscles', log=True)
+    time.sleep(3)
+    shot('84_analysis', log=True)
     expect(find('Chest, ', False) and find('Quads, ', False) and not find('Lats, ', False), 'the front has its muscles, each with its sets')
     tap('Chest, ', exact=False, scroll=False)
     time.sleep(1)
-    expect(find('Exercises & History') or shows('Exercises & History'), 'a tap on the chest picks it')
+    expect(shows('Exercises & History'), 'a tap on the chest picks it')
     up()
-    shot('83a_chest', log=True)
+    shot('84a_chest', log=True)
     # The other half of the chest, by nothing but its place on the picture. A second tap on the same muscle opens it.
     at = find('Chest, ', False)
     touch(1080 - at[2], at[3])
     expect(find('Pectoralis major') and shows('Works it directly'), 'both halves are the chest, and a second tap opens its exercises and history')
-    shot('83b_chest_history', log=True)
+    shot('84b_chest_history', log=True)
     tap('Close', scroll=False)
     up()
     tap_last('Back')
@@ -935,28 +996,22 @@ def training():
     expect(find('Lats, ', False) and not find('Chest, ', False), 'the back has its own')
     tap('Glutes, ', exact=False, scroll=False)
     time.sleep(1)
-    shot('83c_back', log=True)
-    expect(shows('Sets per Muscle') and shows('Chest'), 'every muscle has its sets')
-    back()
-    back()
-    place('Personal Records')
-    expect(shows('heaviest first', False) and find('Hack Squat', False), 'every record is listed')
-    shot('84_records', log=True)
-    back()
-    back()
-    place('Plate Calculator')
-    fill(0, '225')
-    hide_keyboard()
-    expect(shows('Each side: 2 × 45'), 'two plates a side')
-    shot('85_plates', log=True)
-    back()
-    back()
-    for name, inside in (('Load & Recovery', 'Measured'), ('Consistency', 'Longest streak'), ('Cardio', 'Add an Activity'), ('Programs', 'New Program')):
-        place(name)
-        expect(shows(inside), f'{name} opens')
-        shot('86_' + name.split()[0].lower(), log=name.startswith('Load'))
+    shot('84c_back', log=True)
+    expect(shows('Sets per Muscle') and shows('Balance') and shows('Load & Recovery'), 'volume, balance and load are on one page')
+    shot('84d_balance', log=True)
+    expect(shows('Consistency') and shows('Latest Records'), 'and so are consistency and records')
+    for button, inside in (('All Records', 'heaviest first'), ('Open Consistency', 'Longest streak'), ('Open Load & Recovery', 'Measured')):
+        part('Workouts', 'Analysis')
+        tap(button) if button != 'All Records' else tap('All Records', scroll=False)
+        time.sleep(1.2)
+        expect(shows(inside, True), f'{button} leads deeper')
         back()
-        back()
+        expect(find('Training Analysis'), 'and back to the analysis')
+    part('Workouts', 'Programs')
+    expect(shows('New Program') and shows('Routines'), 'programs are next to the routines they repeat')
+    shot('84_programs', log=True)
+    part('Workouts', 'Cardio')
+    expect(shows('Add an Activity'), 'cardio is a part of Workouts')
     # What the next step would be, and effort for a set
     sh(f'am force-stop {PKG}')
     sql(f"DELETE FROM SetEntry WHERE date='{check_food.today()}'")
@@ -973,19 +1028,55 @@ def training():
     tap('Lat Pulldown', scroll=False)
     time.sleep(1.5)
     expect(shows('Try ', False) and find('Use'), 'the last workout leads to a suggestion')
-    shot('87_track', log=True)
+    shot('85_track', log=True)
     tap('Use', scroll=False)
     tap('Not rated')
     tap('RPE 8', scroll=False)
     tap('Save', scroll=False)
     time.sleep(1.5)
     expect(count("SetEntry WHERE exercise='Lat Pulldown' AND rpe=8.0") == 1, 'a set keeps its effort')
+    tap('Plates')
+    expect(shows('Each side', False), 'the plates are worked out while logging')
     alive('training')
 
 
-def body_and_reports():
+def program():
+    """A program from a routine: on the calendar, on Home, in the log, and started from there."""
+    sh(f'am force-stop {PKG}')
+    today = check_food.today()
+    monday = str(datetime.date.fromisoformat(today) - datetime.timedelta(days=datetime.date.fromisoformat(today).weekday()))
+    weekday = datetime.date.fromisoformat(today).weekday() + 1
+    sql(f"DELETE FROM SetEntry WHERE date='{today}'")
+    sql("INSERT INTO Routine(id,name,position) VALUES(50,'Upper Lower',1); INSERT INTO RoutineDay(id,routineId,name,position) VALUES(51,50,'Upper',1); "
+        "INSERT INTO RoutineExercise(dayId,exercise,category,position,superset,sets) VALUES(51,'Flat Barbell Bench Press','Chest',1,0,''),(51,'Barbell Row','Back',2,0,'')")
+    sql(f"INSERT INTO Program(id,name,start,weeks,active,note) VALUES(60,'Winter Base','{monday}',4,1,''); INSERT INTO ProgramDay(id,programId,week,weekday,routineDayId,phase,target) VALUES(61,60,1,{weekday},51,'','')")
+    sh(f'chown $(stat -c %u:%g {DATA}/databases) {DB}*')
     fresh()
-    place('Measurements')
+    expect(find('Upper Lower, Upper') and find('Start'), 'Home has the workout that is planned')
+    shot('86_planned_home', log=True)
+    part('Workouts', 'Programs')
+    expect(find('Winter Base') and shows('Flat Barbell Bench', False), 'the program and its routine are on one page')
+    shot('86_program', log=True)
+    part('Workouts')
+    expect(find('Start This Workout') and find('Winter Base'), 'the log has it on its day')
+    tap('Calendar', scroll=False)
+    expect(find('Days with a gold ring are planned in your program.'), 'and the calendar marks it')
+    shot('86_calendar', log=True)
+    tap('Close', scroll=False)
+    tap('Start This Workout')
+    time.sleep(1.5)
+    expect(count(f"SetEntry WHERE date='{today}' AND exercise='Barbell Row' AND done=0") > 0 and sql('SELECT done FROM ProgramDay WHERE id=61') == today, 'starting it fills the workout')
+    expect(not find('Start This Workout'), 'once')
+    alive('the program')
+
+
+def progress_parts():
+    part('Progress', 'Body')
+    expect(find('Lean mass') and shows("Where It's Heading"), 'the body has its trend and where it goes')
+    expect(shows('Measurements') and shows('Progress Photos'), 'with measurements and photos')
+    shot('87_body', log=True)
+    tap('Add a Measurement')
+    time.sleep(1)
     tap('Waist')
     fill_in('Size (in)', '33.5')
     tap('Save', scroll=False)
@@ -993,27 +1084,42 @@ def body_and_reports():
     expect(count("Tracked WHERE kind='measure:Waist' AND value=33.5") == 1, 'a measurement is saved')
     tap('Close', scroll=False)
     back()
-    back()
-    place('Blood Pressure')
-    for label, value in (('Systolic', '121'), ('Diastolic', '79'), ('Pulse', '61')):
-        fill_in(label, value)
-    tap('Save Reading')
+    expect(shows('33.5 in'), 'and shows on the body page')
+    part('Progress', 'Strength')
+    expect(shows('Progression') and shows('Latest Records'), 'strength has its lines and records')
+    up()
+    shot('87_strength', log=True)
+    part('Progress', 'Review')
+    expect(find('Year in Review') and shows('Export CSV'), 'looking back has the year and reports')
+    up()
+    shot('87_review', log=True)
+    tap('Year in Review')
     time.sleep(1)
-    expect(count("Tracked WHERE kind='pressure' AND value=121 AND second=79 AND third=61") == 1, 'a reading is saved')
+    expect(shows('Share'), 'the year has its page')
     back()
-    back()
-    for name, inside in (('Progress Photos', 'Take Photo'), ('Weight Trend & Goals', 'Body Fat Goal'), ('Sleep Details', 'Latest Night'), ('Heart & Recovery', 'Allow Recovery Readings'), ('Blood Glucose', 'Save Reading'), ('Nutrients', 'Nutrient Goals'), ('Meal Plan', 'Copy Last Week'), ('Shopping List', 'Add something'), ('What Fits Today', 'Left Today'), ('Reports', 'Export CSV'), ('Year in Review', 'Share')):
-        place(name)
-        expect(shows(inside), f'{name} opens')
-        shot('88_' + name.split()[0].lower(), log=name in ('Reports', 'Year in Review', 'Nutrients', 'Meal Plan'))
-        back()
-        back()
-    tap('All Trackers')
+    expect(find('Review'), 'and leads back')
+    fresh()
     tap('Search everything', scroll=False)
     fill(0, 'protein goal')
     hide_keyboard()
-    expect(shows('Calories & Macros'), 'the search finds a setting')
-    alive('body and reports')
+    expect(shows('Calories & Macros'), 'the search on Home finds a setting')
+    alive('progress')
+
+
+def sideways():
+    """Every part of every tab with the phone turned, and turned back. Nothing closes, and the part that was open stays open."""
+    for tab, names in (('Food', ('Diary', 'Nutrition', 'Plan', 'Recipes')), ('Workouts', ('Log', 'Programs', 'Analysis', 'Cardio')), ('Progress', ('Overview', 'Body', 'Strength', 'Review')), ('Health', ('Recovery', 'Sleep', 'Vitals', 'Wellness'))):
+        part(tab)
+        for name in names:
+            tap(name, scroll=False)
+            time.sleep(1)
+            title = texts()[:3]
+            turned(True)
+            alive(f'{tab}, {name}, turned')
+            expect(texts()[:3] == title, f'{tab}, {name} stays open when turned: {texts()[:3]}')
+            if name in ('Analysis', 'Recovery'):
+                shot(f'87_turned_{name.lower()}', log=True)
+            turned(False)
 
 
 def dashboard_cards():
@@ -1023,11 +1129,11 @@ def dashboard_cards():
     tap('General Health')
     shot('89_cards', log=True)
     fresh()
-    expect(shows('Water') and shows('Recovery') and shows('Habits'), 'a preset changes the cards')
+    expect(shows('Water') and shows('Recovery') and shows('Wellness'), 'a preset changes the cards')
     up()
     shot('89_health', log=True)
     tap('Water', scroll=False)
-    time.sleep(1)
+    time.sleep(1.5)
     expect(find('Collapse Water') and find('Open Water'), 'a new tile leads to its card')
     fresh()
     settings_page('Dashboard Cards')
@@ -1061,19 +1167,19 @@ def meals_and_plan():
     expect(shows('Midday Meal') and sql("SELECT count(*) FROM FoodLogEntry WHERE meal='Lunch'") == foods, 'and keeps its foods')
     sh(f'am force-stop {PKG}')
     sh(f"sqlite3 {DB} \"INSERT INTO PlannedMeal(date,meal,name,servings,kcal,protein,carbs,fat,logged) VALUES('{check_food.today()}','Lunch','Planned Curry',1,600,40,60,20,0)\"; chown $(stat -c %u:%g {DATA}/databases) {DB}*")
-    fresh()
-    place('Meal Plan')
+    part('Food')
+    expect(shows('Planned') and shows('Planned Curry'), 'the diary shows what is planned')
+    part('Food', 'Plan')
     expect(shows('Planned Curry'), 'the plan shows its meals')
     expect(count("FoodLogEntry WHERE name='Planned Curry'") == 0, 'which do not count yet')
-    tap('Add Planned Curry to the diary', scroll=False)
+    tap('Add Planned Curry to the diary')
     time.sleep(1.5)
     expect(count("FoodLogEntry WHERE name='Planned Curry' AND meal='Lunch' AND round(kcal)=600") == 1 and find('In the diary'), 'one tap logs it')
     shot('88_planned', log=True)
     # The muscle map on a tablet has both sides next to each other
     sh('wm size 1600x2560; wm density 320')
     time.sleep(4)
-    fresh()
-    place('Muscle Map')
+    part('Workouts', 'Analysis')
     time.sleep(3)
     expect(find('Chest, ', False) and find('Lats, ', False), 'a wide screen shows both sides at once')
     shot('88_tablet', log=True)
@@ -1131,14 +1237,15 @@ if __name__ == '__main__':
              'scan': (seed, dexa_data, check_food.labels, check_food.usda),
              'ai': (seed, check_food.angles, check_food.pieces, check_food.background),
              'setup': (check_setup.guide,),
-             'trackers': (upgraded, superset, trackers, training),
-             'places': (seed, body_and_reports, dashboard_cards, check_food.plates, meals_and_plan)}
-    for part in parts[sys.argv[2]] if len(sys.argv) > 2 else dict.fromkeys(sum((parts[p] for p in ('app', 'looks', 'glass', 'food', 'meals', 'data')), ())):
+             'trackers': (upgraded, superset, today_card, food_parts, health_parts),
+             'training': (seed, workout_parts, program, progress_parts),
+             'places': (seed, dashboard_cards, check_food.plates, meals_and_plan, sideways)}
+    for step in parts[sys.argv[2]] if len(sys.argv) > 2 else dict.fromkeys(sum((parts[p] for p in ('app', 'looks', 'glass', 'food', 'meals', 'data')), ())):
         try:
-            part()
+            step()
         except Exception:
             traceback.print_exc()
-            fail(f'{part.__name__} stopped early')
+            fail(f'{step.__name__} stopped early')
     crashes = adb('logcat', '-d', '-s', 'AndroidRuntime:E')
     if PKG in crashes:
         # What went wrong, and which of the app's own lines it went through

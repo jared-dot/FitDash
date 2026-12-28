@@ -103,8 +103,8 @@ def tap(text, exact=True, n=0, scroll=True):
         hits = [x for x in seen if (text in (x[0], x[1]) if exact else (text in x[0] or text in x[1]))]
         hit = hits[n] if len(hits) > n else None
         # Something that lies under the bar at the bottom has to come up first
-        bar = next((x[5][1] for x in seen if x[0] == 'Coach' and x[3] > 1900), None)
-        if hit and scroll and bar and hit[3] > bar - 90 and hit[0] not in ('Home', 'Food', 'Workouts', 'Progress', 'Coach') and still < 3:
+        bar = next((x[5][1] for x in seen if x[0] == 'Health' and x[3] > 1900), None)
+        if hit and scroll and bar and hit[3] > bar - 90 and hit[0] not in ('Home', 'Food', 'Workouts', 'Progress', 'Health') and still < 3:
             still += 1
             sh('input swipe 540 1500 540 1050 450')
             time.sleep(0.6)
@@ -184,6 +184,29 @@ def field(label):
         if below:
             return min(below)[1]
     return None
+
+
+def part(tab, name=None):
+    """Goes from the dashboard to a part of a tab, the way somebody would in the signature look, which has no bar at the bottom."""
+    fresh()
+    if tab == 'Workouts':
+        open_log()
+    elif tab == 'Food':
+        card('Nutrition')
+        tap('Open Food Diary')
+    else:
+        tap({'Progress': 'Trends & Body Composition', 'Health': 'Recovery, Sleep & Vitals'}[tab])
+    time.sleep(1.2)
+    if name:
+        up()
+        tap(name, scroll=False)
+        time.sleep(1.5)
+
+
+def turned(sideways):
+    """Turns the phone."""
+    sh('settings put system accelerometer_rotation 0; settings put system user_rotation ' + ('1' if sideways else '0'))
+    time.sleep(3)
 
 
 def hide_keyboard():
