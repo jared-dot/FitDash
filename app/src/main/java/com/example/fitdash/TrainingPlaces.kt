@@ -99,7 +99,7 @@ fun AnalysisSection(w: World) {
             if (look != null) MuscleCloseUp(look, m, Modifier.size(96.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(m.label, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Text("${fmt(tenth(n))} ${if (n == 1.0) "set" else "sets"}, ${week.replaceFirstChar { it.lowercase() }}", color = Muted, fontSize = 14.sp)
+                Text("${fmt(tenth(n))} ${if (n == 1.0) "set" else "sets"}, ${if (ago == 0) "this week" else if (ago == 1) "last week" else week.replaceFirstChar { it.lowercase() }}", color = Muted, fontSize = 14.sp)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Icon24(iconOf(state), null, colorOf(state), 16.dp); Text(state.label, color = colorOf(state), fontSize = 14.sp, fontWeight = FontWeight.Medium) }
                 Bar((n / rules.high).toFloat(), colorOf(state))
                 Caption("Target ${rules.low} to ${rules.high} sets")
@@ -173,7 +173,7 @@ fun AnalysisSection(w: World) {
         val mine = remember(w.sets, m) { w.sets.filter { s -> working(s, rules) && m in musclesOf(s.exercise, s.category).all } }
         Panel(m.label, { opened = false }) {
             Caption(m.anatomy)
-            volumeState(sets.getValue(m), rules).let { Fact(week.replace(" Week", " week"), "${fmt(tenth(sets.getValue(m)))} sets, ${it.label.lowercase()}", colorOf(it)) }
+            volumeState(sets.getValue(m), rules).let { Fact(if (ago < 2) week.replace(" Week", " week") else week, "${fmt(tenth(sets.getValue(m)))} sets, ${it.label.lowercase()}", colorOf(it)) }
             Fact("Last trained", mine.maxOfOrNull { it.date }?.let { dayTitle(LocalDate.parse(it)) } ?: "Not yet")
             CardHead("Last 12 Weeks", Pink)
             Bars((11 downTo 0).map { a -> startOfWeek(today).minusWeeks(a.toLong()).let { s -> muscleVolume(mine, s, s.plusDays(6), rules).getValue(m).takeIf { it > 0 } } }, Pink, rules.low.toDouble(), "Weekly sets for ${m.label}")

@@ -282,6 +282,15 @@ def up():
         # Slowly, because everything between down and up is left out when the app takes longer than this for the first touch, and that would be a tap
         sh('input swipe 540 760 540 1960 800')
     time.sleep(0.5)
+    # A long page needs more of them. At the top, another one changes nothing.
+    before = texts()[:8]
+    for _ in range(6):
+        sh('input swipe 540 760 540 1960 800')
+        time.sleep(0.5)
+        now = texts()[:8]
+        if now == before:
+            break
+        before = now
 
 
 def fresh():
