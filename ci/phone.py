@@ -96,6 +96,12 @@ def lit(name):
     return any(x[0] == name and x[6] for x in nodes())
 
 
+def chip(name):
+    """The same for a chip, which is selected as a whole, with its words inside."""
+    seen = nodes()
+    return any(x[0] == name and any(y[6] and y[5][0] <= x[2] <= y[5][2] and y[5][1] <= x[3] <= y[5][3] for y in seen) for x in seen)
+
+
 def open_tab(name):
     """Opens a part of a tab from the row at the very top. The same word can be on a card further down."""
     hits = sorted((x for x in nodes() if x[0] == name), key=lambda x: x[3])

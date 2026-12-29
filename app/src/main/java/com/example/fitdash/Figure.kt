@@ -310,6 +310,9 @@ class BodySide(val back: Boolean) {
         steps.flatMap { a -> steps.map { b -> (p.left + (p.right - p.left) * a) to (p.top + (p.bottom - p.top) * b) } }.filter { (x, y) -> p.contains(x, y) }.maxBy { (x, y) -> p.away(x, y) }
     } }
 
+    /** How far each of those places is from its edge, so what's put there never reaches into a neighbor. */
+    val room: Map<List<Muscle>, Float> by lazy { where.mapValues { (m, at) -> trained.first { it.muscles == m && it.contains(at.first, at.second) }.away(at.first, at.second) } }
+
     companion object {
         const val MIDDLE = 120f
         val front by lazy { BodySide(false) }
@@ -364,8 +367,9 @@ fun BodyFigure(back: Boolean, colors: Map<Muscle, Color>, chosen: Muscle?, words
             }
         }
         // For screen readers, which go from one muscle to the next instead of tapping a place
-        val unit = maxHeight / FIGURE_HEIGHT; val reach = minOf(14.dp, maxHeight / 16)
+        val unit = maxHeight / FIGURE_HEIGHT
         side.where.forEach { (m, at) ->
+            val reach = (unit * side.room.getValue(m) * 0.7f).coerceIn(3.dp, 14.dp)
             Box(Modifier.offset(unit * (at.first - FIGURE_LEFT) - reach, unit * (at.second - FIGURE_TOP) - reach).size(reach * 2).semantics { contentDescription = words(m); role = Role.Button; selected = chosen in m; onClick("Show ${m.label}") { latest(m); true } })
         }
     }
