@@ -27,6 +27,8 @@ import java.time.ZoneId
 import kotlin.random.Random
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /*
  * A wake-up alarm that's hard to switch off half asleep. You set one up yourself, and it says what it does. It rings until its task is done, it can only be snoozed as
@@ -64,6 +66,9 @@ interface WakeDao {
     @Update suspend fun update(a: WakeAlarm)
     @Delete suspend fun delete(a: WakeAlarm)
 }
+
+/** The alarm that goes with the wake time under Sleep & Bedtime. Before one was picked, that's the first there is. */
+fun mainAlarm(all: List<WakeAlarm>, id: Long?): WakeAlarm? = if (id == null) all.minByOrNull { it.id } else all.firstOrNull { it.id == id }
 
 /** When this time of day comes next on one of the alarm's days, or at all when it has none. */
 fun WakeAlarm.nextTime(now: LocalDateTime): LocalDateTime = (0L..7L).map { now.toLocalDate().plusDays(it) }.filter { days == 0 || on(it.dayOfWeek.value) }.map { it.atStartOfDay().plusMinutes(minute.toLong()) }.first { it > now }
@@ -138,6 +143,37 @@ object Wake {
         if (next == null) { alarms.cancel(fire(c, 0)); return }
         val show = PendingIntent.getActivity(c, 42, Intent(c, MainActivity::class.java).putExtra(Quick.OPEN, "settings:ALARM"), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         if (canRingExactly(c)) alarms.setAlarmClock(AlarmManager.AlarmClockInfo(next.second, show), fire(c, next.first)) else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.second, fire(c, next.first))
+    }
+
+    private const val MAIN = "wake_main"
+    private val saving = Mutex()
+    fun mainId(c: Context): Long? = prefs(c).let { p -> if (p.contains(MAIN)) p.getLong(MAIN, 0) else null }
+
+    /** Saves an alarm, new or changed, and sets what rings next. The wake time and the alarm that goes with it always say the same. */
+    suspend fun keep(c: Context, a: WakeAlarm, main: Boolean = false): WakeAlarm = saving.withLock {
+        val dao = database(c).wake()
+        // Two quick taps before the first was saved are still one alarm
+        val id = if (a.id == 0L && main) mainAlarm(dao.alarmsNow(), mainId(c))?.id ?: 0 else a.id
+        val fresh = a.copy(id = id, nextAt = if (a.days == 0) a.nextTime(LocalDateTime.now()).millis() else null)
+        val kept = if (id == 0L) fresh.copy(id = dao.add(fresh)) else fresh.also { dao.update(it) }
+        if (main || kept.id == mainId(c)) prefs(c).edit().putLong(MAIN, kept.id).putInt("wake_target", kept.minute).apply()
+        schedule(c)
+        kept
+    }
+
+    /** The wake time was changed, and its alarm goes along. True when that alarm is on. */
+    suspend fun follow(c: Context, minute: Int): Boolean {
+        val a = mainAlarm(database(c).wake().alarmsNow(), mainId(c)) ?: return false
+        if (a.minute != minute) keep(c, a.copy(minute = minute), main = true)
+        return a.active
+    }
+
+    /** Whether the ringing screen is open. Then its notification stays in the list, instead of lying over the screen. */
+    private var seen = false
+    fun seen(c: Context, on: Boolean, tell: Boolean = true) {
+        if (seen == on) return
+        seen = on
+        if (tell && now?.phase == WakePhase.RINGING) post(c, NOTE, ringing(c))
     }
 
     /** After a restart, an update or a crash: what was ringing goes on, and everything else is set again. */
@@ -231,8 +267,8 @@ object Wake {
         manager.createNotificationChannel(NotificationChannel(RINGING, "Wake-up alarm", NotificationManager.IMPORTANCE_HIGH).apply { description = "While an alarm rings"; setSound(null, null); enableVibration(false); setBypassDnd(true) })
         manager.createNotificationChannel(NotificationChannel(QUIET, "Snoozed alarm", NotificationManager.IMPORTANCE_LOW).apply { description = "When it rings again" })
     }
-    fun ringing(c: Context): Notification = note(c, RINGING).setContentTitle(alarm?.label?.ifBlank { null } ?: "Good morning").setContentText("Tap to turn off the alarm").setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX)
-        .setOngoing(true).setFullScreenIntent(open(c), true).setContentIntent(open(c)).setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE).build()
+    fun ringing(c: Context): Notification = note(c, if (seen) QUIET else RINGING).setContentTitle(alarm?.label?.ifBlank { null } ?: "Good morning").setContentText("Tap to turn off the alarm").setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(if (seen) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_MAX)
+        .setOngoing(true).apply { if (!seen) setFullScreenIntent(open(c), true) }.setContentIntent(open(c)).setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE).build()
     private fun post(c: Context, id: Int, n: Notification) { channels(c); if (RestNotes.allowed(c)) try { c.getSystemService(NotificationManager::class.java)?.notify(id, n) } catch (e: SecurityException) { Log.w("FitDash", "Couldn't post the alarm", e) } }
     private fun cancel(c: Context, id: Int) { c.getSystemService(NotificationManager::class.java)?.cancel(id) }
 }

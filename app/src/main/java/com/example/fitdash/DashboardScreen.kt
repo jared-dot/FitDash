@@ -212,7 +212,8 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
                 }, if (late != null && late > 30) Orange else Ink)
                 Fact("Average wake time", d.wake?.let { clock(it) } ?: "No data")
             }
-            recoveryFacts(d).forEach { (name, value) -> Fact(name, value) }
+            recoveryFacts(d).forEach { (name, value) -> if (name != STAGES) Fact(name, value) }
+            d.night?.let { SleepStages(it) }
             d.heart?.let { h ->
                 if (h.low != null && h.high != null) Fact("Heart rate today", "${h.low} to ${h.high} bpm")
             }

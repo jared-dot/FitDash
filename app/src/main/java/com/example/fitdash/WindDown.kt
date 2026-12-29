@@ -34,7 +34,8 @@ import kotlinx.coroutines.delay
 
 /** What the bedtime screen says: how long until lights out, and what the night still gives you. */
 fun windDownWords(target: Int, wake: Int?, now: Int): Pair<String, String> {
-    val until = (target - now + 720 + 1440) % 1440 - 720
+    // Six hours past it, the next one is what counts
+    val until = (target - now + 360 + 1440) % 1440 - 360
     val head = if (until > 1) "Bedtime in ${duration(until)}" else if (until >= -5) "Time for bed" else "${duration(-until)} past bedtime"
     val from = if (until >= -5) target else now
     return head to if (wake == null) "Lights out at ${clock(target)}." else "${if (from == target) "Lights out at ${clock(target)}" else "Asleep now"} gives you ${hm((wake - from + 1440) % 1440)} before ${clock(wake)}."

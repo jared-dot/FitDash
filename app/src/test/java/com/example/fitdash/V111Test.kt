@@ -216,4 +216,33 @@ class V111Test {
         for (p in SettingsPage.entries) { var x = p; var steps = 0; while (x != SettingsPage.MAIN) { x = x.parent; steps++; assertTrue("$p", steps <= 2) } }
         assertTrue(SettingsPage.ALARM in findSettings("alarm")); assertTrue(SettingsPage.BACKUP in findSettings("google drive")); assertTrue(SettingsPage.TAGS in findSettings("secondary")); assertTrue(SettingsPage.BACKUP in findSettings("csv"))
     }
+
+    // ---- One choice for the chips and the body ----
+
+    @Test fun `a chip and the body choose the same thing, and a second tap lets go`() {
+        assertEquals("every muscle has a chip", categories.toSet(), Muscle.entries.map { it.group }.toSet())
+        val lats = listOf(Muscle.LATS); val chest = listOf(Muscle.CHEST); val delts = listOf(Muscle.FRONT_DELTS, Muscle.SIDE_DELTS)
+        assertEquals(Narrow("Back", lats), Narrow().tap(lats)); assertEquals(Narrow(), Narrow().tap(lats).tap(lats)); assertEquals("its chip lets go as well", Narrow(), Narrow().tap(lats).chip("Back"))
+        assertEquals("from a whole group to one of its muscles", Narrow("Back", lats), Narrow("Back").tap(lats)); assertEquals("a group with one plate is that plate", Narrow("Chest"), Narrow().tap(chest)); assertEquals(Narrow(), Narrow("Chest").tap(chest))
+        assertEquals(Narrow("Legs"), Narrow().tap(lats).chip("Legs")); assertEquals(Narrow(), Narrow("Legs").chip(null)); assertEquals(Narrow(), Narrow().chip(null))
+        assertEquals(musclesIn("Back"), Narrow("Back").muscles); assertEquals(lats, Narrow("Back", lats).muscles); assertTrue(Narrow("Cardio").muscles.isEmpty())
+        assertEquals(listOf("All Muscles", "Back", "Lats", "Front & Side Delts"), listOf(Narrow(), Narrow("Back"), Narrow("Back", lats), Narrow("Shoulders", delts)).map { it.label })
+        val lifts = listOf(Lift("Lat Pulldown", "Back", false), Lift("Barbell Row", "Back", false), Lift("Barbell Curl", "Biceps", false), Lift("Flat Barbell Bench Press", "Chest", false), Lift("My Own Thing", "Back", false))
+        val (main, helps) = Narrow("Back").of(lifts)
+        assertTrue("the group's own are all there", main.map { it.name }.containsAll(listOf("Lat Pulldown", "Barbell Row", "My Own Thing"))); assertTrue(main.none { it in helps }); assertFalse(lifts[3] in main + helps)
+        assertTrue(lifts[0] in Narrow("Back", lats).of(lifts).first); assertTrue("a pulldown helps the biceps", lifts[0] in Narrow("Biceps").of(lifts).second)
+    }
+
+    // ---- A name and its value on one line ----
+
+    @Test fun `a long value never squeezes its name into single letters`() {
+        assertEquals("both fit", 200 to 100, shareLine(80, 100, 300)); assertEquals("a long value gets three fifths", 120 to 180, shareLine(140, 900, 300)); assertEquals("a short name only takes what it needs", 60 to 240, shareLine(60, 900, 300))
+        assertEquals("a long name gets what the value leaves", 250 to 50, shareLine(900, 50, 300))
+        for (name in 0..400 step 25) for (value in 0..1200 step 75) shareLine(name, value, 300).let { (a, b) -> assertEquals(300, a + b); assertTrue("$name $value", a >= minOf(name, 120) && b >= minOf(value, 180)) }
+    }
+
+    @Test fun `the alarm of the wake time is the one that was picked, or the first`() {
+        val all = listOf(WakeAlarm(id = 4, minute = 400), WakeAlarm(id = 2, minute = 500))
+        assertEquals(2L, mainAlarm(all, null)?.id); assertEquals(4L, mainAlarm(all, 4)?.id); assertNull("it was deleted", mainAlarm(all, 9)); assertNull(mainAlarm(emptyList(), null))
+    }
 }

@@ -35,6 +35,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 const val DEFAULT_LEAD = 30
 /** Minutes until a reminder that was put off comes back. */
@@ -198,6 +200,8 @@ fun ColumnScope.BedtimeSettings(t: Targets, changed: () -> Unit) {
             picking = null
             p.edit().apply { if (minutes == null) remove(key) else putInt(key, minutes) }.apply()
             changed()
+            // The alarm says the same time as the wake time
+            if (!bed && minutes != null) keep { if (Wake.follow(context, minutes)) withContext(Dispatchers.Main) { toast(context.applicationContext, "Your alarm now rings at ${clock(minutes)}") } }
         }
     }
 }

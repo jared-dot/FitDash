@@ -38,9 +38,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -48,9 +47,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
@@ -72,6 +73,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -588,14 +590,26 @@ fun Bar(fraction: Float, color: Color, modifier: Modifier = Modifier.fillMaxWidt
     }
 }
 
+/** How a name and its value share a line, in pixels. What fits keeps its width. When it doesn't, the name keeps two fifths, so a long value goes on below itself and never squeezes the name into single letters. */
+fun shareLine(name: Int, value: Int, room: Int): Pair<Int, Int> {
+    val left = if (name + value <= room) room - value else maxOf(minOf(name, room * 2 / 5), room - value)
+    return left to room - left
+}
+
+/** A name at the start of a line and its value at the end, with room for both. */
+@Composable
+fun Ends(modifier: Modifier = Modifier, gap: Dp = 12.dp, name: @Composable () -> Unit, value: @Composable () -> Unit) = Layout({ Box { name() }; Box { value() } }, modifier.fillMaxWidth()) { both, c ->
+    val a = both[0]; val b = both[1]; val space = gap.roundToPx()
+    val wide = if (c.hasBoundedWidth) c.maxWidth else a.maxIntrinsicWidth(Constraints.Infinity) + b.maxIntrinsicWidth(Constraints.Infinity) + space
+    val (left, right) = shareLine(a.maxIntrinsicWidth(Constraints.Infinity), b.maxIntrinsicWidth(Constraints.Infinity), (wide - space).coerceAtLeast(0))
+    val first = a.measure(Constraints(maxWidth = left)); val last = b.measure(Constraints(maxWidth = right))
+    val high = maxOf(first.height, last.height, c.minHeight)
+    layout(wide, high) { first.placeRelative(0, (high - first.height) / 2); last.placeRelative(wide - last.width, (high - last.height) / 2) }
+}
+
 /** Label on the left, value on the right. */
 @Composable
-fun Fact(label: String, value: String, color: Color = Ink) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(label, Modifier.weight(1f), color = Muted, fontSize = 14.sp)
-        Text(value, color = color, fontSize = 14.sp, textAlign = TextAlign.End)
-    }
-}
+fun Fact(label: String, value: String, color: Color = Ink) = Ends(name = { Text(label, color = Muted, fontSize = 14.sp) }, value = { Text(value, color = color, fontSize = 14.sp, textAlign = TextAlign.End) })
 
 fun supersetColor(group: Int) = Look.now.hues.let { listOf(it.teal, it.gold, it.violet, it.blue, it.orange) }.let { it[(group - 1).mod(it.size)] }
 fun supersetLetter(group: Int) = ('A' + (group - 1).mod(26)).toString()

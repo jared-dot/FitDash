@@ -12,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,6 +35,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -270,6 +272,25 @@ fun OutlookPlace(w: World) {
 
 // ---- Sleep ----
 
+private val stageColors get() = listOf(fillOf(Violet), fillOf(Blue), fillOf(Teal), Track)
+
+/** One night's stages under their name, as a bar across and as many side by side as fit. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SleepStages(n: SleepNight) {
+    val colors = stageColors
+    val stages = listOf("Deep" to n.deep, "REM" to n.rem, "Light" to n.light, "Awake" to n.awake).mapIndexedNotNull { i, (name, min) -> min?.takeIf { it > 0 }?.let { Triple(name, it, colors[i]) } }
+    if (stages.isEmpty()) return
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(STAGES, color = Muted, fontSize = 14.sp)
+        Row(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape), horizontalArrangement = Arrangement.spacedBy(2.dp)) { stages.forEach { (_, min, tint) -> Box(Modifier.weight(min.toFloat()).fillMaxHeight().background(tint)) } }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { stages.forEach { (name, min, tint) -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(9.dp).clip(CircleShape).background(tint))
+            Text(name, color = Muted, fontSize = 14.sp, maxLines = 1, softWrap = false); Text(hm(min), color = Ink, fontSize = 14.sp, maxLines = 1, softWrap = false)
+        } } }
+    }
+}
+
 /** Stages of the nights that have them, newest last, one bar each. */
 @Composable
 private fun StageBars(nights: List<Pair<LocalDate, List<Double>>>, colors: List<Color>) = Canvas(Modifier.fillMaxWidth().height(130.dp).semantics { contentDescription = "Sleep stages each night" }) {
@@ -289,7 +310,7 @@ fun SleepPlace(w: World, night: LocalDate, turn: (LocalDate) -> Unit) {
     val by = remember(daily) { daily.groupBy { it.kind }.mapValues { (_, l) -> l.associate { LocalDate.parse(it.date) to it.value } } }
     fun of(kind: String) = by[kind].orEmpty()
     val nights = of(TrackKind.SLEEP).ifEmpty { w.day.sleepDays.reversed().mapIndexed { i, m -> today.minusDays(i.toLong()) to m.toDouble() }.filter { it.second > 0 }.toMap() }
-    val colors = listOf(fillOf(Violet), fillOf(Blue), fillOf(Teal), Track)
+    val colors = stageColors
     val kinds = listOf(TrackKind.DEEP, TrackKind.REM, TrackKind.LIGHT, TrackKind.AWAKE); val names = listOf("Deep", "REM", "Light", "Awake")
     val latest = nights.keys.maxOrNull()
     val goal = w.t.sleepMin.toDouble()
@@ -327,7 +348,7 @@ fun SleepPlace(w: World, night: LocalDate, turn: (LocalDate) -> Unit) {
     }
     Group { CardHead("Over Time", Violet); TrendChart(nights.toSortedMap().map { Point(it.key, it.value / 60) }, Violet, "Sleep", goal / 60) { hm((it * 60).roundToInt()) } }
     fun evening(m: Double) = (m - 720 + 1440) % 1440
-    rememberNextAlarm().let { a -> Rows({ SettingRow("Wake-Up Alarm", a?.let { clock(it.first.minute) } ?: "Off", detail = a?.let { "Rings ${ringsIn(it.second, System.currentTimeMillis())}" } ?: "Rings until a small task is done") { w.settings(SettingsPage.ALARM) } }) }
+    rememberNextAlarm().let { a -> Rows({ SettingRow("Wake-Up Alarm", a?.let { clock(it.first.minute) } ?: "Off", detail = a?.let { "Rings ${ringsIn(it.second, System.currentTimeMillis())}" } ?: "Rings until a small task is done") { w.settings(SettingsPage.SLEEP) } }) }
     of(TrackKind.BED).takeIf { it.size > 1 }?.let { l -> Group { CardHead("Bedtime", Violet); TrendChart(l.toSortedMap().map { Point(it.key, evening(it.value)) }, Violet, "Bedtime") { clock(((it.roundToInt() + 720) % 1440)) } } }
 }
 
@@ -345,8 +366,7 @@ private val vitals = listOf(
 @Composable
 private fun Sign(title: String, value: String, usual: String, good: Boolean?) = Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
     Icon24(when (good) { true -> Ico.Check; false -> Ico.Alert; null -> Ico.Info }, when (good) { true -> "Good"; false -> "Worth a look"; null -> "As usual" }, when (good) { true -> Green; false -> Orange; null -> Muted }, 18.dp)
-    Column(Modifier.weight(1f)) { Text(title, color = Ink, fontSize = 15.sp); if (usual.isNotEmpty()) Caption(usual) }
-    Text(value, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+    Ends(Modifier.weight(1f), 10.dp, { Column { Text(title, color = Ink, fontSize = 15.sp); if (usual.isNotEmpty()) Caption(usual) } }) { Text(value, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End) }
 }
 
 /** How rested you are, from everything there is: last night, training, how you feel, and what a watch or ring measured. */

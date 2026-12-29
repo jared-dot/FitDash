@@ -316,8 +316,9 @@ def fresh():
 
 # Which row of the main list has what
 HUBS = {'Goals & Body': ('Calories & Macros', 'Target Weight', 'Body Profile & DEXA', 'Strength Level', 'Daily & Weekly Goals', 'Active Day'), 'Workouts': ('Workout Defaults', 'Main Lift or Done Tired', 'Exercise Muscles', 'Deleted Exercises'),
-        'Food': ('Meals', 'Nutrient Goals', 'Allergies & Diet', 'Food Databases', 'Portion References'), 'Sleep & Alarm': ('Wake-Up Alarm', 'Sleep & Bedtime'), 'Appearance': ('Dashboard Cards', 'Home Screen Widgets', 'Units'),
-        'Notifications': ('Reminders', 'Quick Logging & Automation'), 'AI & Coach': ('AI Provider', 'Without an API Key'), 'Updates & Setup': ('Check for Updates', 'Install Update', 'Re-run Setup Guide', 'Check on Startup'), 'Credits & Support': ('Support on Ko-fi',)}
+        'Food': ('Meals', 'Nutrient Goals', 'Allergies & Diet', 'Food Databases', 'Portion References'), 'Appearance': ('Dashboard Cards', 'Home Screen Widgets', 'Units'),
+        'Notifications': ('Reminders', 'Quick Logging & Automation'), 'AI & Coach': ('AI Provider', 'Without an API Key'), 'Updates & Setup': ('Check for Updates', 'Install Update', 'Re-run Setup Guide', 'Check on Startup'), 'Credits & Support': ('Support on Ko-fi',),
+        'Apps & Devices': ('Health Connect', 'Google Health', 'Renpho Health'), 'Sleep & Bedtime': ('Alarms & Sound',)}
 
 
 def settings_page(row):
@@ -329,6 +330,13 @@ def settings_page(row):
         time.sleep(0.8)
     tap(row)
     time.sleep(0.8)
+
+
+def ground():
+    """How bright the page is behind its cards, from 0 to 255, taken in the narrow margin at its left edge."""
+    img = Image.open(io.BytesIO(subprocess.run(['adb', 'exec-out', 'screencap', '-p'], capture_output=True).stdout)).convert('L')
+    strip = sorted(img.getpixel((6, y)) for y in range(img.height // 5, img.height * 3 // 4, 20))
+    return strip[len(strip) // 2]
 
 
 def skip_setup():

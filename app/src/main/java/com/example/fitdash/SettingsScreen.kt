@@ -34,20 +34,20 @@ import kotlinx.coroutines.launch
 enum class SettingsPage(val title: String) {
     MAIN("Settings"),
     // One page for each row of the main list, with what belongs together on it
-    HUB_GOALS("Goals & Body"), HUB_WORKOUTS("Workouts"), HUB_FOOD("Food"), HUB_SLEEP("Sleep & Alarm"), HUB_LOOK("Appearance"), HUB_NOTES("Notifications"), HUB_AI("AI & Coach"), HUB_APP("Updates & Setup"), ABOUT("Credits & Support"),
+    HUB_GOALS("Goals & Body"), HUB_WORKOUTS("Workouts"), HUB_FOOD("Food"), HUB_LOOK("Appearance"), HUB_NOTES("Notifications"), HUB_AI("AI & Coach"), HUB_APP("Updates & Setup"), ABOUT("Credits & Support"),
     PROFILE("Profile"), GOALS("Calories & Macros"), WEIGHT("Target Weight"), BODY("Body Profile & DEXA"), STRENGTH("Strength Level"),
     ACTIVITY("Daily & Weekly Goals"), ACTIVE_DAY("Active Day"), SLEEP("Sleep & Bedtime"), WORKOUT("Workout Defaults"), PORTIONS("Portion References"),
     AI("AI Provider"), NO_KEY("Without an API Key"), FOODS("Food Databases"),
     APPS("Apps & Devices"), HEALTH("Health Connect"), GOOGLE("Google Health"), RENPHO("Renpho Health"), SHORTCUTS("App Shortcuts"), WIDGETS("Home Screen Widgets"), BACKUP("Backup & Sync"),
     MEALS("Meals"), NUTRIENTS("Nutrient Goals"), DIET("Allergies & Diet"), REMINDERS("Reminders"), DASHBOARD("Dashboard Cards"), AUTOMATION("Quick Logging & Automation"), UNITS("Units"),
-    ALARM("Wake-Up Alarm"), TAGS("Main Lift or Done Tired"), MUSCLES("Exercise Muscles"), DELETED("Deleted Exercises");
+    ALARM("Alarms & Sound"), TAGS("Main Lift or Done Tired"), MUSCLES("Exercise Muscles"), DELETED("Deleted Exercises");
 
     /** The page this one is on, which is where back leads. */
     val parent: SettingsPage get() = when (this) {
         GOALS, WEIGHT, BODY, STRENGTH, ACTIVITY, ACTIVE_DAY -> HUB_GOALS
         WORKOUT, TAGS, MUSCLES, DELETED -> HUB_WORKOUTS
         MEALS, NUTRIENTS, DIET, PORTIONS, FOODS -> HUB_FOOD
-        SLEEP, ALARM -> HUB_SLEEP
+        ALARM -> SLEEP
         DASHBOARD, WIDGETS, UNITS -> HUB_LOOK
         REMINDERS, AUTOMATION -> HUB_NOTES
         AI, NO_KEY -> HUB_AI
@@ -85,9 +85,9 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
             Column(Modifier.weight(1f).pageScroll().padding(top = 4.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (page) {
                     SettingsPage.MAIN -> {}
-                    SettingsPage.HUB_GOALS, SettingsPage.HUB_WORKOUTS, SettingsPage.HUB_FOOD, SettingsPage.HUB_SLEEP, SettingsPage.HUB_LOOK, SettingsPage.HUB_NOTES, SettingsPage.HUB_AI, SettingsPage.HUB_APP, SettingsPage.ABOUT ->
+                    SettingsPage.HUB_GOALS, SettingsPage.HUB_WORKOUTS, SettingsPage.HUB_FOOD, SettingsPage.HUB_LOOK, SettingsPage.HUB_NOTES, SettingsPage.HUB_AI, SettingsPage.HUB_APP, SettingsPage.ABOUT ->
                         HubPage(page, dao, sets, me, t, resumes, restored + secretEdits, granted, { connect.launch(it) }, { page = it }, changed, openSetup)
-                    SettingsPage.ALARM -> AlarmSettings(resumes)
+                    SettingsPage.ALARM -> AlarmSettings(resumes, changed)
                     SettingsPage.TAGS -> Group { TagSettings(dao, sets) }
                     SettingsPage.MUSCLES -> Group { MuscleSettings(dao, sets) }
                     SettingsPage.DELETED -> DeletedExercises(dao)
@@ -116,7 +116,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                         TwoSettings("sleep", "Sleep goal (hours)", "8", changed, null, "", "")
                     }
                     SettingsPage.ACTIVE_DAY -> Group { ActiveDaySettings(t, changed) }
-                    SettingsPage.SLEEP -> Group { BedtimeSettings(t, changed) }
+                    SettingsPage.SLEEP -> { Group { BedtimeSettings(t, changed) }; WakeCard(t, resumes, changed) { page = SettingsPage.ALARM } }
                     SettingsPage.WORKOUT -> { Group {
                         TwoSettings("inc", "Weight step (lbs)", "5", changed, "rest", "Rest timer (sec)", "90")
                         EffortSettings()
@@ -173,7 +173,7 @@ private fun MainSettings(t: Targets, resumes: Int, edits: Int, granted: Set<Stri
     Spacer(Modifier.height(6.dp))
     val alarm = rememberNextAlarm()
     Rows({ Hub(SettingsPage.HUB_GOALS, Ico.Trend, Gold, "%,d kcal".format(t.kcal)) }, { Hub(SettingsPage.HUB_WORKOUTS, Ico.Dumbbell, Pink, "${t.restSec} s rest") }, { Hub(SettingsPage.HUB_FOOD, Ico.Fork, Green) },
-        { Hub(SettingsPage.HUB_SLEEP, Ico.Clock, Violet, alarm?.let { clock(it.first.minute) } ?: t.bedTarget?.let { "Bed ${clock(it)}" }) })
+        { Hub(SettingsPage.SLEEP, Ico.Clock, Violet, alarm?.let { "Alarm ${clock(it.first.minute)}" } ?: t.bedTarget?.let { "Bed ${clock(it)}" }) })
     Spacer(Modifier.height(6.dp))
     val ai = remember(edits, resumes) { AiSetup.active(context) }
     val live = prefs(context).getBoolean("live", false)
@@ -242,11 +242,6 @@ private fun HubPage(hub: SettingsPage, dao: SetDao, sets: List<SetEntry>, me: Me
                 var keeping by remember(edits) { mutableStateOf(keepsPhotos(context)) }
                 SettingSwitch("Keep Meal Photos", "On this phone only, deleted after $PHOTO_DAYS days", keeping) { keeping = it; savePhotoChoice(context, it) }
             })
-        }
-        SettingsPage.HUB_SLEEP -> {
-            val next = rememberNextAlarm()
-            Rows({ SettingRow("Wake-Up Alarm", next?.let { clock(it.first.minute) } ?: "Off", detail = next?.let { "Rings ${ringsIn(it.second, System.currentTimeMillis())}" } ?: "Rings until a small task is done") { open(SettingsPage.ALARM) } },
-                { SettingRow("Sleep & Bedtime", t.bedTarget?.let { clock(it) } ?: "${hm(t.sleepMin)} goal", detail = "Target bedtime, reminder and wind-down screen") { open(SettingsPage.SLEEP) } })
         }
         SettingsPage.HUB_LOOK -> {
             Rows({ Box(Modifier.padding(16.dp)) { AppearancePicker() } })

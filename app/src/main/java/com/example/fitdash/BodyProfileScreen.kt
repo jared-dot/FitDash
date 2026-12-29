@@ -10,12 +10,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.Period
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.launch
 
 private val scanDate = DateTimeFormatter.ofPattern("MMM d yyyy")
 fun number(s: String) = s.trim().replace(',', '.').toDoubleOrNull()
@@ -102,10 +103,8 @@ fun DexaCard(dao: SetDao, me: Me, body: List<BodyEntry>) {
         MainButton(if (anchor == null) "Log DEXA scan" else "Log follow-up DEXA", Modifier.fillMaxWidth()) { adding = true }
         val older = me.scans.sortedByDescending { it.date }.drop(1)
         older.forEach { s ->
-            Row(Modifier.fillMaxWidth().clip(SmallShape).clickable(onClickLabel = "Edit this scan") { editing = s }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(LocalDate.parse(s.date).format(scanDate), Modifier.weight(1f), color = Ink, fontSize = 15.sp)
-                Text("%.1f%%".format(s.fat) + (s.leanMass?.let { ", %.1f lbs lean".format(it) } ?: ""), color = Muted, fontSize = 14.sp)
-            }
+            Ends(Modifier.clip(SmallShape).clickable(onClickLabel = "Edit this scan") { editing = s }.heightIn(min = 44.dp), name = { Text(LocalDate.parse(s.date).format(scanDate), color = Ink, fontSize = 15.sp) },
+                value = { Text("%.1f%%".format(s.fat) + (s.leanMass?.let { ", %.1f lbs lean".format(it) } ?: ""), color = Muted, fontSize = 14.sp, textAlign = TextAlign.End) })
         }
     }
     if (adding) ScanPanel(null, anchor, body.lastOrNull { it.weight != null }?.weight, { adding = false }) { s -> scope.launch { dao.saveScan(s) } }

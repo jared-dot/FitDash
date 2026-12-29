@@ -140,6 +140,8 @@ fun Day.withSources(from: Map<String, SourceData>, order: (HealthKind) -> List<S
 fun Day.withRecovery(all: SourceData, today: LocalDate): Day = copy(night = all.sleep[today], recovery = all.recovery[today]?.takeUnless { it.empty },
     restingAvg = (1L..7L).mapNotNull { all.recovery[today.minusDays(it)]?.resting }.takeIf { it.isNotEmpty() }?.average()?.let { Math.round(it).toInt() })
 
+const val STAGES = "Sleep stages"
+
 /** Each reading there is, by name, for the Sleep card and the coach. Nothing is listed for what wasn't measured. */
 fun recoveryFacts(d: Day): List<Pair<String, String>> {
     val r = d.recovery
@@ -153,7 +155,7 @@ fun recoveryFacts(d: Day): List<Pair<String, String>> {
         r?.spo2?.let { "Blood oxygen" to "${fmt(Math.round(it * 10) / 10.0)}%" },
         r?.breathing?.let { "Breathing rate" to "${fmt(Math.round(it * 10) / 10.0)} a minute" },
         r?.vo2?.let { "VO2 max, estimated" to fmt(Math.round(it * 10) / 10.0) },
-        stages.takeIf { it.isNotEmpty() }?.let { s -> "Sleep stages" to s.joinToString { "${it.first} ${hm(it.second)}" } },
+        stages.takeIf { it.isNotEmpty() }?.let { s -> STAGES to s.joinToString { "${it.first} ${hm(it.second)}" } },
         efficiency?.let { "Sleep efficiency" to "$it%" })
 }
 

@@ -20,6 +20,31 @@ enum class Muscle(val label: String, val front: Boolean, val back: Boolean) {
     GLUTES("Glutes", false, true), QUADS("Quads", true, false), HAMSTRINGS("Hamstrings", false, true), ADDUCTORS("Adductors", true, false), CALVES("Calves", true, true)
 }
 
+/** The group of exercises it belongs to. */
+val Muscle.group: String get() = when (this) {
+    Muscle.CHEST -> "Chest"; Muscle.FRONT_DELTS, Muscle.SIDE_DELTS, Muscle.REAR_DELTS -> "Shoulders"; Muscle.BICEPS -> "Biceps"; Muscle.TRICEPS -> "Triceps"; Muscle.FOREARMS -> "Forearms"
+    Muscle.ABS, Muscle.OBLIQUES -> "Abs"; Muscle.TRAPS, Muscle.UPPER_BACK, Muscle.LATS, Muscle.LOWER_BACK -> "Back"; Muscle.GLUTES, Muscle.QUADS, Muscle.HAMSTRINGS, Muscle.ADDUCTORS, Muscle.CALVES -> "Legs"
+}
+fun musclesIn(group: String?): List<Muscle> = Muscle.entries.filter { it.group == group }
+
+/**
+ * What the exercise list is narrowed down to, for the chips and the body alike. A chip is a whole group. A tap on the body is one plate of a group, or all of it where
+ * there's only that one. Tapping what's chosen already lets go of it.
+ */
+data class Narrow(val group: String? = null, val plate: List<Muscle> = emptyList()) {
+    val muscles: List<Muscle> get() = plate.ifEmpty { musclesIn(group) }
+    val label: String get() = if (plate.isNotEmpty()) plate.label else group ?: "All Muscles"
+    fun chip(tapped: String?) = if (tapped == group) Narrow() else Narrow(tapped)
+    fun tap(tapped: List<Muscle>): Narrow { val g = tapped.first().group; val next = if (tapped.containsAll(musclesIn(g))) Narrow(g) else Narrow(g, tapped); return if (next == this) Narrow() else next }
+
+    /** The group's own exercises and what's mainly for these muscles, then what they help with. */
+    fun of(lifts: List<Lift>): Pair<List<Lift>, List<Lift>> {
+        val main = lifts.filter { x -> plate.isEmpty() && x.category == group || musclesOf(x.name, x.category).primary.any { it in muscles } }
+        val taken = main.toSet()
+        return main to lifts.filter { x -> x !in taken && musclesOf(x.name, x.category).secondary.any { it in muscles } }
+    }
+}
+
 data class Worked(val primary: Set<Muscle>, val secondary: Set<Muscle> = emptySet()) { val all get() = primary + secondary }
 
 private class MuscleRule(words: String, val worked: Worked) { val find = Regex(words) }

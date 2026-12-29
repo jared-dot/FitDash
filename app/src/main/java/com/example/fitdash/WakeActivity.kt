@@ -7,6 +7,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -46,6 +47,13 @@ class WakeActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Wake.now == null) Wake.load(this)
         setContent { AppTheme { WakeScreen { finishAndRemoveTask() } } }
+    }
+    override fun onStart() { super.onStart(); Wake.seen(this, true) }
+    /** Leaving it with the home button brings the notification back to the top. Switching off the screen doesn't, or it would come right back on. */
+    override fun onStop() {
+        super.onStop()
+        if (isFinishing) Wake.seen(this, on = false, tell = false)
+        else if (!isChangingConfigurations && getSystemService(PowerManager::class.java)?.isInteractive == true) Wake.seen(this, false)
     }
     /** The volume keys do nothing here, or the first sleepy press would turn it down. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean = if (event.keyCode in listOf(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_MUTE)) true else super.dispatchKeyEvent(event)

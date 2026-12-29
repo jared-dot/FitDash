@@ -323,7 +323,7 @@ class FigureTones(val line: Color, val dim: Color, val muscle: Color, val rest: 
 /** Charcoal plates with light lines in the dark looks. In the light ones, the same steps between the card and the ink. */
 val figureTones: FigureTones get() = Look.now.let { p ->
     if (p.dark) FigureTones(Color(0xFFE0E4EC).copy(alpha = 0.85f), Color(0xFF4A4F5A), Color(0xFF32353B), lerp(p.card.copy(alpha = 1f), Color.Black, 0.6f))
-    else FigureTones(lerp(p.card, p.ink, 0.85f), lerp(p.card, p.ink, 0.34f), lerp(p.card, p.ink, 0.17f), lerp(p.card, p.ink, 0.05f)) }
+    else FigureTones(lerp(p.card, p.ink, 0.85f), lerp(p.card, p.ink, 0.38f), lerp(p.card, p.ink, 0.22f), lerp(p.card, p.ink, 0.08f)) }
 
 /** The names of a plate's muscles together: "Front & Side Delts". */
 val List<Muscle>.label: String get() = if (size < 2) firstOrNull()?.label.orEmpty() else { val a = first().label; val b = last().label; if (a.substringAfterLast(' ') == b.substringAfterLast(' ')) "${a.substringBeforeLast(' ')} & $b" else "$a & $b" }
@@ -353,7 +353,8 @@ fun BodyFigure(back: Boolean, colors: Map<Muscle, Color>, chosen: Muscle?, words
     }) {
         Canvas(Modifier.matchParentSize()) {
             onGrid {
-                val pen = Stroke(1.7f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                // A small one still needs a line that can be seen
+                val pen = Stroke(maxOf(1.7f, 0.75.dp.toPx() * FIGURE_HEIGHT / size.height), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 side.parts.forEach { p -> drawPath(p.path, if (p.muscles.isEmpty()) (if (p.limb) tones.muscle else tones.rest) else lerp(fills.getValue(p.muscles).value, ground.copy(alpha = 1f), faded * 0.5f)) }
                 // Each line once and on top of the colors, so neighbors share it
                 drawPath(side.lines, lerp(tones.line, tones.dim, faded), style = pen)
@@ -363,9 +364,9 @@ fun BodyFigure(back: Boolean, colors: Map<Muscle, Color>, chosen: Muscle?, words
             }
         }
         // For screen readers, which go from one muscle to the next instead of tapping a place
-        val unit = maxHeight / FIGURE_HEIGHT
+        val unit = maxHeight / FIGURE_HEIGHT; val reach = minOf(14.dp, maxHeight / 16)
         side.where.forEach { (m, at) ->
-            Box(Modifier.offset(unit * (at.first - FIGURE_LEFT) - 14.dp, unit * (at.second - FIGURE_TOP) - 14.dp).size(28.dp).semantics { contentDescription = words(m); role = Role.Button; selected = chosen in m; onClick("Show ${m.label}") { latest(m); true } })
+            Box(Modifier.offset(unit * (at.first - FIGURE_LEFT) - reach, unit * (at.second - FIGURE_TOP) - reach).size(reach * 2).semantics { contentDescription = words(m); role = Role.Button; selected = chosen in m; onClick("Show ${m.label}") { latest(m); true } })
         }
     }
 }

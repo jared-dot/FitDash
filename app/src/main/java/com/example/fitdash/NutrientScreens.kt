@@ -206,7 +206,7 @@ private fun MacrosTab(w: World, entries: List<FoodLogEntry>, days: List<LocalDat
         }
         Caption("The share of your calories that comes from each.")
     }
-    Group { Segments(macroSources.drop(1).map { it.label }, macro - 1, compact = true) { macro = it + 1 }; CardHead("Highest in ${macroSources[macro].label}", tints[macro - 1]); Sources(entries, macroSources[macro]) }
+    Group { Segments(macroSources.drop(1).map { it.label }, macro - 1, compact = true) { macro = it + 1 }; CardHead("Highest in ${macroSources[macro].label}", tints[macro - 1]); Sources(entries, macroSources[macro], tints[macro - 1]) }
 }
 
 /** One bar a day, as high as its calories and split into the three macros. */
@@ -270,14 +270,14 @@ private fun TableRow(name: String, value: String, goal: String, left: String, sh
 
 /** The foods behind a number. A tap shows the diary entries. */
 @Composable
-private fun Sources(entries: List<FoodLogEntry>, s: Source) {
+private fun Sources(entries: List<FoodLogEntry>, s: Source, tint: Color = Gold) {
     val all = remember(entries, s.label) { contributions(entries, s.of) }
     var open by remember(entries, s.label) { mutableStateOf<String?>(null) }
     if (all.isEmpty()) { Caption("No food lists it."); return }
     all.take(8).forEach { c ->
         Column(Modifier.fillMaxWidth().clip(SmallShape).clickable(onClickLabel = "Show entries") { open = if (open == c.name) null else c.name }.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Fact(c.name, "${s.text(c.value)}, ${(c.share * 100).roundToInt()}%")
-            Bar(c.share.toFloat(), Gold, Modifier.fillMaxWidth().height(4.dp))
+            Bar(c.share.toFloat(), tint, Modifier.fillMaxWidth().height(4.dp))
             if (open == c.name) c.entries.forEach { e -> Caption("${e.meal}: ${e.amountText}, ${s.text(s.of(e) ?: 0.0)}") }
         }
     }

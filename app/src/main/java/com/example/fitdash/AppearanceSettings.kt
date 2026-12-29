@@ -67,6 +67,7 @@ fun AppearancePicker(short: Boolean = false) {
             }
         }
         Segments(ThemeMode.entries.map { it.label }, now.usedMode.ordinal, enabled = !locked, compact = true) { i -> scope.launch { store.setMode(ThemeMode.entries[i]) } }
+        if (!locked && now.usedMode == ThemeMode.SYSTEM) Text("Follows your phone, which is ${if (system) "dark" else "light"} right now. Many phones turn light during the day. Pick Dark to keep FitDash dark.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
         if (!short) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Colors", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             (listOf(null) + PalettePreset.entries).chunked(3).forEach { row ->

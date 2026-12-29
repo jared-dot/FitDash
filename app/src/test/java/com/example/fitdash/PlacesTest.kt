@@ -4,14 +4,21 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import androidx.test.core.app.ApplicationProvider
+import java.time.LocalDate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -26,7 +33,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.time.LocalDate
 
 /** A world without a way out, or one that writes down where it would have led. */
 internal fun testWorld(c: Context, sets: List<SetEntry> = emptyList(), body: List<BodyEntry> = emptyList(), t: Targets = Targets(170.0, 4, 6500, 480, 1700, 150, 150, 60, 5.0, 90, goalWeight = 165.0, goalFat = 15.0), led: (String) -> Unit = {}) =
@@ -248,10 +254,28 @@ class PlacesTest {
         runBlocking { dao.logFood(rice, 200.0, FoodUnit.GRAM, "$today", Meal.Dinner, 1) }
         var page by mutableStateOf(SettingsPage.MEALS)
         compose.setContent { AppTheme { key(page) { SettingsScreen(database(app).sets(), emptyList(), emptyList(), Me(), t, 0, page, {}, {}, {}) {} } } }
-        for (p in listOf(SettingsPage.NUTRIENTS, SettingsPage.DIET, SettingsPage.REMINDERS, SettingsPage.DASHBOARD, SettingsPage.AUTOMATION, SettingsPage.UNITS, SettingsPage.MAIN, SettingsPage.APPS, SettingsPage.WORKOUT, SettingsPage.AI, SettingsPage.FOODS, SettingsPage.HUB_GOALS, SettingsPage.HUB_WORKOUTS, SettingsPage.HUB_FOOD, SettingsPage.HUB_SLEEP, SettingsPage.HUB_LOOK, SettingsPage.HUB_NOTES, SettingsPage.HUB_AI, SettingsPage.HUB_APP, SettingsPage.ABOUT, SettingsPage.ALARM, SettingsPage.TAGS, SettingsPage.MUSCLES, SettingsPage.DELETED, SettingsPage.BACKUP, SettingsPage.MEALS)) { compose.runOnIdle { page = p }; compose.waitForIdle(); compose.onAllNodesWithText(p.title, useUnmergedTree = true).fetchSemanticsNodes().let { assertTrue("$p", it.isNotEmpty()) } }
+        for (p in listOf(SettingsPage.NUTRIENTS, SettingsPage.DIET, SettingsPage.REMINDERS, SettingsPage.DASHBOARD, SettingsPage.AUTOMATION, SettingsPage.UNITS, SettingsPage.MAIN, SettingsPage.APPS, SettingsPage.WORKOUT, SettingsPage.AI, SettingsPage.FOODS, SettingsPage.HUB_GOALS, SettingsPage.HUB_WORKOUTS, SettingsPage.HUB_FOOD, SettingsPage.SLEEP, SettingsPage.HUB_LOOK, SettingsPage.HUB_NOTES, SettingsPage.HUB_AI, SettingsPage.HUB_APP, SettingsPage.ABOUT, SettingsPage.ALARM, SettingsPage.TAGS, SettingsPage.MUSCLES, SettingsPage.DELETED, SettingsPage.BACKUP, SettingsPage.MEALS)) { compose.runOnIdle { page = p }; compose.waitForIdle(); compose.onAllNodesWithText(p.title, useUnmergedTree = true).fetchSemanticsNodes().let { assertTrue("$p", it.isNotEmpty()) } }
         compose.onNodeWithText("Dinner").performClick(); compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("Supper"); compose.onNodeWithText("Save").performClick(); compose.waitForIdle()
         assertEquals("Supper", Meal.Dinner.name); assertEquals("Cooked White Rice", runBlocking { dao.entriesOf("$today", Meal.Dinner) }.first().name)
         runBlocking { dao.entries("$today").first().first { it.meal == Meal.Dinner }.let { e -> dao.move(listOf(e.id), "${today.plusDays(1)}", Meal.Lunch); assertEquals(e.copy(date = "${today.plusDays(1)}", meal = Meal.Lunch), dao.entry(e.id)) } }
+    }
+
+    @Test fun `the alarm and the wake time say the same, wherever one is changed`() {
+        runBlocking {
+            val dao = database(app).wake()
+            val a = Wake.keep(app, WakeAlarm(minute = 420, days = 31), main = true)
+            assertEquals(420, Bedtime.wake(prefs(app))); Wake.keep(app, WakeAlarm(minute = 420, days = 31), main = true); assertEquals("two quick taps are one alarm", 1, dao.alarmsNow().size)
+            assertTrue(Wake.follow(app, 390)); assertEquals(390, dao.alarm(a.id)?.minute)
+            Wake.keep(app, a.copy(minute = 450)); assertEquals("changed in the list of alarms", 450, Bedtime.wake(prefs(app)))
+            Wake.keep(app, WakeAlarm(minute = 600)); assertEquals("another alarm doesn't touch it", 450, Bedtime.wake(prefs(app))); assertEquals(2, dao.alarmsNow().size)
+        }
+    }
+
+    @Test fun `sleep stages have room, whatever is next to them`() {
+        val night = SleepNight(485, deep = 92, rem = 118, light = 275, awake = 21)
+        compose.setContent { AppTheme { Column(Modifier.width(300.dp)) { SleepStages(night); Fact("Heart rate variability", "deep 1h 32m, REM 1h 58m, light 4h 35m, awake 21m, and then some more") } } }
+        for (x in listOf("Sleep stages", "Deep", "REM", "Light", "Awake")) assertTrue(x, compose.onNodeWithText(x).getBoundsInRoot().height < 32.dp)
+        compose.onNodeWithText("Heart rate variability").getBoundsInRoot().let { assertTrue("the name is two lines at most", it.height < 50.dp && it.width > 80.dp) }
     }
 
     @Test fun `version 12 opens with everything in it, and sync writes a day once`() {
