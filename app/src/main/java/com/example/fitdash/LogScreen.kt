@@ -11,18 +11,18 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -79,10 +79,10 @@ fun nextExercise(day: List<SetEntry>): String? {
     return if (last != null && (last in open || open.isEmpty())) last else open.firstOrNull()
 }
 
-private enum class Sheet { None, Calendar, Copy, SaveRoutine, Finish }
+private enum class Sheet { None, Calendar, Copy, SaveRoutine, FromRoutine, Session, Rest, Finish }
 
 @Composable
-fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movements, w: World, routines: Boolean = false, routinesDone: () -> Unit = {}, back: () -> Unit) {
+fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movements, w: World, back: () -> Unit) {
     val scope = rememberCoroutineScope()
     // Each pager page is one day, counted from 1970
     val today = LocalDate.now().toEpochDay().toInt()
@@ -91,7 +91,6 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
     val iso = date.toString()
     var training by rememberSaveable { mutableStateOf<String?>(null) }
     var picking by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(routines) { if (routines) { picking = true; routinesDone() } }
     // What the running program has for each day
     val planned = rememberPlanned()
     var sheet by remember { mutableStateOf(Sheet.None) }
@@ -112,6 +111,8 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
     val lifts = remember(sets, saved) { library(sets, saved) }
     val won = remember(sets) { trophies(sets) }
     val byDate = remember(sets) { sets.groupBy { it.date } }
+    val shapes = rememberShapes(book, w)
+    val upNext = remember(book, sets) { book.upNext(sets) }
     val context = LocalContext.current
     val sync = remember { database(context).sync() }
     val finishes by remember { sync.details() }.collectAsState(emptyList())
@@ -121,6 +122,12 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
     val exportCsv = rememberCsvExport(sets)
     val now = remember(byDate, iso) { sessions(byDate[iso].orEmpty()) }
     val slots = now.map { Slot(it.name, it.superset) }
+    // Last time and the next step for each exercise of the day, in the role it has here
+    val hints = remember(sets, iso, saved) { now.mapNotNull { s ->
+        val own = saved.firstOrNull { it.name == s.name }; val mine = sets.filter { it.exercise.equals(s.name, ignoreCase = true) }
+        val (low, high) = usualRange(mine)
+        stepUp(previousSets(mine, s.name, iso, s.role), own?.repLow ?: low, maxOf(own?.repHigh ?: high, own?.repLow ?: low), own?.increment ?: t.increment)?.let { s.name to it }
+    }.toMap() }
 
     // Written right away and to the end, also when you leave this screen at that moment
     fun save(work: suspend () -> Unit) = scope.launch(start = CoroutineStart.UNDISPATCHED) { withContext(NonCancellable) { work() } }
@@ -138,7 +145,7 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
     }
     val leaving = now.firstOrNull { it.name == replacing }
     if (leaving != null) {
-        ReplacePicker(dao, leaving, lifts, saved, { replacing = null }) { lift ->
+        ReplacePicker(dao, sets, leaving, lifts, saved, { replacing = null }) { lift ->
             if (now.any { it.name.equals(lift.name, ignoreCase = true) }) toast(context, "${lift.name} is already in this workout")
             else {
                 replacing = null
@@ -151,7 +158,7 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
     }
     OnAgain { if (!picking) nextExercise(byDate[iso].orEmpty()).let { if (it != null) training = it else picking = true } }
     if (picking) {
-        ExerciseHub(dao, lifts, saved, sets, book, iso, t, movements, { picking = false }, { training = it; picking = false }) { picking = false }
+        ExerciseBrowser(dao, sets, lifts, saved, "Add Exercise", dayTitle(date), { picking = false }) { training = it.name; picking = false }
         return
     }
 
@@ -175,30 +182,22 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
         if (selecting) SelectionBar(selected.orEmpty().size, selected.orEmpty().size == now.size, if (joining) "Tap the others, then confirm" else dayTitle(date), { if (joining) joining = false else picked = null }, { removing = selected.orEmpty().toSet() },
             { picked = now.map { it.name } }, { replacing = selected?.singleOrNull() }, if (now.size < 2) null else ({ if (joining || selected.orEmpty().size > 1) link() else joining = true }), group != null, joining) { unlink() }
         else {
-            TopBar("Workout Log", back, "Back to dashboard", root = true) {
-                IconBtn(Ico.Calendar, "Calendar") { sheet = Sheet.Calendar }
+            SectionTop(Section.LOG, w.open, back, {
+                PeriodBar(dayTitle(date), "day", reset = if (pager.currentPage != today) ({ scope.launch { pager.scrollToPage(today) } }) else null, tap = { sheet = Sheet.Calendar }) { step -> scope.launch { pager.animateScrollToPage(pager.currentPage + step) } }
+            }) {
                 IconBtn(Ico.Plus, "Add exercise") { picking = true }
                 Box {
                     IconBtn(Ico.More, "More options") { menu = true }
                     Menu(menu, { menu = false }) {
+                        if (book.days.isNotEmpty()) MenuItem("Add from a routine") { menu = false; sheet = Sheet.FromRoutine }
                         MenuItem("Copy previous workout") { menu = false; sheet = Sheet.Copy }
                         if (now.isNotEmpty()) MenuItem("Save day as routine") { menu = false; sheet = Sheet.SaveRoutine }
+                        MenuItem("Rest timer") { menu = false; sheet = Sheet.Rest }
                         MenuItem("Import FitNotes CSV") { menu = false; importCsv() }
                         MenuItem("Export FitNotes CSV") { menu = false; exportCsv() }
                     }
                 }
             }
-            SectionTabs(Section.LOG, w.open)
-            Row(Modifier.fillMaxWidth().barRow(), verticalAlignment = Alignment.CenterVertically) {
-                IconBtn(Ico.Left, "Previous day") { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }
-                Column(Modifier.weight(1f).clip(SmallShape).clickable(onClickLabel = "Go to today") { scope.launch { pager.scrollToPage(today) } }.padding(vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(dayTitle(date), color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
-                    WorkoutState(workoutProgress(now))
-                }
-                IconBtn(Ico.Right, "Next day") { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }
-            }
-            WorkoutWindow(Modifier.padding(top = 12.dp))
         }
     }, Tab.WORKOUTS, main = !selecting, keyboard = false) {
         HorizontalPager(state = pager, modifier = Modifier.weight(1f), userScrollEnabled = !selecting) { page ->
@@ -210,9 +209,13 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
             val mover = rememberMover(list, day.map { it.name }) { order -> arrange(order.mapNotNull { name -> day.firstOrNull { it.name == name }?.let { Slot(name, it.superset) } }) }
             val shown = mover.view(day) { it.name }
             val groups = shown.map { it.superset }
-            LazyColumn(Modifier.fillMaxSize(), list, contentPadding = pagePad.let { PaddingValues(top = it.top + 12.dp, bottom = it.bottom + 12.dp) }) {
-                if (!compact) planned[LocalDate.ofEpochDay(page.toLong())]?.takeIf { !it.done }?.let { p -> item(key = "planned") { PlannedWorkoutCard(p, book, page <= today) { save { startPlanned(context, dao, book, p.day, sets, movements, LocalDate.ofEpochDay(page.toLong())) } } } }
-                if (day.isEmpty()) item { EmptyDay(book.routines.isNotEmpty(), { picking = true }) { sheet = Sheet.Copy } }
+            LazyColumn(Modifier.fillMaxSize(), list, contentPadding = pagePad.let { PaddingValues(top = it.top + 2.dp, bottom = it.bottom + 16.dp) }) {
+                val that = LocalDate.ofEpochDay(page.toLong())
+                val due = planned[that]?.takeIf { !it.done }
+                fun fill(plans: List<RoutineExercise>) = save { planSets(plans, sets, pageDate, movements).let { if (it.isNotEmpty()) dao.insert(it) } }
+                if (!compact && day.isNotEmpty()) item(key = "session") { Box(Modifier.padding(bottom = 10.dp)) { SessionCard(titleOf(day, planned[that], book), day) { sheet = Sheet.Session } } }
+                if (!compact && due != null) item(key = "planned") { PlannedWorkoutCard(due, book, shapes, page <= today) { save { startPlanned(context, dao, book, due.day, sets, movements, that) } } }
+                if (day.isEmpty()) item(key = "empty") { EmptyDay(if (due != null) emptyList() else upNext, shapes, page == today, { picking = true }, { sheet = Sheet.Copy }, { w.open(Section.PROGRAMS) }) { fill(book.plansOf(it)) } }
                 // An exercise is in a day once, so its name stands for the row wherever it moves
                 itemsIndexed(shown, key = { _, s -> s.name }, contentType = { _, _ -> compact }) { i, session ->
                     val (first, last) = edges(groups, i)
@@ -221,7 +224,7 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
                         .bracket(session.superset, first, last).padding(start = if (session.superset == 0) 0.dp else 14.dp, bottom = if (compact) 6.dp else 10.dp)) {
                         val role = showsRole(session, movements)
                         if (compact) CompactExercise(session, session.name in selected.orEmpty(), mover.held == session.name, role, Modifier.dragHandle(mover, session.name)) { toggle(session.name) }
-                        else ExerciseCard(session, won, { training = session.name }, { picked = listOf(session.name) }, if (role) ({ scope.launch { flipRole(dao, session) } }) else null) { options = session }
+                        else ExerciseCard(session, won, role, if (page < today) null else hints[session.name], { training = session.name }, { picked = listOf(session.name) }) { options = session }
                     }
                 }
                 if (!compact) {
@@ -262,6 +265,12 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
                 })
             }
         }
+        Sheet.FromRoutine -> Panel("Add from a routine", close, sheet = true) {
+            book.routines.forEach { r -> val days = book.daysOf(r).filter { book.plansOf(it).isNotEmpty() }
+                if (days.isNotEmpty()) { Text(r.name, color = Muted, fontSize = 14.sp); days.forEach { d -> ActionRow(Ico.Plus, d.name) { close(); save { planSets(book.plansOf(d), sets, iso, movements).let { if (it.isEmpty()) toast(context, "Already in this workout") else dao.insert(it) } } } } } }
+        }
+        Sheet.Session -> SessionPanel(titleOf(now, planned[date], book), date, now, close)
+        Sheet.Rest -> RestPanel(t.restSec, "", {}, close)
         Sheet.Finish -> WorkoutDetailsPanel(iso, byDate[iso].orEmpty(), finishes.firstOrNull { it.date == iso }, close) { detail ->
             close()
             // Not tied to this screen, so leaving right away doesn't stop it
@@ -308,44 +317,53 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
     }
 }
 
+/** What to call a day's workout: the routine's day it comes from, or else the muscles it's mostly for. */
+fun titleOf(day: List<Session>, planned: PlannedWorkout?, book: Book): String =
+    (planned?.takeIf { it.done }?.let { p -> book.days.firstOrNull { it.id == p.day.routineDayId } } ?: book.dayOf(day.map { it.name }))?.name ?: groupName(day.flatMap { it.sets })
+
 /** What the program has for this day, at the top of it. */
 @Composable
-private fun PlannedWorkoutCard(p: PlannedWorkout, book: Book, now: Boolean, start: () -> Unit) = Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).card().padding(horizontal = 16.dp, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    Text(p.program.name, color = Pink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-    Text(book.nameOf(p.day), color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-    Text(p.title + if (p.day.target.isBlank()) "" else ". ${p.day.target}", color = Muted, fontSize = 13.sp)
-    if (now) MainButton("Start This Workout", Modifier.fillMaxWidth(), onClick = start)
+private fun PlannedWorkoutCard(p: PlannedWorkout, book: Book, shapes: Map<Long, DayShape>, now: Boolean, start: () -> Unit) = Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).card()) {
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        CardHead(p.program.name, Pink)
+        Caption(p.title + if (p.day.target.isBlank()) "" else ". ${p.day.target}")
+    }
+    DayRow(book.days.firstOrNull { it.id == p.day.routineDayId }?.name ?: "Deleted routine day", shapes[p.day.routineDayId] ?: DayShape(emptyMap(), 0, 0, 0), start = null)
+    if (now) MainButton("Start This Workout", Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp).fillMaxWidth(), onClick = start)
 }
 
+/** A day without a workout offers the ones that come next, so most days start with one tap. */
 @Composable
-private fun EmptyDay(hasRoutines: Boolean, start: () -> Unit, copy: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 64.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Workout log empty", color = Muted, fontSize = 17.sp)
-        MainButton("Start new workout", Modifier.width(260.dp), onClick = start)
-        QuietButton("Copy previous workout", Modifier.width(260.dp), onClick = copy)
-        if (!hasRoutines) Text("Routines live behind Start new workout: tap the title there and choose Create New Routine.",
-            Modifier.width(260.dp).padding(top = 8.dp), color = Muted, fontSize = 14.sp, textAlign = TextAlign.Center)
+private fun EmptyDay(next: List<RoutineDay>, shapes: Map<Long, DayShape>, today: Boolean, pick: () -> Unit, copy: () -> Unit, routines: () -> Unit, start: (RoutineDay) -> Unit) = Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    if (next.isNotEmpty()) Column(Modifier.fillMaxWidth().card()) {
+        Row(Modifier.padding(start = 16.dp, end = 12.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { CardHead(if (today) "Start Today's Workout" else "Add a Workout", Pink) }; More("Routines", open = routines) }
+        next.take(4).forEachIndexed { i, d -> if (i > 0) Rule(); DayRow(d.name, shapes[d.id] ?: DayShape(emptyMap(), 0, 0, 0)) { start(d) } }
+    } else Empty(Ico.Dumbbell, if (today) "Nothing logged yet" else "No workout on this day", "Pick the exercises as you go, or set up a routine once and start it with one tap.", "Add an Exercise", "Set Up a Routine" to routines, pick)
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (next.isNotEmpty()) QuietButton("Add Exercise", Modifier.weight(1f), icon = Ico.Plus, onClick = pick)
+        QuietButton("Copy Previous", Modifier.weight(1f), icon = Ico.Copy, onClick = copy)
     }
 }
 
+/** One exercise with its sets. The line down the side is its muscle group, and the dot by the name its role. */
 @Composable
-private fun ExerciseCard(s: Session, won: Set<Long>, open: () -> Unit, select: () -> Unit, flip: (() -> Unit)?, options: () -> Unit) {
-    Column(Modifier.fillMaxWidth().card().combinedClickable(onClickLabel = "Open ${s.name}", onLongClickLabel = "Select ${s.name}", onLongClick = select, onClick = open)) {
-        Row(Modifier.padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(s.name, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (s.superset != 0 || flip != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (flip != null) RoleChip(s, flip)
-                    if (s.superset != 0) SupersetBadge(s.superset)
+private fun ExerciseCard(s: Session, won: Set<Long>, role: Boolean, hint: StepUp?, open: () -> Unit, select: () -> Unit, options: () -> Unit) {
+    val line = groupColor(categoryOf(s.sets.first().category, s.name))
+    Column(Modifier.fillMaxWidth().card().drawBehind { drawRect(line, size = Size(4.dp.toPx(), size.height)) }.combinedClickable(onClickLabel = "Open ${s.name}", onLongClickLabel = "Select ${s.name}", onLongClick = select, onClick = open).padding(bottom = 6.dp)) {
+        Row(Modifier.padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(top = 10.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(s.name, Modifier.weight(1f, fill = false), color = Ink, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (role) RoleDot(s.role, s.mixed)
                 }
+                if (s.superset != 0) SupersetBadge(s.superset)
             }
             DoneBadge(s.sets)
             IconBtn(Ico.More, "Options for ${s.name}", Muted, onClick = options)
         }
-        val category = categoryOf(s.sets.first().category, s.name)
-        Box(Modifier.padding(horizontal = 14.dp).fillMaxWidth().height(2.dp).background(groupColor(category), RoundedCornerShape(1.dp)))
+        if (hint != null) Box(Modifier.padding(start = 18.dp, end = 14.dp, bottom = 4.dp)) { StepUpLine(hint) }
         val planned = s.sets.any { !it.done }
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+        Column(Modifier.padding(start = 12.dp, end = 14.dp)) {
             s.sets.forEachIndexed { i, set ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { SetLine(set, set.id in won, i + 1) }

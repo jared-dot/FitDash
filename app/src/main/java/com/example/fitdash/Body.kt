@@ -1,10 +1,6 @@
 package com.example.fitdash
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -73,8 +69,7 @@ fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t
     var picked by remember(points) { mutableIntStateOf(points.lastIndex) }
 
     Page({
-        TopBar(Section.BODY.title, back, "Back to dashboard", root = true) { IconBtn(Ico.Camera, "Progress photos") { w.go(Place.PHOTOS) }; IconBtn(Ico.Plus, "Log weight") { logging = true } }
-        SectionTabs(Section.BODY, w.open)
+        SectionTop(Section.BODY, w.open, back)
     }, Tab.PROGRESS, keyboard = false) {
         Column(Modifier.weight(1f).pageScroll().padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -85,8 +80,7 @@ fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t
                 MainButton("Log weight", Modifier.weight(1f)) { logging = true }
                 QuietButton("Set goals", Modifier.weight(1f)) { goals = true }
             }
-            Segments(listOf("Weight", "Body fat", "Lean mass"), showFat) { showFat = it }
-            Segments(rangeLabels, range) { range = it }
+            Segments(listOf("Weight", "Body fat", "Lean mass"), showFat, compact = true) { showFat = it }
             if (points.isEmpty()) Text(if (every.isEmpty()) (if (lean) "This needs days with both a weight and a body fat." else "Log a reading to start this graph.") else "Nothing in this range. Try a longer one.",
                 Modifier.padding(vertical = 16.dp), color = Muted)
             else {
@@ -96,10 +90,11 @@ fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t
                     val point = points[picked.coerceIn(0, points.lastIndex)]
                     Text("${dayTitle(point.date)}: " + (if (fat) "%.1f%%" else "%.1f lbs").format(point.value), Modifier.fillMaxWidth().padding(vertical = 6.dp),
                         color = Ink, fontSize = 15.sp, textAlign = TextAlign.Center)
-                    Text(if (goal != null) (if (Look.now.dark) "White" else "Black") + " dashes: your goal. Red dashes: trend." else "Red dashes: trend.", Modifier.fillMaxWidth(), color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                    Text(if (goal != null) (if (Look.now.dark) "White" else "Black") + " dashes: your goal. Red dashes: trend." else "Red dashes: trend.", Modifier.fillMaxWidth().padding(bottom = 10.dp), color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
                 }
             }
-            Column(Modifier.card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Segments(rangeLabels, range, compact = true) { range = it }
+            Column(Modifier.card().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 bodySync?.let { BodySyncLines(it, today); Rule() }
                 Fact("7-day average", stats.average?.let { "%.1f lbs".format(it) } ?: "No data")
                 Fact("Change over 4 weeks", stats.change?.let { signed(it, "lbs") } ?: "Not enough data")
@@ -141,7 +136,7 @@ fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t
 
 @Composable
 private fun Stat(label: String, value: String, detail: String, modifier: Modifier) {
-    Column(modifier.fillMaxHeight().card().padding(14.dp)) {
+    Column(modifier.fillMaxHeight().card().padding(16.dp)) {
         Text(label, color = Muted, fontSize = 14.sp)
         Text(value, color = Ink, fontSize = 23.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         Text(detail, color = Muted, fontSize = 13.sp)

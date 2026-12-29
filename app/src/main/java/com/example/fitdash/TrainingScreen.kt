@@ -6,8 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,8 +45,7 @@ fun TrainingScreen(dao: SetDao, all: List<SetEntry>, lift: Lift, details: Exerci
             IconBtn(Ico.Info, "Exercise details") { panel = Open.Info }
         }
         Segments(listOf("Track", "History", "Graph"), tab) { tab = it }
-        WorkoutWindow(Modifier.padding(top = 12.dp))
-    }) {
+    }, rest = true) {
         when (tab) {
             0 -> TrackTab(dao, all, mine, lift, date.toString(), movements, won, saved.increment ?: t.increment, rest, slots, saved, open)
             1 -> HistoryTab(dao, all, mine, won, saved.increment ?: t.increment)
@@ -222,7 +219,7 @@ private fun HistoryTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, w
     var editing by remember { mutableStateOf<SetEntry?>(null) }
     val days = remember(mine) { mine.filter { it.done }.groupBy { it.date }.toList().sortedByDescending { it.first } }
     if (days.isEmpty()) { Text("No history for this exercise yet.", Modifier.padding(top = pagePad.top).padding(vertical = 24.dp), color = Muted); return }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = pagePad.top + 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = pagePad.top + 12.dp, bottom = pagePad.bottom + 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(days) { (date, sets) ->
             Column(Modifier.fillMaxWidth().card().padding(horizontal = 14.dp, vertical = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

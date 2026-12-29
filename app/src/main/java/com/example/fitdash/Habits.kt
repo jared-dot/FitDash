@@ -3,7 +3,6 @@ package com.example.fitdash
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -26,6 +25,9 @@ import kotlin.math.roundToInt
 private const val OUNCE = 29.5735
 fun ounces(c: Context) = prefs(c).getString("water_unit", "ml") == "oz"
 fun waterText(c: Context, ml: Double): String = if (ounces(c)) "${fmt(tenth(ml / OUNCE))} fl oz" else if (ml >= 1000) "${fmt(Math.round(ml / 10) / 100.0)} L" else "${fmt(Math.round(ml).toDouble())} ml"
+/** "0.5 / 2 L", as short as it gets. */
+fun waterShort(c: Context, had: Double, goal: Double): String = if (ounces(c)) "${Math.round(had / OUNCE)} / ${Math.round(goal / OUNCE)} oz" else "${fmt(Math.round(had / 10) / 100.0)} / ${fmt(Math.round(goal / 10) / 100.0)} L"
+fun cupShort(c: Context, ml: Double): String = if (ounces(c)) "${fmt(tenth(ml / OUNCE))} oz" else "${Math.round(ml)}"
 fun waterGoal(c: Context): Double = prefs(c).getString("water_goal", null)?.toDoubleOrNull()?.takeIf { it in 200.0..10_000.0 } ?: 2000.0
 /** Your glasses and bottles, smallest first. Never empty. */
 fun waterCups(c: Context): List<Double> = prefs(c).getString("water_cups", null)?.split(";")?.mapNotNull { it.toDoubleOrNull() }?.filter { it in 10.0..5000.0 }?.distinct()?.sorted()?.takeIf { it.isNotEmpty() } ?: listOf(250.0, 500.0, 750.0)
@@ -38,11 +40,10 @@ suspend fun addWater(c: Context, ml: Double, date: LocalDate = LocalDate.now()) 
 suspend fun waterToday(c: Context): Double = LocalDate.now().toString().let { d -> database(c).track().sinceNow(TrackKind.WATER, d).filter { it.date == d }.sumOf { it.value } }
 
 @Composable
-fun WaterPlace() {
+fun WaterPlace(date: LocalDate) {
     val context = LocalContext.current
     val track = rememberTrack()
     val today = LocalDate.now()
-    var date by remember { mutableStateOf(today) }
     val all by remember { track.since(TrackKind.WATER, "${today.minusYears(1)}") }.collectAsState(emptyList())
     var edits by remember { mutableIntStateOf(0) }
     var custom by remember { mutableStateOf(false) }
@@ -52,7 +53,6 @@ fun WaterPlace() {
     val mine = all.filter { it.date == "$date" }
     val sum = mine.sumOf { it.value }
     val byDay = remember(all) { all.groupBy { it.date }.mapValues { (_, l) -> l.sumOf { it.value } } }
-    DayBar(date) { date = it }
     Group {
         Big(waterText(context, sum), "of ${waterText(context, goal)}", if (sum >= goal) Green else Ink)
         Bar((sum / goal).toFloat(), Blue)
@@ -156,14 +156,12 @@ val moodColors get() = listOf(Red, Orange, Gold, Teal, Green)
 suspend fun answer(track: TrackDao, date: LocalDate, kind: String, value: Int?, note: String = "") { if (value == null) track.clearDaily("$date", kind) else track.saveDaily(listOf(DailyMetric("$date", kind, value.toDouble(), note = note, at = System.currentTimeMillis()))) }
 
 @Composable
-fun MoodPlace() {
+fun MoodPlace(date: LocalDate, turn: (LocalDate) -> Unit) {
     val track = rememberTrack()
     val every by remember { track.daily() }.collectAsState(emptyList())
     val all = remember(every) { every.filter { it.kind == TrackKind.MOOD }.associateBy { LocalDate.parse(it.date) } }
-    var date by remember { mutableStateOf(LocalDate.now()) }
     var month by remember { mutableStateOf(YearMonth.now()) }
     val mine = all[date]
-    DayBar(date) { date = it }
     Group {
         CardHead(mine?.let { moods[it.value.roundToInt().coerceIn(1, 5) - 1] } ?: "How was the day?", Violet)
         MoodRow(date, mine?.value?.roundToInt())
@@ -172,19 +170,17 @@ fun MoodPlace() {
             Entry(note, { note = it.take(500); val text = note; keep { answer(track, date, TrackKind.MOOD, mine.value.roundToInt(), text) } }, "Note, optional", singleLine = false)
         }
     }
-    Group { MonthGrid(month, { month = it }, { d -> all[d]?.let { fillOf(moodColors[it.value.roundToInt().coerceIn(1, 5) - 1]) } }) { date = it } }
+    Group { MonthGrid(month, { month = it }, { d -> all[d]?.let { fillOf(moodColors[it.value.roundToInt().coerceIn(1, 5) - 1]) } }, turn) }
     Group { CardHead("Over Time", Violet); TrendChart(all.values.map { Point(LocalDate.parse(it.date), it.value) }, Violet, "Mood") { moods[it.roundToInt().coerceIn(1, 5) - 1] } }
     Caption("If low days keep piling up, talking to someone you trust or to a doctor can help.")
 }
 
 @Composable
-fun CheckInPlace() {
+fun CheckInPlace(date: LocalDate) {
     val track = rememberTrack()
     val every by remember { track.daily() }.collectAsState(emptyList())
-    var date by remember { mutableStateOf(LocalDate.now()) }
     var shown by remember { mutableStateOf(CheckIn.ENERGY) }
     val mine = remember(every, date) { every.filter { it.date == "$date" }.associate { it.kind to it.value.roundToInt() } }
-    DayBar(date) { date = it }
     Group {
         Caption("Answer what you like and skip the rest. A second tap takes an answer back. The AI Coach sees these when you ask it.")
         CheckIn.entries.forEach { q -> Five(q.label, mine[q.key], q.low, q.high, Teal) { v -> keep { answer(track, date, q.key, v) } } }
@@ -204,12 +200,11 @@ fun halfLife(c: Context): Double = prefs(c).getString("caffeine_half", null)?.to
 fun caffeineMost(c: Context): Double = prefs(c).getString("caffeine_max", null)?.toDoubleOrNull()?.takeIf { it in 0.0..1000.0 } ?: 400.0
 
 @Composable
-fun CaffeinePlace() {
+fun CaffeinePlace(date: LocalDate) {
     val context = LocalContext.current
     val track = rememberTrack()
     val today = LocalDate.now()
     val all by remember { track.since(TrackKind.CAFFEINE, "${today.minusYears(1)}") }.collectAsState(emptyList())
-    var date by remember { mutableStateOf(today) }
     var half by remember { mutableStateOf(halfLife(context)) }
     var most by remember { mutableStateOf(fmt(caffeineMost(context))) }
     var adding by remember { mutableStateOf<Pair<String, Double>?>(null) }
@@ -217,7 +212,6 @@ fun CaffeinePlace() {
     val mine = all.filter { it.date == "$date" }
     val sum = mine.sumOf { it.value }
     val top = number(most) ?: 400.0
-    DayBar(date) { date = it }
     Group {
         Big("${sum.roundToInt()} mg", "of at most ${fmt(top)} mg", if (sum > top) Orange else Ink)
         Bar((sum / top.coerceAtLeast(1.0)).toFloat(), if (sum > top) Orange else Gold)
@@ -242,21 +236,27 @@ fun CaffeinePlace() {
         Stepper("Half-life (hours)", fmt(half), { t -> number(t)?.takeIf { it in 2.0..12.0 }?.let { half = it; prefs(context).edit().putString("caffeine_half", "$it").apply() } }, KeyboardType.Decimal) { up -> half = (half + if (up) .5 else -.5).coerceIn(2.0, 12.0); prefs(context).edit().putString("caffeine_half", "$half").apply() }
         Caption("What's still active is an estimate: half of it is taken to be gone after each half-life. In healthy adults that's about 5 hours, and it can be anywhere from 2 to 10. The FDA cites 400 mg a day as an amount not generally linked to harm in healthy adults. During pregnancy the advice is much lower, so ask your doctor.")
     }
-    adding?.let { (name, mg) ->
-        var what by remember { mutableStateOf(name) }
-        var amount by remember { mutableStateOf(if (mg > 0) fmt(mg) else "") }
-        var at by remember { mutableIntStateOf(java.time.LocalTime.now().let { it.hour * 60 + it.minute }) }
-        var timing by remember { mutableStateOf(false) }
-        val x = number(amount)?.takeIf { it in 1.0..1000.0 }
-        Panel("Add Caffeine", { adding = null }, listOf("Cancel" to { adding = null }, "Add" to if (x == null) null else ({
-            val moment = date.atStartOfDay().plusMinutes(at.toLong()).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-            keep { track.add(Tracked(kind = TrackKind.CAFFEINE, date = "$date", at = moment, value = x, name = what.trim().ifEmpty { "Caffeine" })) }; adding = null
-        }))) {
-            Entry(what, { what = it.take(60) }, "Source"); Entry(amount, { amount = it }, "Caffeine (mg)", keyboard = KeyboardType.Decimal)
-            TimeRow("Time", at, "Set") { timing = true }
-        }
-        if (timing) TimePanel("Time", at, false, { timing = false }) { timing = false; if (it != null) at = it }
+    adding?.let { CaffeinePanel(date, it) { adding = null } }
+}
+
+/** A drink with its caffeine. Without a `start`, the usual ones are there to pick from. */
+@Composable
+fun CaffeinePanel(date: LocalDate, start: Pair<String, Double>? = null, close: () -> Unit) {
+    val track = rememberTrack()
+    var what by remember { mutableStateOf(start?.first.orEmpty()) }
+    var amount by remember { mutableStateOf(start?.second?.takeIf { it > 0 }?.let { fmt(it) }.orEmpty()) }
+    var at by remember { mutableIntStateOf(java.time.LocalTime.now().let { it.hour * 60 + it.minute }) }
+    var timing by remember { mutableStateOf(false) }
+    val x = number(amount)?.takeIf { it in 1.0..1000.0 }
+    Panel("Add Caffeine", close, listOf("Cancel" to close, "Add" to if (x == null) null else ({
+        val moment = date.atStartOfDay().plusMinutes(at.toLong()).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        keep { track.add(Tracked(kind = TrackKind.CAFFEINE, date = "$date", at = moment, value = x, name = what.trim().ifEmpty { "Caffeine" })) }; close()
+    }))) {
+        if (start == null) Chips(drinks.map { it.first }, { drinks[it].first == what }) { i -> what = drinks[i].first; amount = fmt(drinks[i].second) }
+        Entry(what, { what = it.take(60) }, "Source"); Entry(amount, { amount = it }, "Caffeine (mg)", keyboard = KeyboardType.Decimal)
+        TimeRow("Time", at, "Set") { timing = true }
     }
+    if (timing) TimePanel("Time", at, false, { timing = false }) { timing = false; if (it != null) at = it }
 }
 
 // ---- Medication and supplements ----
@@ -278,15 +278,13 @@ fun DoseRows(m: Med, iso: String, given: List<Tracked>) {
 }
 
 @Composable
-fun MedsPlace() {
+fun MedsPlace(date: LocalDate) {
     val context = LocalContext.current
     val track = rememberTrack()
     val meds by remember { track.meds() }.collectAsState(emptyList())
     val today = LocalDate.now()
-    var date by remember { mutableStateOf(today) }
     val doses by remember { track.since(TrackKind.MED, "${today.minusDays(60)}") }.collectAsState(emptyList())
     var editing by remember { mutableStateOf<Med?>(null) }
-    DayBar(date) { date = it }
     val mine = doses.filter { it.date == "$date" }
     listOf(false to "Medication", true to "Supplements").forEach { (supplement, title) ->
         val list = meds.filter { it.supplement == supplement }
@@ -330,4 +328,19 @@ fun MedsPlace() {
 fun ActionTitle(title: String, detail: String, open: () -> Unit) = Row(Modifier.fillMaxWidth().clip(SmallShape).tap(open).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
     Column(Modifier.weight(1f)) { Text(title, color = Ink, fontSize = 15.sp); if (detail.isNotBlank()) Text(detail, color = Muted, fontSize = 13.sp) }
     Icon24(Ico.Pencil, "Edit $title", Faint, 18.dp)
+}
+
+/** Five answers side by side. A second tap on the same one takes it back. */
+@Composable
+fun MoodRow(date: LocalDate, now: Int?) {
+    val track = rememberTrack()
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        moods.forEachIndexed { i, m ->
+            val on = now == i + 1
+            val fill = fillOf(moodColors[i])
+            Column(Modifier.weight(1f).clip(SmallShape).background(if (on) fill else Well).semantics { contentDescription = "Mood $m" }.tap { keep { answer(track, date, TrackKind.MOOD, if (on) null else i + 1) } }.padding(vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${i + 1}", color = if (on) textOn(fill) else Ink, fontSize = 17.sp, textAlign = TextAlign.Center); Text(m, color = if (on) textOn(fill) else Muted, fontSize = 11.sp, maxLines = 1)
+            }
+        }
+    }
 }

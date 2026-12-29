@@ -1,7 +1,6 @@
 package com.example.fitdash
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -117,11 +116,9 @@ fun ProgressScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, body
     val before = if (span == 0) "the week before" else "the month before"
 
     Page({
-        TopBar("Progress", back, "Back to dashboard", root = true)
-        SectionTabs(Section.OVERVIEW, w.open)
+        SectionTop(Section.OVERVIEW, w.open, back, { Segments(listOf("7 days", "30 days"), span, compact = true) { span = it } })
     }, Tab.PROGRESS, keyboard = false) {
         Column(Modifier.weight(1f).pageScroll().padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Segments(listOf("7 days", "30 days"), span, compact = true) { span = it }
             highsAndLows(listOf("calories" to kcal, "protein" to protein, "steps" to steps, "sleep" to sleep))?.let {
                 Column(Modifier.fillMaxWidth().card().padding(16.dp)) { Text(it, color = Ink, fontSize = 15.sp, lineHeight = 21.sp) }
             }
@@ -135,7 +132,7 @@ fun ProgressScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, body
                     Caption("Best estimated one-rep max, against the 90 days before")
                     if (gains.size > 3) Caption("And ${gains.size - 3} more")
                 } else Caption("No new bests in these days")
-                QuietButton("Strength & Records", Modifier.fillMaxWidth(), icon = Ico.Trophy) { w.open(Section.STRENGTH) }
+                MoreRow("Strength & Records" to { w.open(Section.STRENGTH) })
             }
             TrendCard("Calories", Gold, kcal.now?.let { "%,.0f".format(it) }, "kcal a day", kcal.change?.let { compare(it, "%,.0f", before) }, good = null, empty = "No food logged in these days") {
                 Bars(kcal.bars, Gold, t.kcal.toDouble(), "Calories each day")
@@ -181,7 +178,7 @@ fun StrengthSection(w: World) {
         Text(if (s.ranked) "${s.rank}, level ${s.level} of $topTier" else "No level yet", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         if (s.ranked) { Bar(s.within, Pink); s.way?.let { Caption(it) } } else Caption("It comes from bench, incline bench, squat, deadlift or RDL, pulldown or row, and overhead press.")
         s.lifts.forEach { l -> Fact(l.core.label, "${tiers[l.level.coerceIn(0, topTier)]}, 1RM about ${fmt(tenth(l.raw))} lbs") }
-        QuietButton("Strength Standards", Modifier.fillMaxWidth(), icon = Ico.Trophy) { standards = true }
+        MoreRow("Strength Standards" to { standards = true })
     }
     // The lifts done most lately come first
     val lifts = remember(w.sets) { val from = "${today.minusDays(120)}"; w.sets.filter { it.done && !it.warmup && it.weight > 0 && it.reps > 0 }.groupBy { it.exercise }.filterValues { l -> l.map { it.date }.distinct().size > 1 }.toList().sortedByDescending { (_, l) -> l.count { it.date >= from } }.take(8) }
@@ -206,7 +203,7 @@ fun StrengthSection(w: World) {
         CardHead("Latest Records", Gold)
         if (won.isEmpty()) Caption("The first day of an exercise sets the mark, so records start with the second.")
         won.take(5).forEach { x -> Fact("${plainName(x.exercise).ifEmpty { x.exercise }}, ${dayTitle(LocalDate.parse(x.date))}", "${fmt(x.weight)} lbs × ${x.reps}") }
-        QuietButton("All Records", Modifier.fillMaxWidth(), icon = Ico.Trophy) { w.go(Place.RECORDS) }
+        MoreRow("All Records" to { w.go(Place.RECORDS) })
     }
     if (standards) StandardsPanel(w.dao, w.sets, s, w.me) { standards = false }
 }
@@ -221,7 +218,7 @@ private fun compare(change: Double, format: String, than: String): String {
 @Composable
 private fun TrendCard(title: String, color: Color, value: String?, unit: String, change: String?, good: Boolean?, empty: String, content: @Composable ColumnScope.() -> Unit) =
     Column(Modifier.fillMaxWidth().card().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, color = color, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        CardHead(title, color)
         if (value == null) Caption(empty)
         else {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

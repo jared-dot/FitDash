@@ -56,7 +56,7 @@ fun Big(value: String, unit: String = "", color: Color = Ink) = Row(verticalAlig
 }
 
 @Composable
-fun CardHead(text: String, color: Color = Ink) = Text(text, color = color, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+fun CardHead(text: String, color: Color = Ink) = Text(text, color = color, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
 
 /** A line over time with its own range. Tapping the line reads a day off it. */
 @Composable
@@ -83,19 +83,6 @@ fun Five(label: String, value: Int?, low: String, high: String, color: Color, pi
         }
     }
     Row { Text(low, Modifier.weight(1f), color = Muted, fontSize = 12.sp); Text(high, color = Muted, fontSize = 12.sp) }
-}
-
-/** The arrows and the date over a page that's about one day. Tomorrow can't be reached, unless `ahead` allows it. */
-@Composable
-fun DayBar(date: LocalDate, ahead: Long = 0, change: (LocalDate) -> Unit) {
-    val today = LocalDate.now()
-    var calendar by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().barRow(), verticalAlignment = Alignment.CenterVertically) {
-        IconBtn(Ico.Left, "Previous day") { change(date.minusDays(1)) }
-        Text(dayTitle(date), Modifier.weight(1f).clip(SmallShape).clickable(onClickLabel = "Pick a day") { calendar = true }.padding(vertical = 10.dp), color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-        if (date < today.plusDays(ahead)) IconBtn(Ico.Right, "Next day") { change(date.plusDays(1)) } else Spacer(Modifier.width(48.dp))
-    }
-    if (calendar) CalendarPanel(emptySet(), date, { calendar = false }) { calendar = false; change(minOf(it, today.plusDays(ahead))) }
 }
 
 /** A month of days, each in a color of its own. A tap picks the day. */

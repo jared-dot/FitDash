@@ -6,7 +6,6 @@ import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -18,12 +17,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.RenderEffect
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -33,7 +28,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
@@ -56,7 +50,8 @@ fun lensSpot(x: Float, width: Float, tabs: Int): Float = if (width <= 0f) 0f els
 fun lensStretch(speed: Float): Float = if (speed.isFinite()) (abs(speed) * 0.011f).coerceAtMost(0.16f) else 0f
 
 private val barHeight = 62.dp
-private val capsuleHeight = 54.dp
+/** The rest pill. */
+val capsuleHeight = 56.dp
 private val inset = 5.dp
 private val gap = 8.dp
 private val above = 12.dp
@@ -64,12 +59,9 @@ private val below = 10.dp
 /** The lens and its shadow reach a little past the bar. */
 private val room = 14.dp
 
-/** The time left stays in sight while you rest, except where the workout shows it already. */
-private fun resting(tab: Tab?) = tab != Tab.WORKOUTS && (RestTimer.running || RestTimer.paused)
-
-/** How much room the bar takes at the bottom of a page, down to the edge of the screen. */
+/** How much room the bar and the rest over it take at the bottom of a page. Without the bar, the page already ends above the phone's own line for going home. */
 @Composable
-fun dockRoom(tab: Tab?): Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + above + barHeight + below + if (resting(tab)) capsuleHeight + gap else 0.dp
+fun dockRoom(bar: Boolean, rest: Boolean): Dp = (if (bar) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + above + barHeight + below else 0.dp) + if (!rest) 0.dp else if (bar) capsuleHeight + gap else above + capsuleHeight + below
 
 /**
  * What the pages and the bar over them share. The bar outlives the page it was opened with, so going to another tab doesn't build a new one in the middle of the
@@ -79,6 +71,9 @@ fun dockRoom(tab: Tab?): Dp = WindowInsets.navigationBars.asPaddingValues().calc
 class DockHost(val page: HazeState) {
     var shown by mutableStateOf(false)
         private set
+    /** Whether there's a rest to show, with or without the bar under it. */
+    var rest by mutableStateOf(false)
+        private set
     var tab by mutableStateOf<Tab?>(null)
         private set
     /** Only asked when something is tapped, so changing it redraws nothing. */
@@ -86,9 +81,9 @@ class DockHost(val page: HazeState) {
         private set
     private var owner: Any? = null
 
-    fun show(by: Any, wanted: Boolean, lit: Tab?, to: (Tab, Boolean) -> Unit) { owner = by; shown = wanted; tab = lit; go = to }
+    fun show(by: Any, wanted: Boolean, resting: Boolean, lit: Tab?, to: (Tab, Boolean) -> Unit) { owner = by; shown = wanted; rest = resting; tab = lit; go = to }
     /** A page that closes only takes the bar with it if no other page has it by now. */
-    fun leave(by: Any) { if (owner === by) { owner = null; shown = false } }
+    fun leave(by: Any) { if (owner === by) { owner = null; shown = false; rest = false } }
 }
 
 /**
@@ -189,7 +184,7 @@ private fun lensGlass(): LensGlass? = if (Build.VERSION.SDK_INT < 33) null else 
  * past the bar, turns into clear glass and bends the icons it passes over. Drag it along the bar and it follows the finger, then snaps to the nearest tab and opens it.
  */
 @Composable
-fun GlassDock(tab: Tab?, page: HazeState, go: (Tab, Boolean) -> Unit) {
+fun GlassDock(tab: Tab?, page: HazeState, modifier: Modifier = Modifier, go: (Tab, Boolean) -> Unit) {
     val scope = rememberCoroutineScope()
     val lens = remember { Lens(tab?.ordinal ?: 0, scope) }
     LaunchedEffect(lens) { lens.hover() }
@@ -198,12 +193,9 @@ fun GlassDock(tab: Tab?, page: HazeState, go: (Tab, Boolean) -> Unit) {
     // A finger that slid off the bar, up or down, opened nothing, so the lens goes back
     LaunchedEffect(tab, lens.held) { if (!lens.held) { delay(700); if (tab != null && lens.goal != tab.ordinal.toFloat()) lens.settle(tab.ordinal) } }
 
-    Column(Modifier.navigationBarsPadding().padding(start = 14.dp, end = 14.dp, top = above, bottom = below), verticalArrangement = Arrangement.spacedBy(gap)) {
-        if (resting(tab)) RestCapsule(page) { go(Tab.WORKOUTS, false) }
-        BoxWithConstraints(Modifier.fillMaxWidth().height(barHeight)) {
-            BarGlass(page)
-            LensTabs(tab, lens, maxWidth, go)
-        }
+    BoxWithConstraints(modifier.padding(start = 14.dp, end = 14.dp, bottom = below).fillMaxWidth().height(barHeight)) {
+        BarGlass(page)
+        LensTabs(tab, lens, maxWidth, go)
     }
 }
 
@@ -295,35 +287,6 @@ private fun RowScope.DockTab(t: Tab, lit: Boolean, lens: Lens, pick: (Tab) -> Un
     }
 }
 
-/** While you rest: the time left, over whatever screen you're on. */
-@Composable
-private fun RestCapsule(page: HazeState, open: () -> Unit) {
-    val p = Look.now
-    val share = (RestTimer.left / (RestTimer.total * 1000f)).coerceIn(0f, 1f)
-    Row(Modifier.fillMaxWidth().height(capsuleHeight).floating(Pill).glass(page, Pill, p.frost(if (p.dark) 0.50f else 0.54f), blur = 6.dp, bend = 44.dp, edge = 20.dp, shine = 0.6f)
-        .clickable(onClickLabel = "Open the workout", onClick = open).padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        val color = fillOf(Pink)
-        val track = p.track
-        Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize()) {
-                val pen = 3.dp.toPx()
-                val at = Offset(pen / 2, pen / 2)
-                val box = Size(size.width - pen, size.height - pen)
-                drawArc(track, 0f, 360f, false, at, box, style = Stroke(pen))
-                drawArc(color, -90f, 360f * share, false, at, box, style = Stroke(pen, cap = StrokeCap.Round))
-            }
-            Icon24(Ico.Hourglass, null, p.ink, 17.dp)
-        }
-        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-            Text(if (RestTimer.running) "Resting" else "Paused", color = p.ink, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            if (RestTimer.label.isNotEmpty()) Text(RestTimer.label, color = p.muted, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Text(mmss(RestTimer.left), color = p.ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        IconBtn(if (RestTimer.running) Ico.Pause else Ico.Play, if (RestTimer.running) "Pause the rest" else "Go on resting") { if (RestTimer.running) RestTimer.pause() else RestTimer.resume() }
-        Text("+30", Modifier.clip(Pill).clickable(onClickLabel = "Rest 30 seconds longer") { RestTimer.add(30) }.padding(horizontal = 12.dp, vertical = 14.dp), color = p.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
 @Composable
 fun FlatDock(tab: Tab?) {
     val go = LocalGoTo.current
@@ -334,13 +297,11 @@ fun FlatDock(tab: Tab?) {
         Row(Modifier.fillMaxWidth().navigationBarsPadding().heightIn(min = 56.dp).padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Tab.entries.forEach { t ->
                 val on = t == tab
-                // While you rest, the workouts tab counts down
-                val resting = t == Tab.WORKOUTS && RestTimer.running
-                val color = if (on || resting) Accent else p.muted
+                val color = if (on) Accent else p.muted
                 Column(Modifier.weight(1f).clip(SmallShape).semantics { selected = on }.clickable(role = Role.Tab) { go(t, on) }.padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Icon24(if (resting) Ico.Hourglass else t.icon, null, color, 22.dp)
-                    Text(if (resting) mmss(RestTimer.left) else t.label, color = color, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = if (on || resting) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+                    Icon24(t.icon, null, color, 22.dp)
+                    Text(t.label, color = color, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
                 }
             }
         }

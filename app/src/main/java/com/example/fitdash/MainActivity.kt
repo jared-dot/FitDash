@@ -182,8 +182,6 @@ class MainActivity : ComponentActivity() {
                 // The day the diary and its nutrition show. A new visit starts with today.
                 val foodDay = rememberSaveable { mutableLongStateOf(LocalDate.now().toEpochDay()) }
                 LaunchedEffect(screen) { if (screen != "food" && screen != "place") foodDay.longValue = LocalDate.now().toEpochDay() }
-                // Opens the workout log at the routines
-                var routines by rememberSaveable { mutableStateOf(false) }
                 val card = wantedCard
                 LaunchedEffect(card) { if (card != null) screen = "home" }
                 val draft = wantedDraft
@@ -208,6 +206,7 @@ class MainActivity : ComponentActivity() {
                     return@AppTheme
                 }
                 UpdatePanel()
+                AwakeWhileTraining(sets)
                 val settings = { page: SettingsPage -> settingsPage = page; screen = "settings" }
                 val analyze: (Mode) -> String? = { mode ->
                     if (live && problem == LOADING) "Health data is still loading. Try again in a moment."
@@ -221,13 +220,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val desk = CoachDesk(insights, aiReady, day, t, sets, body, me, log, live, analyze) { settings(SettingsPage.AI) }
-                val world = World(dao, sets, raw, body, food, me, t, day, movements, live, changed, { open(Section.LOG) }, { routines = true; open(Section.LOG) }, { foodStart = it ?: "diary"; open(Section.DIARY) }, settings, { goTo(it) }, { open(it) })
+                val world = World(dao, sets, raw, body, food, me, t, day, movements, live, changed, { open(Section.LOG) }, { foodStart = it ?: "diary"; open(Section.DIARY) }, settings, { goTo(it) }, { open(it) })
                 asksToLog?.let { q -> ConfirmPanel("Add ${q.text}?", "A link asked FitDash to log this for today.", "Add", { asksToLog = null }) { keep { logQuick(applicationContext, q) } } }
                 if (screen != "home") BackHandler { screen = "home" }
                 // Tapping the tab that's lit goes to its first part, and once there it does what's next in it
                 CompositionLocalProvider(LocalGoTo provides { tab, again -> val first = Section.of(tab).firstOrNull()
                     if (!again || screen != tab.screen) screen = tab.screen else if (first != null && part(tab) != first) open(first) else Again.taps++ }) { when (screen) {
-                    "log" -> part(Tab.WORKOUTS).let { p -> if (p == Section.LOG) LogScreen(dao, sets, t, movements, world, routines, { routines = false }, home) else SectionScreen(p, world, LocalDate.now(), {}, home) }
+                    "log" -> part(Tab.WORKOUTS).let { p -> when (p) { Section.LOG -> LogScreen(dao, sets, t, movements, world, home); Section.PROGRAMS -> ProgramsScreen(world, home); else -> SectionScreen(p, world, LocalDate.now(), {}, home) } }
                     "food" -> part(Tab.FOOD).let { p -> when (p) {
                         Section.DIARY -> NutritionScreen(reported, t, live, aiReady, draft, { wantedDraft = null }, foodStart, { foodStart = null }, foodDay, world, home)
                         Section.RECIPES -> RecipesScreen(world, aiReady, home)

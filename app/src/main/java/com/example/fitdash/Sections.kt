@@ -16,48 +16,55 @@ import kotlinx.coroutines.launch
 
 /** What every page can use, so none of them reads the same things again, and where it can lead. */
 class World(val dao: SetDao, val sets: List<SetEntry>, val raw: List<BodyEntry>, val body: List<BodyEntry>, val food: List<DayFood>, val me: Me, val t: Targets, val day: Day, val movements: Movements, val live: Boolean,
-    val changed: () -> Unit, val openLog: () -> Unit, val openRoutines: () -> Unit, val openFood: (String?) -> Unit, val settings: (SettingsPage) -> Unit, val go: (Place) -> Unit, val open: (Section) -> Unit)
+    val changed: () -> Unit, val openLog: () -> Unit, val openFood: (String?) -> Unit, val settings: (SettingsPage) -> Unit, val go: (Place) -> Unit, val open: (Section) -> Unit)
 
-/** The parts of a tab, side by side under its title. The first one is where the tab opens. */
+/** The parts of a tab, side by side at its top. The first one is where the tab opens. */
 enum class Section(val tab: Tab, val label: String, val title: String) {
     DIARY(Tab.FOOD, "Diary", "Food Diary"), NUTRITION(Tab.FOOD, "Nutrition", "Nutrition"), PLAN(Tab.FOOD, "Plan", "Meal Plan"), RECIPES(Tab.FOOD, "Recipes", "Recipes"),
-    LOG(Tab.WORKOUTS, "Log", "Workout Log"), PROGRAMS(Tab.WORKOUTS, "Programs", "Programs"), ANALYSIS(Tab.WORKOUTS, "Analysis", "Training Analysis"), CARDIO(Tab.WORKOUTS, "Cardio", "Cardio"),
+    LOG(Tab.WORKOUTS, "Log", "Workout Log"), PROGRAMS(Tab.WORKOUTS, "Programs", "Programs and Routines"), ANALYSIS(Tab.WORKOUTS, "Analysis", "Training Analysis"), CARDIO(Tab.WORKOUTS, "Cardio", "Cardio"),
     OVERVIEW(Tab.PROGRESS, "Overview", "Progress"), BODY(Tab.PROGRESS, "Body", "Body"), STRENGTH(Tab.PROGRESS, "Strength", "Strength"), REVIEW(Tab.PROGRESS, "Review", "Review"),
     RECOVERY(Tab.HEALTH, "Recovery", "Health"), SLEEP(Tab.HEALTH, "Sleep", "Sleep"), VITALS(Tab.HEALTH, "Vitals", "Vitals"), WELLNESS(Tab.HEALTH, "Wellness", "Wellness");
     companion object { fun of(tab: Tab) = entries.filter { it.tab == tab } }
 }
 
-/** The way from one part of a tab to the next, under the title of each of them. */
+/** The parts that are one scrolling page. The diary, the workout log, programs, recipes, the overview and the body have screens of their own. `date` and `turn` are the diary's day. */
 @Composable
-fun SectionTabs(now: Section, open: (Section) -> Unit) = Section.of(now.tab).let { all -> Segments(all.map { it.label }, all.indexOf(now), Modifier.padding(bottom = 10.dp), compact = true) { if (all[it] != now) open(all[it]) } }
-
-/** The parts that are one scrolling page. The diary, the workout log, recipes, the overview and the body have screens of their own. */
-@Composable
-fun SectionScreen(section: Section, w: World, date: LocalDate, turn: (LocalDate) -> Unit, back: () -> Unit) = Page({
-    TopBar(section.title, back, "Back to dashboard", root = true) {
+fun SectionScreen(section: Section, w: World, date: LocalDate, turn: (LocalDate) -> Unit, back: () -> Unit) {
+    val today = LocalDate.now()
+    // How many days or weeks from now the page is about, kept for each part while you look at the others
+    var steps by rememberSaveable { mutableStateOf(hashMapOf<Section, Int>()) }
+    val at = steps[section] ?: 0
+    val go = { n: Int -> steps = HashMap(steps).apply { put(section, n) } }
+    val day = today.plusDays(at.toLong())
+    val monday = startOfWeek(today).plusWeeks(at.toLong())
+    val byDay = { d: LocalDate -> go(daysBetween(today, d)) }
+    var adding by remember { mutableStateOf(false) }
+    Page({
         when (section) {
-            Section.ANALYSIS, Section.STRENGTH -> IconBtn(Ico.Trophy, "All Records") { w.go(Place.RECORDS) }
-            Section.PROGRAMS -> IconBtn(Ico.Pencil, "Edit routines", onClick = w.openRoutines)
-            Section.PLAN -> IconBtn(Ico.Label, "Shopping list") { w.go(Place.SHOPPING) }
-            Section.NUTRITION -> IconBtn(Ico.Pencil, "Nutrient goals") { w.settings(SettingsPage.NUTRIENTS) }
-            Section.SLEEP -> IconBtn(Ico.Clock, "Bedtime and reminder") { w.settings(SettingsPage.SLEEP) }
-            Section.RECOVERY, Section.VITALS -> IconBtn(Ico.Link, "Apps and devices") { w.settings(SettingsPage.APPS) }
-            Section.WELLNESS -> IconBtn(Ico.Clock, "Reminders") { w.settings(SettingsPage.REMINDERS) }
-            else -> {}
+            Section.NUTRITION -> SectionTop(section, w.open, back, { DayBar(date, 7, change = turn) }) { IconBtn(Ico.Pencil, "Nutrient goals") { w.settings(SettingsPage.NUTRIENTS) } }
+            Section.PLAN -> SectionTop(section, w.open, back, { WeekBar(at, ahead = true, change = go) }) { IconBtn(Ico.Label, "Shopping list") { w.go(Place.SHOPPING) } }
+            Section.ANALYSIS -> SectionTop(section, w.open, back, { WeekBar(at, change = go) }) { IconBtn(Ico.Trophy, "All Records") { w.go(Place.RECORDS) } }
+            Section.CARDIO -> SectionTop(section, w.open, back, { WeekBar(at, change = go) }) { IconBtn(Ico.Plus, "Add an activity") { adding = true } }
+            Section.SLEEP -> SectionTop(section, w.open, back, { DayBar(day, title = ::nightTitle, change = byDay) }) { IconBtn(Ico.Clock, "Bedtime and reminder") { w.settings(SettingsPage.SLEEP) } }
+            Section.WELLNESS -> SectionTop(section, w.open, back, { DayBar(day, change = byDay) }) { IconBtn(Ico.Clock, "Reminders") { w.settings(SettingsPage.REMINDERS) } }
+            else -> SectionTop(section, w.open, back)
         }
-    }
-    SectionTabs(section, w.open)
-}, section.tab, keyboard = false) {
-    Column(Modifier.weight(1f).pageScroll().padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        when (section) {
-            Section.NUTRITION -> NutritionSection(w, date, turn); Section.PLAN -> PlanPlace(w)
-            Section.PROGRAMS -> ProgramsPlace(w); Section.ANALYSIS -> AnalysisSection(w); Section.CARDIO -> CardioPlace(w)
-            Section.STRENGTH -> StrengthSection(w); Section.REVIEW -> ReviewSection(w)
-            Section.RECOVERY -> RecoverySection(w); Section.SLEEP -> SleepPlace(w); Section.VITALS -> VitalsSection(w); Section.WELLNESS -> WellnessSection(w)
-            Section.DIARY, Section.RECIPES, Section.LOG, Section.OVERVIEW, Section.BODY -> {}
-        }
+    }, section.tab, keyboard = false) {
+        // Every part starts at its top
+        key(section) { Column(Modifier.weight(1f).pageScroll().padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            when (section) {
+                Section.NUTRITION -> NutritionSection(w, date); Section.PLAN -> PlanPlace(w, monday)
+                Section.ANALYSIS -> AnalysisSection(w, monday); Section.CARDIO -> CardioPlace(w, monday, adding) { adding = it }
+                Section.STRENGTH -> StrengthSection(w); Section.REVIEW -> ReviewSection(w)
+                Section.RECOVERY -> RecoverySection(w); Section.SLEEP -> SleepPlace(w, day, byDay); Section.VITALS -> VitalsSection(w); Section.WELLNESS -> WellnessSection(w, day)
+                Section.DIARY, Section.RECIPES, Section.LOG, Section.PROGRAMS, Section.OVERVIEW, Section.BODY -> {}
+            }
+        } }
     }
 }
+
+/** A night goes by the morning it ended on. */
+fun nightTitle(morning: LocalDate): String = if (morning == LocalDate.now()) "Last Night" else dayTitle(morning)
 
 /**
  * Everything that can be looked up, linked to or opened from a reminder. One with a `section` is a part of a tab, and the others are pages behind one, with
@@ -73,7 +80,7 @@ enum class Place(val title: String, val tab: Tab, val section: Section?, val abo
     WATER("Water", Tab.FOOD, null, "Drinks and your daily target", "hydration drink glass"),
     CAFFEINE("Caffeine", Tab.FOOD, null, "What you had and about how much is left", "coffee tea energy drink"),
     MUSCLES("Muscle Map", Tab.WORKOUTS, Section.ANALYSIS, "Weekly sets for each muscle, and how balanced they are", "volume anatomy body sets chest back legs balance analysis"),
-    PROGRAMS("Programs", Tab.WORKOUTS, Section.PROGRAMS, "Several weeks of routines with phases", "plan weeks deload mesocycle routine"),
+    PROGRAMS("Programs & Routines", Tab.WORKOUTS, Section.PROGRAMS, "Your routines, and programs that plan them over weeks", "plan weeks deload mesocycle split day"),
     CARDIO("Cardio", Tab.WORKOUTS, Section.CARDIO, "Runs, rides, swims and their records", "running walking cycling swimming hiking rowing treadmill pace distance activity"),
     RECORDS("Personal Records", Tab.WORKOUTS, null, "Every record you've set", "pr max 1rm best"),
     LOAD("Load & Recovery", Tab.WORKOUTS, null, "This week against the last four, and when to ease off", "deload fatigue volume rest"),
@@ -102,14 +109,19 @@ enum class Place(val title: String, val tab: Tab, val section: Section?, val abo
 fun PlaceScreen(place: Place, w: World, back: () -> Unit) {
     BackHandler(onBack = back)
     if (place == Place.SEARCH) { SearchScreen(w, back); return }
-    Page({ TopBar(place.title, back) }, place.tab) {
+    // The pages that are about one day have it in the same bar as the tabs do
+    val daily = place in setOf(Place.WATER, Place.CAFFEINE, Place.MOOD, Place.CHECKIN, Place.MEDS)
+    var epoch by rememberSaveable { mutableLongStateOf(LocalDate.now().toEpochDay()) }
+    val date = LocalDate.ofEpochDay(epoch)
+    val turn = { d: LocalDate -> epoch = d.toEpochDay() }
+    Page({ TopBar(place.title, back); if (daily) Box(Modifier.padding(bottom = 10.dp)) { DayBar(date, change = turn) } }, place.tab) {
         Column(Modifier.weight(1f).pageScroll().padding(top = 4.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (place) {
-                Place.SHOPPING -> ShoppingPlace(); Place.FITS -> FitsPlace(w); Place.WATER -> WaterPlace(); Place.CAFFEINE -> CaffeinePlace()
+                Place.SHOPPING -> ShoppingPlace(); Place.FITS -> FitsPlace(w); Place.WATER -> WaterPlace(date); Place.CAFFEINE -> CaffeinePlace(date)
                 Place.RECORDS -> RecordsPlace(w); Place.LOAD -> LoadPlace(w); Place.CONSISTENCY -> ConsistencyPlace(w); Place.PLATES -> PlatesPlace(null)
                 Place.MEASURES -> MeasuresPlace(); Place.PHOTOS -> PhotosPlace(w); Place.YEAR -> YearPlace(w)
                 Place.PRESSURE -> PressurePlace(); Place.GLUCOSE -> GlucosePlace()
-                Place.MOOD -> MoodPlace(); Place.CHECKIN -> CheckInPlace(); Place.FASTING -> FastingPlace(); Place.MEDS -> MedsPlace()
+                Place.MOOD -> MoodPlace(date, turn); Place.CHECKIN -> CheckInPlace(date); Place.FASTING -> FastingPlace(); Place.MEDS -> MedsPlace(date)
                 // Parts of a tab never get here
                 else -> {}
             }
@@ -191,7 +203,7 @@ fun QuickActionsPanel(w: World, close: () -> Unit) {
         ActionRow(Ico.Dumbbell, "Start Workout", action = then(w.openLog))
         ActionRow(Ico.Trend, "Log Weight") { weighing = true }
         ActionRow(Ico.Person, "Add Measurement", action = then { w.go(Place.MEASURES) })
-        ActionRow(Ico.Search, "Search Everything", action = then { w.go(Place.SEARCH) })
+        ActionRow(Ico.Smile, "How Are You Today?", action = then { w.open(Section.WELLNESS) })
     }
 }
 

@@ -256,8 +256,8 @@ class PlatformTest {
     }
 
     @Test fun `the dashboard keeps its cards and presets`() {
-        assertEquals(DashCard.usual, readCards(null)); assertEquals(listOf(DashCard.WATER, DashCard.STRENGTH), readCards("5,0,5,77,x")); assertEquals(DashCard.usual, readCards(""))
-        assertEquals("ids are what the widgets use", listOf(11, 0, 1, 2, 3, 4), DashCard.usual.map { it.id }); assertTrue(DashPreset.entries.all { p -> p.cards.isNotEmpty() && p.cards.distinct() == p.cards })
+        assertEquals(DashCard.usual, readCards(null)); assertEquals(listOf(DashCard.WATER, DashCard.STRENGTH), readCards("11,5,0,5,77,x")); assertEquals(DashCard.usual, readCards(""))
+        assertEquals("ids are what the widgets use", listOf(0, 1, 2, 3, 4), DashCard.usual.map { it.id }); assertTrue(DashPreset.entries.all { p -> p.cards.isNotEmpty() && p.cards.distinct() == p.cards })
     }
 
     @Test fun `settings are found by what you want to do`() {

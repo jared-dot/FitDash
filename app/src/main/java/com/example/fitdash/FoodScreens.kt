@@ -13,28 +13,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -176,7 +168,10 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, wa
     val before = date.minusDays(1).toString()
     Page({
         if (selected.isNotEmpty()) FoodSelectionBar(selected.size, { picked = emptySet() }, { placing = selected to false }, { placing = selected to true }) { removing = selected }
-        else TopBar("Food Diary", back, "Back to dashboard", root = true) {
+        else SectionTop(Section.DIARY, w.open, back, {
+            // A week ahead is enough to plan meals
+            PeriodBar(dayTitle(date), "day", later = date < today.plusDays(7), color = if (iso in finished) Green else Ink, marks = waiting.any { it.date < iso } to waiting.any { it.date > iso }, reset = if (date != today) ({ epoch = today.toEpochDay() }) else null, tap = { calendar = true }) { epoch += it }
+        }) {
             IconBtn(Ico.Camera, "Scan Meal") { page = FoodPage.Scan }
             Box {
                 IconBtn(Ico.More, "More") { menu = true }
@@ -190,23 +185,15 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, wa
                 }
             }
         }
-        if (selected.isEmpty()) SectionTabs(Section.DIARY, w.open)
-        Row(Modifier.fillMaxWidth().barRow(), verticalAlignment = Alignment.CenterVertically) {
-            WaitingDot(waiting.any { it.date < iso }) { IconBtn(Ico.Left, "Previous day") { epoch-- } }
-            Text(dayTitle(date), Modifier.weight(1f).clip(SmallShape).clickable(onClickLabel = "Pick a day") { calendar = true }.padding(vertical = 10.dp), color = if (iso in finished) Green else Ink, fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-            if (date != today) Text("Today", Modifier.clip(SmallShape).clickable(onClickLabel = "Go to today") { epoch = today.toEpochDay() }.padding(horizontal = 10.dp, vertical = 10.dp), color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            // A week ahead is enough to plan meals
-            if (date < today.plusDays(7)) WaitingDot(waiting.any { it.date > iso }) { IconBtn(Ico.Right, "Next day") { epoch++ } } else Spacer(Modifier.width(48.dp))
-        }
     }, Tab.FOOD, keyboard = false) {
-        Column(Modifier.weight(1f).turnsDays(Unit) { way -> if (way < 0 || date < today.plusDays(7)) epoch += way }.pageScroll().padding(top = 6.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f).turnsDays(Unit) { way -> if (way < 0 || date < today.plusDays(7)) epoch += way }.pageScroll().padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val reported = healthOn(health, date, today)
             val local = if (entries.isEmpty()) null else entries.map { it.macros }.total().let { DayFood(iso, it.kcal, it.protein, it.carbs, it.fat, entries.size) }
             val sum = nutritionOn(local, reported)
             TotalsCard(sum, reported, t, live, here.count { it.food == null }) {
                 DiaryNutrients(entries, { w.open(Section.NUTRITION) }, if (date == today && t.kcal - sum.macros.kcal >= 100) ({ w.go(Place.FITS) }) else null)
             }
+            DrinksStrip(date, w)
             if (here.isNotEmpty()) QueueCard(here) { page = FoodPage.Queue }
             PlannedCard(date, w)
             Meals.and(entries.map { it.meal } + here.map { it.meal }).forEach { m ->
@@ -217,7 +204,6 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, wa
                         toast(context, "Saved to Recipes") } },
                     picked, m.key in shut, { foldMeal(m) }, { l -> picked = picked + l.map { it.id } }, { l -> placing = l to false }, { l -> removing = l })
             }
-            DrinksCard(date, w)
             if (entries.isNotEmpty()) QuietButton(if (iso in finished) "Day Complete" else "Complete This Day", Modifier.fillMaxWidth(), if (iso in finished) Green else Ink, icon = Ico.Check) {
                 keep { if (iso in finished) track.clearDaily(iso, DIARY_DONE) else track.saveDaily(listOf(DailyMetric(iso, DIARY_DONE, 1.0, at = System.currentTimeMillis()))) }
             }
@@ -257,13 +243,6 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, wa
     }
 }
 
-/** A dot on the arrow that leads to a day where meals are waiting. */
-@Composable
-private fun WaitingDot(on: Boolean, arrow: @Composable () -> Unit) = Box {
-    arrow()
-    if (on) Box(Modifier.align(Alignment.TopEnd).padding(9.dp).size(7.dp).clip(CircleShape).background(Gold).semantics { contentDescription = "Meals are waiting there" })
-}
-
 @Composable
 private fun TotalsCard(day: DayNutrition, reported: Macros?, t: Targets, live: Boolean, pending: Int, more: @Composable ColumnScope.() -> Unit) {
     val m = day.macros
@@ -272,7 +251,8 @@ private fun TotalsCard(day: DayNutrition, reported: Macros?, t: Targets, live: B
     Column(Modifier.fillMaxWidth().card().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Calories", Modifier.weight(1f), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            if (day.fromFitDash) Badge("FitDash", Pink) else if (m.kcal > 0) Badge(other, Blue)
+            // Only worth saying when they aren't from the diary
+            if (!day.fromFitDash && m.kcal > 0) Badge(other, Blue)
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Sum("%,d".format(t.kcal), "Goal", Ink); Text("−", color = Muted, fontSize = 18.sp)
@@ -284,7 +264,7 @@ private fun TotalsCard(day: DayNutrition, reported: Macros?, t: Targets, live: B
         MacroSection(m.protein, m.carbs, m.fat, t, wide = false)
         if (pending > 0) Text(if (pending == 1) "1 pending meal isn't counted yet." else "$pending pending meals aren't counted yet.", color = Gold, fontSize = 13.sp)
         val also = reported?.kcal?.roundToInt() ?: 0
-        if (day.fromFitDash && also > 0) Text("${if (live) other else "The sample data"} also has ${"%,d".format(also)} kcal for this day. Only your FitDash entries are counted.", color = Muted, fontSize = 13.sp)
+        if (day.fromFitDash && also > 0) Text("$other also has ${"%,d".format(also)} kcal, which aren't counted.", color = Muted, fontSize = 13.sp)
         else if (!day.fromFitDash && also > 0) Text("From ${if (live) other else "the sample data"}. Once you add a food here, this day counts only what's in FitDash.", color = Muted, fontSize = 13.sp)
         more()
     }
@@ -770,18 +750,11 @@ fun RecipesScreen(w: World, aiReady: Boolean, back: () -> Unit) {
     val tags = remember(all) { all.flatMap { it.saved.labels }.groupingBy { it }.eachCount().toList().sortedByDescending { it.second }.map { it.first }.take(12) }
     val shown = all.filter { r -> (tag == null || tag in r.saved.labels) && foodWords(query).all { x -> foodWords(r.saved.name + " " + r.saved.tags.orEmpty()).any { it.startsWith(x) } } }.sortedWith(compareByDescending<Recipe> { it.saved.lastUsed }.thenBy { it.saved.name.lowercase() })
     Page({
-        TopBar(Section.RECIPES.title, back, "Back to dashboard", root = true) { IconBtn(Ico.Link, "Recipe from a link") { linking = true }; IconBtn(Ico.Plus, "New recipe") { editing = Recipe(SavedRecipe(name = ""), emptyList()) } }
-        SectionTabs(Section.RECIPES, w.open)
-        if (all.size > 5) Entry(query, { query = it }, null, Modifier.fillMaxWidth().padding(bottom = 10.dp), placeholder = "Search your recipes")
+        SectionTop(Section.RECIPES, w.open, back, { SearchBar(query, "Search recipes") { query = it } }) { IconBtn(Ico.Link, "Recipe from a link") { linking = true }; IconBtn(Ico.Plus, "New recipe") { editing = Recipe(SavedRecipe(name = ""), emptyList()) } }
     }, Tab.FOOD) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(top = pagePad.top, bottom = pagePad.bottom + 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (tags.isNotEmpty()) item { Chips(tags, { tags[it] == tag }) { i -> tag = tags[i].takeIf { it != tag } } }
-            if (all.isEmpty()) item { Group {
-                Text("No recipes yet", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Text("Put a dish together from foods once. After that it's one tap to log, any number of servings to cook, and it can go into your meal plan.", color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
-                MainButton("New Recipe", Modifier.fillMaxWidth()) { editing = Recipe(SavedRecipe(name = ""), emptyList()) }
-                QuietButton("Import from a Link", Modifier.fillMaxWidth(), icon = Ico.Link) { linking = true }
-            } }
+            if (all.isEmpty()) item { Empty(Ico.Fork, "No recipes yet", "Put a dish together from foods once. After that it's one tap to log, any number of servings to cook, and it can go into your meal plan.", "New Recipe", "Import from a Link" to { linking = true }) { editing = Recipe(SavedRecipe(name = ""), emptyList()) } }
             else if (shown.isEmpty()) item { Caption("No recipe fits.") }
             items(shown, key = { it.saved.id }) { r -> Column(Modifier.fillMaxWidth().card().clickable(onClickLabel = "Open ${r.saved.name}") { editing = r }.padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(r.saved.name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)

@@ -7,7 +7,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
@@ -59,11 +58,10 @@ suspend fun logPlanned(c: android.content.Context, id: Long, recipes: List<Recip
 }
 
 @Composable
-fun PlanPlace(w: World) {
+fun PlanPlace(w: World, monday: LocalDate) {
     val context = LocalContext.current
     val track = rememberTrack()
     val dao = remember { database(context).food() }
-    var monday by remember { mutableStateOf(startOfWeek(LocalDate.now())) }
     val meals by remember(monday) { track.planned("$monday", "${monday.plusDays(6)}") }.collectAsState(emptyList())
     val eaten by remember(monday) { dao.entriesBetween("$monday", "${monday.plusDays(6)}") }.collectAsState(emptyList())
     val recipes = rememberRecipes()
@@ -71,11 +69,6 @@ fun PlanPlace(w: World) {
     var adding by remember { mutableStateOf<LocalDate?>(null) }
     var clearing by remember { mutableStateOf(false) }
     val today = LocalDate.now()
-    Row(Modifier.fillMaxWidth().barRow(), verticalAlignment = Alignment.CenterVertically) {
-        IconBtn(Ico.Left, "Previous week") { monday = monday.minusWeeks(1) }
-        Text(if (monday == startOfWeek(today)) "This Week" else "Week of ${monday.format(DateTimeFormatter.ofPattern("MMM d"))}", Modifier.weight(1f), color = Ink, fontSize = 17.sp, textAlign = TextAlign.Center)
-        IconBtn(Ico.Right, "Next week") { monday = monday.plusWeeks(1) }
-    }
     Column(Modifier.fillMaxWidth().card()) { (0L..6L).map { monday.plusDays(it) }.forEachIndexed { at, date ->
         if (at > 0) Rule()
         val mine = meals.filter { it.date == "$date" }
@@ -109,8 +102,7 @@ fun PlanPlace(w: World) {
         } }
         QuietButton("Shopping List", Modifier.weight(1f), icon = Ico.Label) { keep { track.newShopping(shoppingFor(track.plannedNow("${maxOf(monday, today)}", "${monday.plusDays(6)}"), recipes.associateBy { it.saved.id })) }; w.go(Place.SHOPPING) }
     }
-    QuietButton("What Fits Today", Modifier.fillMaxWidth()) { w.go(Place.FITS) }
-    if (meals.isNotEmpty()) QuietButton("Clear This Week", Modifier.fillMaxWidth(), Red) { clearing = true }
+    MoreRow(*listOfNotNull("What Fits Today" to { w.go(Place.FITS) }, if (meals.isEmpty()) null else "Clear This Week" to { clearing = true }).toTypedArray())
     Caption("The bars go up to your ${"%,d".format(w.t.kcal)} kcal. Planned meals don't count toward your day until you tick them. The shopping list takes what's left of the week and replaces the list from before.")
     if (clearing) ConfirmPanel("Clear this week's plan?", "What's already in your diary stays there.", "Clear", { clearing = false }) { keep { meals.forEach { track.deletePlan(it) } } }
     adding?.let { date -> PlanPanel(date, recipes, recentFoods(foods), { adding = null }) { m -> keep { track.plan(listOf(m)) } } }

@@ -282,7 +282,7 @@ private fun StageBars(nights: List<Pair<LocalDate, List<Double>>>, colors: List<
 }
 
 @Composable
-fun SleepPlace(w: World) {
+fun SleepPlace(w: World, night: LocalDate, turn: (LocalDate) -> Unit) {
     val today = LocalDate.now()
     val track = rememberTrack()
     val daily by remember { track.daily() }.collectAsState(emptyList())
@@ -291,17 +291,19 @@ fun SleepPlace(w: World) {
     val nights = of(TrackKind.SLEEP).ifEmpty { w.day.sleepDays.reversed().mapIndexed { i, m -> today.minusDays(i.toLong()) to m.toDouble() }.filter { it.second > 0 }.toMap() }
     val colors = listOf(fillOf(Violet), fillOf(Blue), fillOf(Teal), Track)
     val kinds = listOf(TrackKind.DEEP, TrackKind.REM, TrackKind.LIGHT, TrackKind.AWAKE); val names = listOf("Deep", "REM", "Light", "Awake")
-    val last = nights.keys.maxOrNull()
+    val latest = nights.keys.maxOrNull()
     val goal = w.t.sleepMin.toDouble()
-    Group {
-        CardHead("Latest Night", Violet)
-        if (last == null) Caption("No sleep recorded yet.")
+    val slept = nights[night]
+    if (latest == null) Empty(Ico.Clock, "No sleep recorded yet", "Nights from your watch, ring or phone show up here once they arrive in Health Connect.", "Apps & Devices") { w.settings(SettingsPage.APPS) }
+    else Group {
+        if (slept == null) { Text("Nothing recorded for this night", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium); MoreRow("Show the Latest Night" to { turn(latest) }) }
         else {
-            Big(hm(nights.getValue(last).roundToInt()), dayTitle(last))
-            val stages = kinds.map { of(it)[last] }
+            Big(hm(slept.roundToInt()), "of ${hm(goal.roundToInt())}")
+            Bar((slept / goal).toFloat(), if (slept >= goal) Green else Violet, Modifier.fillMaxWidth().height(8.dp))
+            val stages = kinds.map { of(it)[night] }
             if (stages.any { it != null }) kinds.indices.forEach { i -> stages[i]?.let { Fact(names[i], "${hm(it.roundToInt())}, ${(it / (stages.filterNotNull().sum()) * 100).roundToInt()}%") } } else Caption("Its source didn't record stages.")
-            of(TrackKind.AWAKE)[last]?.let { a -> val asleep = nights.getValue(last); Fact("Sleep efficiency", "${(asleep / (asleep + a) * 100).roundToInt()}%") }
-            of(TrackKind.BED)[last]?.let { b -> Fact("Asleep from", clock(b.roundToInt())) }; of(TrackKind.WAKE)[last]?.let { Fact("Awake at", clock(it.roundToInt())) }
+            of(TrackKind.AWAKE)[night]?.let { a -> Fact("Sleep efficiency", "${(slept / (slept + a) * 100).roundToInt()}%") }
+            of(TrackKind.BED)[night]?.let { b -> Fact("Asleep from", clock(b.roundToInt())) }; of(TrackKind.WAKE)[night]?.let { Fact("Awake at", clock(it.roundToInt())) }
         }
     }
     val staged = nights.keys.filter { d -> kinds.any { of(it)[d] != null } }.sorted().takeLast(14)
@@ -366,9 +368,10 @@ fun RecoverySection(w: World) {
         rows[CheckIn.SORENESS.key]?.lastOrNull()?.takeIf { it.date == "$today" }?.let { x -> val n = x.value.roundToInt(); Sign("Soreness", "$n of 5", "From your check-in", if (n >= 4) false else if (n <= 2) true else null) }
         if (advice.worthIt) Text("Several signs point to an easier week: ${advice.signs.joinToString(". ") { it.replaceFirstChar { c -> c.lowercase() } }}.", color = Orange, fontSize = 14.sp, lineHeight = 20.sp)
         Caption("Each one by itself, without a made-up score. None of this is a diagnosis.")
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { QuietButton("Check In", Modifier.weight(1f), icon = Ico.Smile) { w.go(Place.CHECKIN) }; QuietButton("Training Load", Modifier.weight(1f)) { w.go(Place.LOAD) } }
+        MoreRow("Check In" to { w.go(Place.CHECKIN) }, "Training Load" to { w.go(Place.LOAD) })
     }
     RecoveryPlace(w, rows)
+    MoreRow("Apps & Devices" to { w.settings(SettingsPage.APPS) })
 }
 
 @Composable
@@ -541,30 +544,30 @@ fun VitalsSection(w: World) {
     if (latest.isNotEmpty()) Group {
         CardHead("From Your Devices", Violet)
         latest.forEach { (v, x) -> Fact(v.title, "${fmt(if (v.digits) tenth(x.value) else Math.round(x.value).toDouble())} ${v.unit}"); Caption("${dayTitle(LocalDate.parse(x.date))}, ${x.source.ifEmpty { "typed in" }}") }
-        QuietButton("Trends in Recovery", Modifier.fillMaxWidth()) { w.open(Section.RECOVERY) }
+        MoreRow("Trends in Recovery" to { w.open(Section.RECOVERY) })
     }
     Caption("FitDash doesn't rate these readings, and a reading that arrives from two apps is kept once. Above 180/120 with chest pain, shortness of breath, weakness or trouble seeing or speaking is an emergency: call emergency services.")
 }
 
 /** Today's side of everything you do for yourself: how you feel, doses, a fast and what you drank. */
 @Composable
-fun WellnessSection(w: World) {
+fun WellnessSection(w: World, date: LocalDate) {
     val context = LocalContext.current
-    val today = LocalDate.now()
-    val iso = "$today"
+    val now = date == LocalDate.now()
+    val iso = "$date"
     val track = rememberTrack()
     val every by remember { track.daily() }.collectAsState(emptyList())
     val mine = remember(every, iso) { every.filter { it.date == iso }.associateBy { it.kind } }
     var more by rememberSaveable { mutableStateOf(false) }
     val answers = CheckIn.entries.count { mine[it.key] != null }
     Group {
-        CardHead("How Are You Today?", Violet)
-        MoodRow(today, mine[TrackKind.MOOD]?.value?.roundToInt())
-        if (more || answers > 0) CheckIn.entries.forEach { q -> Five(q.label, mine[q.key]?.value?.roundToInt(), q.low, q.high, Teal) { v -> keep { answer(track, today, q.key, v) } } }
+        CardHead(if (now) "How Are You Today?" else "How Was the Day?", Violet)
+        MoodRow(date, mine[TrackKind.MOOD]?.value?.roundToInt())
+        if (more || answers > 0) CheckIn.entries.forEach { q -> Five(q.label, mine[q.key]?.value?.roundToInt(), q.low, q.high, Teal) { v -> keep { answer(track, date, q.key, v) } } }
         else QuietButton("Add Energy, Stress and More", Modifier.fillMaxWidth(), icon = Ico.Plus) { more = true }
         val moodsBy = remember(every) { every.filter { it.kind == TrackKind.MOOD }.associate { LocalDate.parse(it.date) to it.value } }
-        if (moodsBy.size > 1) { Rule(); Caption("The last two weeks"); Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { (13L downTo 0L).forEach { d -> val x = moodsBy[today.minusDays(d)]; Box(Modifier.weight(1f).height(22.dp).clip(SmallShape).background(x?.let { fillOf(moodColors[it.roundToInt().coerceIn(1, 5) - 1]) } ?: Well)) } } }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { QuietButton("Mood History", Modifier.weight(1f)) { w.go(Place.MOOD) }; QuietButton("Check-in Trends", Modifier.weight(1f)) { w.go(Place.CHECKIN) } }
+        if (moodsBy.size > 1) { Rule(); Caption("The last two weeks"); Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { (13L downTo 0L).forEach { d -> val x = moodsBy[date.minusDays(d)]; Box(Modifier.weight(1f).height(22.dp).clip(SmallShape).background(x?.let { fillOf(moodColors[it.roundToInt().coerceIn(1, 5) - 1]) } ?: Well)) } } }
+        MoreRow("Mood History" to { w.go(Place.MOOD) }, "Check-in Trends" to { w.go(Place.CHECKIN) })
     }
     val meds by remember { track.meds() }.collectAsState(emptyList())
     val doses by remember(iso) { track.since(TrackKind.MED, iso) }.collectAsState(emptyList())
@@ -573,12 +576,13 @@ fun WellnessSection(w: World) {
         val active = meds.filter { it.active }
         if (active.isEmpty()) Caption("Keep track of doses, and get reminded at their times.")
         active.forEachIndexed { i, m -> if (i > 0) Rule(); Text(m.name + if (m.dose.isBlank()) "" else ", ${m.dose}", color = Ink, fontSize = 15.sp); DoseRows(m, iso, doses.filter { it.date == iso }) }
-        QuietButton(if (active.isEmpty()) "Add the First One" else "Schedules & History", Modifier.fillMaxWidth(), icon = if (active.isEmpty()) Ico.Plus else null) { w.go(Place.MEDS) }
+        if (active.isEmpty()) QuietButton("Add the First One", Modifier.fillMaxWidth(), icon = Ico.Plus) { w.go(Place.MEDS) } else MoreRow("Schedules & History" to { w.go(Place.MEDS) })
     }
     val fasts by remember { track.fasts() }.collectAsState(emptyList())
     val going = fasts.lastOrNull { it.end == null }
     val minute = rememberMinute()
-    Group {
+    // A fast runs right now, whichever day is open
+    if (now) Group {
         CardHead("Fasting", Gold)
         if (going == null) {
             Text(fasts.lastOrNull { it.end != null }?.let { "Your last fast was ${hm(it.minutes!!)}, ${dayTitle(timeOf(it.start).toLocalDate()).lowercase()}." } ?: "Not fasting", color = Ink, fontSize = 15.sp)
@@ -591,5 +595,5 @@ fun WellnessSection(w: World) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { MainButton("End Fast", Modifier.weight(1f)) { keep { endFast(context) } }; QuietButton("Details", Modifier.weight(1f)) { w.go(Place.FASTING) } }
         }
     }
-    DrinksCard(today, w)
+    DrinksStrip(date, w)
 }

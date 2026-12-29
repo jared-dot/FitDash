@@ -15,21 +15,21 @@ import java.time.LocalDate
 import kotlin.math.roundToInt
 
 /**
- * The cards the dashboard can have. The ids are kept in the settings and used by the widgets, so they never change. Today and the first five are there from the
+ * The cards the dashboard can have. The ids are kept in the settings and used by the widgets, so they never change. The first five are there from the
  * start, and the others can be switched on.
  */
 enum class DashCard(val id: Int, val title: String, val section: String) {
     STRENGTH(0, "Strength", "Fitness"), STEPS(1, "Steps", "Fitness"), SLEEP(2, "Sleep", "Fitness"), NUTRITION(3, "Nutrition", "Body & Nutrition"), WEIGHT(4, "Weight", "Body & Nutrition"),
-    WATER(5, "Water", "Body & Nutrition"), MACROS(6, "Macros", "Body & Nutrition"), NUTRIENTS(7, "Micronutrients", "Body & Nutrition"), RECOVERY(8, "Recovery", "Fitness"), HABITS(9, "Wellness", "Wellness"), FASTING(10, "Fasting", "Wellness"), TODAY(11, "Today", "Today");
-    companion object { val usual = listOf(TODAY, STRENGTH, STEPS, SLEEP, NUTRITION, WEIGHT); fun of(id: Int) = entries.firstOrNull { it.id == id } }
+    WATER(5, "Water", "Body & Nutrition"), MACROS(6, "Macros", "Body & Nutrition"), NUTRIENTS(7, "Micronutrients", "Body & Nutrition"), RECOVERY(8, "Recovery", "Fitness"), HABITS(9, "Wellness", "Wellness"), FASTING(10, "Fasting", "Wellness");
+    companion object { val usual = listOf(STRENGTH, STEPS, SLEEP, NUTRITION, WEIGHT); fun of(id: Int) = entries.firstOrNull { it.id == id } }
 }
 
 /** A preset only says which cards show and in what order. It never touches a goal or anything you logged. */
 enum class DashPreset(val label: String, val about: String, val cards: List<DashCard>) {
-    STANDARD("Standard", "Your day, and the five that were always there", DashCard.usual), NUTRITION("Nutrition", "Food, macros and nutrients first", listOf(DashCard.TODAY, DashCard.NUTRITION, DashCard.MACROS, DashCard.NUTRIENTS, DashCard.WEIGHT, DashCard.STEPS)),
-    STRENGTH("Strength", "Training and recovery", listOf(DashCard.TODAY, DashCard.STRENGTH, DashCard.RECOVERY, DashCard.SLEEP, DashCard.MACROS, DashCard.WEIGHT)), LOSING("Weight Loss", "Calories, steps and the scale", listOf(DashCard.TODAY, DashCard.NUTRITION, DashCard.WEIGHT, DashCard.STEPS, DashCard.STRENGTH, DashCard.SLEEP)),
-    BUILDING("Muscle Building", "Training, protein and sleep", listOf(DashCard.TODAY, DashCard.STRENGTH, DashCard.MACROS, DashCard.NUTRITION, DashCard.SLEEP, DashCard.RECOVERY, DashCard.WEIGHT)),
-    HEALTH("General Health", "A bit of everything", listOf(DashCard.TODAY, DashCard.STEPS, DashCard.SLEEP, DashCard.RECOVERY, DashCard.NUTRITION, DashCard.NUTRIENTS, DashCard.WEIGHT)), MINIMAL("Minimal", "Your day and three cards", listOf(DashCard.TODAY, DashCard.STRENGTH, DashCard.NUTRITION, DashCard.STEPS))
+    STANDARD("Standard", "The five that were always there", DashCard.usual), NUTRITION("Nutrition", "Food, macros and nutrients first", listOf(DashCard.NUTRITION, DashCard.MACROS, DashCard.NUTRIENTS, DashCard.WEIGHT, DashCard.STEPS)),
+    STRENGTH("Strength", "Training and recovery", listOf(DashCard.STRENGTH, DashCard.RECOVERY, DashCard.SLEEP, DashCard.MACROS, DashCard.WEIGHT)), LOSING("Weight Loss", "Calories, steps and the scale", listOf(DashCard.NUTRITION, DashCard.WEIGHT, DashCard.STEPS, DashCard.STRENGTH, DashCard.SLEEP)),
+    BUILDING("Muscle Building", "Training, protein and sleep", listOf(DashCard.STRENGTH, DashCard.MACROS, DashCard.NUTRITION, DashCard.SLEEP, DashCard.RECOVERY, DashCard.WEIGHT)),
+    HEALTH("General Health", "A bit of everything", listOf(DashCard.STEPS, DashCard.SLEEP, DashCard.RECOVERY, DashCard.NUTRITION, DashCard.NUTRIENTS, DashCard.WEIGHT)), MINIMAL("Minimal", "Three cards", listOf(DashCard.STRENGTH, DashCard.NUTRITION, DashCard.STEPS))
 }
 
 fun readCards(text: String?): List<DashCard> = text?.split(",")?.mapNotNull { it.trim().toIntOrNull()?.let { id -> DashCard.of(id) } }?.distinct()?.takeIf { it.isNotEmpty() } ?: DashCard.usual
@@ -72,13 +72,12 @@ fun rememberCardFacts(on: List<DashCard>, today: LocalDate): CardFacts {
     val context = LocalContext.current
     val track = rememberTrack()
     val iso = "$today"
-    val day = DashCard.TODAY in on
-    val water by produce(DashCard.WATER in on || day, iso, emptyList<Tracked>()) { track.since(TrackKind.WATER, iso) }
+    val water by produce(DashCard.WATER in on, iso, emptyList<Tracked>()) { track.since(TrackKind.WATER, iso) }
     val food by produce(DashCard.NUTRIENTS in on, iso, emptyList<FoodLogEntry>()) { database(context).food().entries(iso) }
-    val daily by produce(DashCard.RECOVERY in on || DashCard.HABITS in on || day, iso, emptyList<DailyMetric>()) { track.daily() }
-    val fasts by produce(DashCard.FASTING in on || day, iso, emptyList<Fast>()) { track.fasts() }
-    val meds by produce(DashCard.HABITS in on || day, iso, emptyList<Med>()) { track.meds() }
-    val doses by produce(DashCard.HABITS in on || day, iso, emptyList<Tracked>()) { track.since(TrackKind.MED, iso) }
+    val daily by produce(DashCard.RECOVERY in on || DashCard.HABITS in on, iso, emptyList<DailyMetric>()) { track.daily() }
+    val fasts by produce(DashCard.FASTING in on, iso, emptyList<Fast>()) { track.fasts() }
+    val meds by produce(DashCard.HABITS in on, iso, emptyList<Med>()) { track.meds() }
+    val doses by produce(DashCard.HABITS in on, iso, emptyList<Tracked>()) { track.since(TrackKind.MED, iso) }
     val goals = remember(food) { nutrientGoals(context) }
     return CardFacts(water.filter { it.date == iso }.sumOf { it.value }, waterGoal(context), food, goals, daily, fasts.lastOrNull { it.end == null }, meds, doses.filter { it.date == iso })
 }

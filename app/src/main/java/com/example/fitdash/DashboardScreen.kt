@@ -142,10 +142,8 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             DashCard.SLEEP to Glance("Sleep", if (d.sleepMin > 0) hm(d.sleepMin) else "–", d.sleepMin / t.sleepMin.toFloat(), Violet, Glyph.Eye, sleepFlag(d, t)),
             DashCard.NUTRITION to Glance("Nutrition", "%,d".format(d.kcal), d.kcal / t.kcal.toFloat(), Gold, Glyph.Flame, nutritionFlag(d, t, minute)),
             DashCard.WEIGHT to Glance("Weight", b.weight?.let { "%.1f".format(it.value) } ?: "–", b.progress, Blue, Glyph.Scale, weightFlag(b, t.goalWeight)))
-        // Today has no tile, because it's the first thing under them anyway
-        val tiles = cards - DashCard.TODAY
-        AtAGlance(tiles.map { card -> glances[card] ?: glanceOf(card, extra, d, t, context).let { (value, share) -> Glance(if (card == DashCard.NUTRIENTS) "Micros" else card.title, value, share,
-            when (card) { DashCard.WATER -> Blue; DashCard.MACROS -> Pink; DashCard.HABITS -> Teal; DashCard.RECOVERY -> Violet; else -> Gold }, when (card) { DashCard.WATER -> Glyph.Drop; DashCard.MACROS -> Glyph.Bolt; DashCard.RECOVERY -> Glyph.Heart; DashCard.FASTING -> Glyph.Clock; else -> Glyph.Leaf }, null) } }) { i -> scope.launch { show(tiles[i].id) } }
+        AtAGlance(cards.map { card -> glances[card] ?: glanceOf(card, extra, d, t, context).let { (value, share) -> Glance(if (card == DashCard.NUTRIENTS) "Micros" else card.title, value, share,
+            when (card) { DashCard.WATER -> Blue; DashCard.MACROS -> Pink; DashCard.HABITS -> Teal; DashCard.RECOVERY -> Violet; else -> Gold }, when (card) { DashCard.WATER -> Glyph.Drop; DashCard.MACROS -> Glyph.Bolt; DashCard.RECOVERY -> Glyph.Heart; DashCard.FASTING -> Glyph.Clock; else -> Glyph.Leaf }, null) } }) { i -> scope.launch { show(cards[i].id) } }
         SyncBanner(sync)
         UpdateBanner()
         CoachCard(desk, go.coach)
@@ -154,11 +152,10 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
         // A heading wherever the next cards are about something else
         if (at == 0 || cards[at - 1].section != card.section) SectionBar(card.section)
         when (card) {
-        DashCard.TODAY -> TodayCard(w, extra) { tops[card.id] = it }
         DashCard.STRENGTH -> StatCard("Strength", "${s.weekSessions}/${t.gym} workouts this week",
             if (s.ranked) "${s.rank} • Level ${s.level}/$topTier" else s.rank,
-            Pink, s.within * 4, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, { tops[0] = it }, foldOf(0), go.log, always = { if (resting) WorkoutWindow(if (barred) Modifier.padding(top = 14.dp) else Modifier.padding(top = 2.dp, bottom = 10.dp)) }, info = { standards = true }, chip = true, way = s.way) {
-            if (!resting) WeekWindow(remember(sets, t, today) { weekStrip(sets, t.gym, today) })
+            Pink, s.within * 4, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, { tops[0] = it }, foldOf(0), go.log, info = { standards = true }, chip = true, way = s.way) {
+            WeekWindow(remember(sets, t, today) { weekStrip(sets, t.gym, today) })
             Text(s.pr, color = Ink, fontSize = 14.sp)
             Text(if (s.ranked) s.basis + if (s.unmapped.isEmpty()) "." else ". ${s.unmapped.size} exercise${if (s.unmapped.size == 1) " isn't" else "s aren't"} matched to a lift yet."
                 else if (s.secondary.isNotEmpty()) "Only secondary sets so far. Your level comes from primary ones. To change a role, tap it in the workout log."

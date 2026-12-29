@@ -96,16 +96,21 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                     }
                     SettingsPage.ACTIVE_DAY -> Group { ActiveDaySettings(t, changed) }
                     SettingsPage.SLEEP -> Group { BedtimeSettings(t, changed) }
-                    SettingsPage.WORKOUT -> Group {
+                    SettingsPage.WORKOUT -> { Group {
                         TwoSettings("inc", "Weight step (lbs)", "5", changed, "rest", "Rest timer (sec)", "90")
                         EffortSettings()
                         Rule()
                         Text("Any exercise can have its own under its info button.", color = Muted, fontSize = 13.sp)
-                        NotificationNote()
-                        Rule()
+                    }
+                    GroupTitle("When a Rest Ends")
+                    Group { RestAlerts(); NotificationNote() }
+                    GroupTitle("Screen")
+                    Group { var awake by remember { mutableStateOf(prefs(context).getBoolean(AWAKE, false)) }
+                        ToggleRow("Keep Screen On", "While you rest and between the sets of a workout", awake) { awake = it; prefs(context).edit().putBoolean(AWAKE, it).apply() } }
+                    Group {
                         Help("If the timer stops in the background", "Some phones close apps to save power, even while a timer runs. On HONOR and Huawei, open Settings, Apps, App launch, find FitDash, turn off automatic management and allow all three switches. On Samsung, set Battery to Unrestricted in the app's settings. On Xiaomi, allow Autostart.")
                         QuietButton("Open App Settings", Modifier.fillMaxWidth()) { openAppSettings(context) }
-                    }
+                    } }
                     SettingsPage.PORTIONS -> Group { PortionSettings(restored) }
                     SettingsPage.AI -> {
                         Text("One setup for the coach, meals, food estimates and exercise names.", Modifier.padding(horizontal = 4.dp), color = Muted, fontSize = 14.sp)
@@ -238,9 +243,7 @@ private fun MainSettings(sets: List<SetEntry>, me: Me, t: Targets, resumes: Int,
     GroupTitle("Credits & Support")
     Rows(
         { SettingRow("Built by Jared Alasa-as") },
-        { SettingRow("Support on Ko-fi", detail = KO_FI.removePrefix("https://")) { openLink(context, KO_FI) } },
-        // The license asks for this wording
-        { SettingRow("Anatomy on the Muscle Map", detail = "BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International. Changed for FitDash.") { openLink(context, "https://dbarchive.biosciencedbc.jp/en/bodyparts3d/lic.html") } }
+        { SettingRow("Support on Ko-fi", detail = KO_FI.removePrefix("https://")) { openLink(context, KO_FI) } }
     )
 }
 
@@ -281,7 +284,7 @@ private fun NoKeyCard(title: String, text: String) = Group { Text(title, color =
 
 @Composable
 fun Group(content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    Column(Modifier.fillMaxWidth().card().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
 
 // ---- The pages ----
 

@@ -194,7 +194,7 @@ private class VeilNode(private val source: InteractionSource, private val color:
 
 enum class Ico {
     Left, Right, Down, Up, Calendar, Plus, More, Trophy, Star, StarOutline, Comment, Clock, Info, Pencil, Check, Close, Drag,
-    Hourglass, Launch, Trash, Link, Refresh, Copy, Alert, Camera, Barcode, Torch, Person, Trend, Swap, Lock, Home, Fork, Dumbbell, Spark, Reorder, SelectAll, Pause, Play, Label, Search, Drop, Heart, Eye, Bolt, Smile, Dose
+    Hourglass, Launch, Trash, Link, Refresh, Copy, Alert, Camera, Barcode, Torch, Person, Trend, Swap, Lock, Home, Fork, Dumbbell, Spark, Reorder, SelectAll, Pause, Play, Label, Search, Drop, Heart, Eye, Bolt, Smile, Dose, Return, Skip
 }
 
 /** Small line icons drawn in code, on a 24 x 24 grid. */
@@ -238,6 +238,8 @@ fun Icon24(icon: Ico, label: String?, tint: Color = Ink, size: Dp = 24.dp, pen: 
             Ico.Bolt -> stroke(13f, 3.5f, 6f, 13.5f, 11.5f, 13.5f, 10.5f, 20.5f, 18f, 10f, 12.5f, 10f, close = true)
             Ico.Smile -> { drawCircle(tint, 8.5f * u, at(12f, 12f), style = line); drawCircle(tint, 1.1f * u, at(9f, 10f)); drawCircle(tint, 1.1f * u, at(15f, 10f)); drawPath(Path().apply { moveTo(8f * u, 14.2f * u); quadraticTo(12f * u, 17.8f * u, 16f * u, 14.2f * u) }, tint, style = line) }
             Ico.Dose -> { rotate(-45f, at(12f, 12f)) { drawRoundRect(tint, at(3.5f, 7.8f), Size(17f * u, 8.4f * u), CornerRadius(4.2f * u), style = line) }; stroke(9.2f, 9.2f, 14.8f, 14.8f) }
+            Ico.Return -> { stroke(8.5f, 4.5f, 4f, 9f, 8.5f, 13.5f); drawPath(Path().apply { moveTo(4f * u, 9f * u); lineTo(14f * u, 9f * u); cubicTo(18f * u, 9f * u, 20f * u, 11.5f * u, 20f * u, 14.2f * u); cubicTo(20f * u, 17f * u, 18f * u, 19.5f * u, 14f * u, 19.5f * u); lineTo(9f * u, 19.5f * u) }, tint, style = line) }
+            Ico.Skip -> { stroke(6.5f, 5.5f, 15.5f, 12f, 6.5f, 18.5f, close = true); stroke(18.5f, 5.5f, 18.5f, 18.5f) }
             Ico.Pause -> { stroke(8.5f, 6f, 8.5f, 18f); stroke(15.5f, 6f, 15.5f, 18f) }
             Ico.Play -> stroke(8f, 5.5f, 18.5f, 12f, 8f, 18.5f, close = true)
             Ico.Reorder -> { stroke(12f, 4f, 12f, 20f); stroke(7.5f, 8.5f, 12f, 4f, 16.5f, 8.5f); stroke(7.5f, 15.5f, 12f, 20f, 16.5f, 15.5f) }
@@ -465,9 +467,9 @@ class Echo {
     fun isNew(x: Double): Boolean = if (x in typed) false else { typed.clear(); typed += x; true }
 }
 
-/** The app's one dialog style: title, rule, scrolling content, and buttons split across the bottom. */
+/** The app's one dialog style: title, rule, scrolling content, and buttons split across the bottom. A `sheet` comes up from the bottom edge, for a closer look at what was tapped. */
 @Composable
-fun Panel(title: String, close: () -> Unit, buttons: List<Pair<String, (() -> Unit)?>> = listOf("Close" to close),
+fun Panel(title: String, close: () -> Unit, buttons: List<Pair<String, (() -> Unit)?>> = listOf("Close" to close), sheet: Boolean = false,
     content: @Composable ColumnScope.() -> Unit) {
     // The window covers the screen, so the panel can stay clear of the bars and the keyboard. The body scrolls, and the buttons never move.
     val bars = LocalScreenBars.current
@@ -477,9 +479,12 @@ fun Panel(title: String, close: () -> Unit, buttons: List<Pair<String, (() -> Un
         val dim = if (Look.now.glass) (if (Look.now.dark) 0.45f else 0.18f) else if (Look.now.dark) 0.6f else 0.42f
         SideEffect { window?.setDimAmount(dim) }
         Box(Modifier.fillMaxSize().pointerInput(close) { detectTapGestures { close() } }.windowInsetsPadding(WindowInsets.systemBars.union(bars)).imePadding()
-            .padding(horizontal = 24.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
+            .padding(horizontal = if (sheet) 10.dp else 24.dp, vertical = 12.dp), contentAlignment = if (sheet) Alignment.BottomCenter else Alignment.Center) {
+        // It rises the last bit of the way
+        val rise = remember { Animatable(if (sheet) 1f else 0f) }
+        LaunchedEffect(Unit) { rise.animateTo(0f, tween(240)) }
         // Taps on the panel itself stay here
-        Column(Modifier.widthIn(max = 460.dp).fillMaxWidth().heightIn(max = tallest).pointerInput(Unit) { detectTapGestures { } }.panel()) {
+        Column((if (sheet) Modifier.graphicsLayer { translationY = rise.value * 90.dp.toPx(); alpha = 1f - rise.value * 0.6f } else Modifier).widthIn(max = if (sheet) 560.dp else 460.dp).fillMaxWidth().heightIn(max = tallest).pointerInput(Unit) { detectTapGestures { } }.panel()) {
             Text(title, Modifier.padding(horizontal = 18.dp, vertical = 16.dp), color = Ink, fontSize = 20.sp, fontFamily = TitleFont, fontWeight = Heavy)
             if (Look.now.signature || Look.now.template == AppTemplate.SWISS) Box(Modifier.fillMaxWidth().height(2.dp).background(Ink)) else Rule()
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(18.dp),

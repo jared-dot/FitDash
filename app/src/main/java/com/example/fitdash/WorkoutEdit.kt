@@ -1,6 +1,5 @@
 package com.example.fitdash
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -12,7 +11,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,7 +27,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 
 /** Every set of an exercise is ticked off. Without any set there's nothing to have finished. */
 fun exerciseDone(sets: List<SetEntry>) = sets.isNotEmpty() && sets.all { it.done }
@@ -137,28 +134,7 @@ fun CompactExercise(s: Session, on: Boolean, held: Boolean, showRole: Boolean, h
     }
 }
 
-/** Picks one exercise to go in the place of another. It starts in the same muscle group, and going back leads to all of them. */
+/** Picks one exercise to go in the place of another. It starts in the same muscle group. */
 @Composable
-fun ReplacePicker(dao: SetDao, old: Session, lifts: List<Lift>, saved: List<Exercise>, back: () -> Unit, pick: (Lift) -> Unit) {
-    val scope = rememberCoroutineScope()
-    var query by rememberSaveable { mutableStateOf("") }
-    var group by rememberSaveable { mutableStateOf<String?>(categoryOf(old.sets.first().category, old.name).takeIf { it in categories }) }
-    var creating by remember { mutableStateOf(false) }
-    fun up() { if (query.isNotEmpty()) query = "" else if (group != null) group = null else back() }
-    BackHandler { up() }
-    Page({ TopBar("Replace Exercise", { up() }, subtitle = old.name) { IconBtn(Ico.Plus, "Create exercise") { creating = true } } }) {
-        ExerciseList(lifts.filter { it.name != old.name }, query, { query = it }, group, { group = it }, null, { lift ->
-            scope.launch { dao.saveExercise((saved.firstOrNull { it.name == lift.name } ?: Exercise(lift.name, lift.category)).copy(favorite = !lift.favorite)) }
-        }, { creating = true }, Modifier.weight(1f), pick)
-    }
-    if (creating) CreateExercisePanel(query.trim(), group ?: "Chest", { creating = false }) { typed, category ->
-        creating = false
-        val name = parseName(typed).name
-        // An existing exercise is used instead of being created twice
-        val known = lifts.firstOrNull { it.name.equals(name, ignoreCase = true) }
-        scope.launch {
-            if (known == null) dao.saveExercise(Exercise(name, category))
-            pick(known ?: Lift(name, category, false))
-        }
-    }
-}
+fun ReplacePicker(dao: SetDao, all: List<SetEntry>, old: Session, lifts: List<Lift>, saved: List<Exercise>, back: () -> Unit, pick: (Lift) -> Unit) =
+    ExerciseBrowser(dao, all, lifts.filter { it.name != old.name }, saved, "Replace Exercise", old.name, back, categoryOf(old.sets.first().category, old.name).takeIf { it in categories }, pick = pick)

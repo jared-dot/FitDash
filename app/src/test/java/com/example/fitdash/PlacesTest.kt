@@ -30,7 +30,7 @@ import java.time.LocalDate
 
 /** A world without a way out, or one that writes down where it would have led. */
 internal fun testWorld(c: Context, sets: List<SetEntry> = emptyList(), body: List<BodyEntry> = emptyList(), t: Targets = Targets(170.0, 4, 6500, 480, 1700, 150, 150, 60, 5.0, 90, goalWeight = 165.0, goalFat = 15.0), led: (String) -> Unit = {}) =
-    World(database(c).sets(), sets, body, body, listOf(DayFood("${LocalDate.now()}", 900.0, 60.0, 90.0, 30.0, 3)), Me(), t, samples[0], Movements(), false, {}, { led("log") }, { led("routines") }, { led("food $it") }, { led("$it") }, { led("$it") }, { led("$it") })
+    World(database(c).sets(), sets, body, body, listOf(DayFood("${LocalDate.now()}", 900.0, 60.0, 90.0, 30.0, 3)), Me(), t, samples[0], Movements(), false, {}, { led("log") }, { led("food $it") }, { led("$it") }, { led("$it") }, { led("$it") })
 
 /** Every page on a real screen with a real database, and what happens to data from before. */
 @RunWith(RobolectricTestRunner::class)
@@ -57,6 +57,7 @@ class PlacesTest {
         Section.DIARY -> NutritionScreen(samples[0], t, false, false, day = day, w = w) {}
         Section.RECIPES -> RecipesScreen(w, false) {}
         Section.LOG -> LogScreen(w.dao, w.sets, t, Movements(), w) {}
+        Section.PROGRAMS -> ProgramsScreen(w) {}
         Section.OVERVIEW -> ProgressScreen(w.dao, w.sets, w.raw, w.body, w.food, t, w.day, false, 0L, w) {}
         Section.BODY -> BodyScreen(w.dao, w.raw, w.me, null, t, {}, w) {}
         else -> SectionScreen(p, w, today, {}) {}
@@ -71,7 +72,13 @@ class PlacesTest {
         fun titled(title: String, what: String) { compose.waitForIdle(); try { compose.onAllNodesWithText(title, useUnmergedTree = true)[0].assertExists() } catch (e: AssertionError) { throw AssertionError(what, e) } }
         fun tour(what: String) {
             for (p in Place.entries.filter { it.section == null && it != Place.SEARCH }) { compose.runOnIdle { part = null; place = p }; titled(p.title, "$p, $what") }
-            for (p in Section.entries) { compose.runOnIdle { part = p }; titled(p.title, "$p, $what"); Section.of(p.tab).forEach { titled(it.label, "$it next to $p, $what") } }
+            for (p in Section.entries) {
+                compose.runOnIdle { part = p }
+                Section.of(p.tab).forEach { titled(it.label, "$it next to $p, $what") }
+                // There's no title to see, but a screen reader still hears one, and there's a way back where no bar leads home
+                compose.onNode(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.PaneTitle, p.title), useUnmergedTree = true).assertExists("$p, $what")
+                compose.onAllNodesWithContentDescription("Back to dashboard", useUnmergedTree = true).assertCountEquals(if (Look.now.signature) 1 else 0)
+            }
         }
         tour("empty")
         val now = System.currentTimeMillis()
@@ -92,21 +99,31 @@ class PlacesTest {
         for (look in listOf(AppTemplate.LIQUID_GLASS, AppTemplate.SWISS, AppTemplate.WARM_PAPER)) { runBlocking { lookStore(app).setTemplate(look); lookStore(app).setPalette(PalettePreset.OCEAN) }; compose.waitUntil(5_000) { Look.now.template == look }; tour("$look") }
     }
 
-    @Test fun `everything new belongs to a tab, and the day can be done from Home`() {
+    @Test fun `everything new belongs to a tab, and drinks are one tap in the diary`() {
         assertEquals(listOf("Home", "Food", "Workouts", "Progress", "Health"), Tab.entries.map { it.label }); assertTrue(Tab.entries.drop(1).all { Section.of(it).size == 4 })
         assertEquals("each part but the first of a tab can be searched for", Section.entries.toSet() - setOf(Section.DIARY, Section.LOG, Section.OVERVIEW), Place.entries.mapNotNull { it.section }.toSet()); assertTrue(Place.entries.all { it.section == null || it.section!!.tab == it.tab })
 
         val db = database(app); val led = mutableListOf<String>()
-        runBlocking { db.track().run { saveMed(Med(id = 77, name = "Iron", dose = "18 mg", times = "0")); clearDaily("$today", TrackKind.MOOD); sinceNow(TrackKind.WATER, "$today").forEach { delete(it) } } }
+        runBlocking { db.track().run { sinceNow(TrackKind.WATER, "$today").forEach { delete(it) }; sinceNow(TrackKind.CAFFEINE, "$today").forEach { delete(it) } } }
         val world = testWorld(app) { led += it }
-        compose.setContent { AppTheme { androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) { TodayCard(world, rememberCardFacts(DashCard.usual, today)) {} } } }
-        compose.onNodeWithContentDescription("Add 250 ml of water").performScrollTo().performClick()
-        compose.waitUntil(5_000) { runBlocking { db.track().sinceNow(TrackKind.WATER, "$today").sumOf { it.value } == 250.0 } }
-        compose.onNodeWithContentDescription("Mood Good").performScrollTo().performClick(); compose.waitUntil(5_000) { compose.onAllNodesWithText("Good Day").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithContentDescription("Take Iron").performScrollTo().performClick(); compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Take Iron").fetchSemanticsNodes().isEmpty() }
-        assertEquals(1.0, runBlocking { db.track().sinceNow(TrackKind.MED, "$today") }.single { it.second == 77.0 }.value, 0.0)
-        compose.onNodeWithText("Good Day").performScrollTo().performClick(); compose.onNodeWithText("Water").performScrollTo().performClick(); assertEquals(listOf("WELLNESS", "WATER"), led)
-        runBlocking { db.track().deleteMed(Med(id = 77, name = "Iron")) }
+        compose.setContent { AppTheme { androidx.compose.foundation.layout.Column { DrinksStrip(today, world) } } }
+        compose.onNodeWithText("0 / 2 L").assertExists(); compose.onNodeWithText("+750").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Add 250 ml of water").performClick(); compose.onNodeWithContentDescription("Add 500 ml of water").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("0.75 / 2 L").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Add caffeine").performClick(); compose.onNodeWithText("Espresso").performClick(); compose.onNodeWithText("Add").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("65 mg").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Water").performClick(); compose.onNodeWithText("Caffeine").performClick(); assertEquals(listOf("WATER", "CAFFEINE"), led)
+    }
+
+    @Test fun `the bar steps through days and weeks and leads back to now`() {
+        var day by mutableStateOf(today); var week by mutableStateOf(0)
+        compose.setContent { AppTheme { androidx.compose.foundation.layout.Column { DayBar(day) { day = it }; WeekBar(week) { week = it } } } }
+        compose.onNodeWithContentDescription("Next day").assertDoesNotExist(); compose.onNodeWithContentDescription("Go to today").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Previous day").performClick(); compose.onNodeWithText("Yesterday").assertExists(); compose.onNodeWithContentDescription("Next day").assertExists()
+        compose.onNodeWithContentDescription("Previous day").performClick(); compose.onNodeWithContentDescription("Go to today").performClick(); compose.onNodeWithText("Today").assertExists(); assertEquals(today, day)
+        repeat(2) { compose.onNodeWithContentDescription("Previous week").performClick() }; assertEquals(-2, week); compose.onNodeWithText(weekTitle(startOfWeek(today).minusWeeks(2))).assertExists()
+        compose.onNodeWithContentDescription("Go to this week").performClick(); compose.onNodeWithText("This Week").assertExists()
+        assertEquals("last week", weekWords(startOfWeek(today).minusWeeks(1))); assertTrue(weekWords(startOfWeek(today).minusWeeks(5)).startsWith("week of "))
     }
 
     @Test fun `a program shows on its days, and starting it fills the workout`() {
@@ -124,25 +141,78 @@ class PlacesTest {
     }
 
     @Test fun `every muscle is on the body where it belongs, and a tap finds it at any size`() {
-        val front = runBlocking { loadBody(app, false) }!!; val back = runBlocking { loadBody(app, true) }!!
-        for (m in Muscle.entries) for ((there, map) in listOf(m.front to front, m.back to back)) if (there) {
-            val at = map.where.getValue(m)
-            assertEquals(m, map.muscle(at.x, at.y)); assertEquals("$m on the other side", m, map.at(BODY_WIDTH - 1 - at.x, at.y, 6)); assertTrue("$m", at.x in at.left..at.right && at.y in at.top..at.bottom)
-            // From a small phone to a tablet: a touch on the drawn body, turned back into a place on the map the way BodyFigure does it
-            for (wide in listOf(180, 340, 660, 1240)) { val k = BODY_WIDTH / wide.toFloat(); val x = Math.round(at.x / k); val y = Math.round(at.y / k); assertEquals("$m at $wide", m, map.at((x * k).toInt(), (y * k).toInt(), Math.round(wide * 0.05f * k))) }
+        for (m in Muscle.entries) for ((there, side) in listOf(m.front to BodySide.front, m.back to BodySide.rear)) {
+            assertEquals("$m, back ${side.back}", there, m in side.muscles)
+            if (!there) continue
+            val (x, y) = side.where.getValue(m)
+            assertEquals(m, side.at(x, y, 0f)); assertEquals("$m on the other side", m, side.at(240 - x, y, 0f)); assertTrue("$m has room for a finger's middle", side.parts.first { it.muscle == m && it.contains(x, y) }.away(x, y) > 1.5f)
+            // From a thumbnail to a tablet: a touch on the drawn body, in whole pixels, turned back into a place on the grid the way BodyFigure does it
+            for (high in listOf(320, 700, 1300, 2400)) { val k = FIGURE_HEIGHT / high; val px = Math.round((x - FIGURE_LEFT) / k); val py = Math.round((y - FIGURE_TOP) / k); assertEquals("$m at $high", m, side.at(px * k + FIGURE_LEFT, py * k + FIGURE_TOP, 14f * k)) }
         }
-        assertNull("nothing beside the head", front.at(10, 10, 36)); assertNull("the head is no muscle", front.muscle(BODY_WIDTH / 2, 150)); assertNull(front.muscle(-1, 5)); assertNull(front.muscle(5, BODY_HEIGHT))
-        assertTrue("both sides show what belongs to both", listOf(Muscle.TRAPS, Muscle.FOREARMS, Muscle.CALVES, Muscle.SIDE_DELTS).all { it in front.where && it in back.where })
+        val front = BodySide.front
+        assertNull("nothing beside the head", front.at(30f, 30f, 8f)); assertNull("the head is no muscle", front.at(120f, 35f, 4f)); assertNull("neither is a hand", front.at(28f, 265f, 4f)); assertNull("nor a knee", front.at(95f, 345f, 4f))
+        assertEquals("just beside an arm still means the arm", Muscle.FOREARMS, front.at(front.where.getValue(Muscle.FOREARMS).first - 14f, front.where.getValue(Muscle.FOREARMS).second, 9f))
+        for (side in listOf(BodySide.front, BodySide.rear)) assertTrue("everything fits on the grid", side.parts.all { it.left >= FIGURE_LEFT && it.right <= FIGURE_LEFT + FIGURE_WIDTH && it.top >= FIGURE_TOP && it.bottom <= FIGURE_TOP + FIGURE_HEIGHT })
     }
 
-    @Test fun `the week colors the muscles, and the chosen one stands out`() {
-        val map = runBlocking { loadBody(app, false) }!!
+    @Test fun `the week colors the muscles, and each state has a color and a word of its own`() {
         val sets = Muscle.entries.associateWith { 0.0 } + mapOf(Muscle.CHEST to 14.0, Muscle.QUADS to 25.0, Muscle.ABS to 5.0)
-        val colors = volumeColors(sets, VolumeRules()); assertEquals("each state has a color of its own", 4, listOf(Muscle.CHEST, Muscle.QUADS, Muscle.ABS, Muscle.BICEPS).map { colors.getValue(it) }.distinct().size)
-        val plain = mapOf(Muscle.CHEST to 0x00FF00, Muscle.BICEPS to 0xFF0000); val body = map.paint(plain, bodyTones(true))
-        fun at(m: Muscle, of: IntArray) = map.where.getValue(m).let { of[it.y * BODY_WIDTH + it.x] }
-        at(Muscle.CHEST, body).let { c -> assertTrue(Integer.toHexString(c), (c shr 8 and 255) > (c shr 16 and 255) && c ushr 24 == 255) }; at(Muscle.BICEPS, body).let { c -> assertTrue((c shr 16 and 255) > (c shr 8 and 255)) }; assertEquals("around the body there's nothing", 0, body[0])
-        val mark = map.mark(Muscle.CHEST, 0xFFFFFF, 0x101010); assertEquals("the chosen muscle stays as it is", 0, at(Muscle.CHEST, mark)); assertEquals("the others step back", 120, at(Muscle.QUADS, mark) ushr 24); assertTrue("with a line around it", mark.any { it == -1 })
+        for (look in listOf(Night, palette(Appearance(AppTemplate.SWISS, ThemeMode.LIGHT), false), palette(Appearance(AppTemplate.LIQUID_GLASS, ThemeMode.DARK, palette = PalettePreset.MONOCHROME), true))) {
+            Look.show(look)
+            val colors = volumeColors(sets, VolumeRules()); assertEquals("a muscle without sets stays gray", setOf(Muscle.CHEST, Muscle.QUADS, Muscle.ABS), colors.keys); assertEquals(3, colors.values.distinct().size)
+            val (under, on, over) = listOf(Muscle.ABS, Muscle.CHEST, Muscle.QUADS).map { colors.getValue(it) }
+            assertTrue("soft blue", under.blue > under.red && under.blue > under.green); assertTrue("teal", on.green > on.red && on.green >= on.blue); assertTrue("coral", over.red > over.green && over.green > over.blue)
+        }
+        assertEquals(4, VolumeState.entries.map { it.label }.distinct().size)
+        assertEquals(Muscle.CHEST, tapped(null, Muscle.CHEST)); assertEquals(Muscle.ABS, tapped(Muscle.CHEST, Muscle.ABS)); assertNull("the same one again lets go", tapped(Muscle.CHEST, Muscle.CHEST))
+    }
+
+    @Test fun `tapping a muscle chooses it, and tapping it again or the chip lets go`() {
+        val sets = List(4) { i -> SetEntry(id = i + 1L, date = "$today", exercise = "Flat Barbell Bench Press", category = "Chest", weight = 100.0, reps = 8, position = 1) }
+        compose.setContent { AppTheme { SectionScreen(Section.ANALYSIS, world(sets, emptyList()), today, {}) {} } }
+        fun chest() = compose.onAllNodes(hasContentDescription("Chest, ", substring = true))[0]
+        compose.onNodeWithText("All muscles").assertDoesNotExist()
+        chest().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); compose.waitForIdle(); compose.onNodeWithText("All muscles").assertExists(); compose.onNodeWithText("What Trained It").assertExists()
+        chest().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); compose.waitForIdle(); compose.onNodeWithText("All muscles").assertDoesNotExist(); compose.onNodeWithText("Sets per Muscle").assertExists()
+        // With a finger, in the middle of the chest
+        compose.onNodeWithTag("body").performTouchInput { val (x, y) = BodySide.front.where.getValue(Muscle.CHEST); val k = height / FIGURE_HEIGHT; click(androidx.compose.ui.geometry.Offset((x - FIGURE_LEFT) * k, (y - FIGURE_TOP) * k)) }
+        compose.waitForIdle(); compose.onNodeWithText("All muscles").performClick(); compose.onNodeWithText("Sets per Muscle").assertExists()
+        compose.onNodeWithContentDescription("Show the back").performClick(); compose.waitForIdle(); compose.onNodeWithContentDescription("Show the front").assertExists()
+    }
+
+    @Test fun `a routine is made, filled and started on one page`() {
+        val db = database(app); val led = mutableListOf<String>()
+        val world = testWorld(app) { led += it }
+        compose.setContent { AppTheme { ProgramsScreen(world) {} } }
+        compose.waitForIdle()
+        compose.onAllNodes(hasText("Create a Routine") or hasText("New"))[0].performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("Page Test"); compose.onNodeWithText("Save").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Add Exercises").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Page Test").assertExists()
+        compose.onNodeWithText("Add Exercises").performClick(); compose.onNodeWithContentDescription("Search exercises").performTextInput("Barbell Squat")
+        compose.onAllNodes(hasText("Barbell Squat") and hasClickAction() and !hasSetTextAction())[0].performClick(); compose.onNodeWithText("Add 1 to Day 1").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("1 exercise, 3 sets").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Start").performClick(); compose.waitUntil(5_000) { "log" in led }
+        compose.waitUntil(5_000) { runBlocking { db.sets().snapshot().any { it.exercise == "Barbell Squat" && it.date == "$today" && !it.done } } }
+        // Nothing of it stays for the other tests
+        runBlocking { db.sets().run { routines().first().filter { it.name == "Page Test" }.forEach { r -> days().first().filter { it.routineId == r.id }.forEach { clearDay(it.id); deleteDay(it) }; deleteRoutine(r) }; delete(snapshot().filter { it.exercise == "Barbell Squat" && it.date == "$today" }) } }
+    }
+
+    @Test fun `the rest shows over every tab in every look, and skips and flashes`() {
+        RestTimer.init(app); RestTimer.visible = true
+        try {
+            val world = testWorld(app)
+            compose.setContent { AppTheme { SectionScreen(Section.RECOVERY, world, today, {}) {} } }
+            compose.onNodeWithContentDescription("Skip the rest").assertDoesNotExist()
+            for (look in AppTemplate.entries) {
+                runBlocking { lookStore(app).setTemplate(look) }; compose.waitUntil(5_000) { Look.now.template == look }
+                compose.runOnIdle { RestTimer.start(90, "Squat") }; compose.waitForIdle()
+                compose.onNodeWithText("Squat").assertExists("$look"); compose.onNodeWithContentDescription("Pause the rest").performClick(); assertTrue(RestTimer.paused); compose.onNodeWithText("Paused, Squat").assertExists()
+                compose.onNodeWithContentDescription("Go on resting").performClick(); assertTrue(RestTimer.running)
+                val before = RestTimer.endsAt; compose.onNodeWithContentDescription("+30 s").performClick(); assertEquals(30_000.0, (RestTimer.endsAt - before).toDouble(), 1_500.0)
+                compose.onNodeWithContentDescription("Skip the rest").performClick(); assertFalse(RestTimer.running || RestTimer.showing); compose.waitForIdle(); compose.onNodeWithContentDescription("Skip the rest").assertDoesNotExist()
+            }
+        } finally { RestTimer.reset(); RestTimer.visible = false }
     }
 
     @Test fun `the new settings pages open, and a renamed meal keeps its foods`() {

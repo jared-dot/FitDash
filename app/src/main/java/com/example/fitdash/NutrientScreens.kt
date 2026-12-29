@@ -1,5 +1,7 @@
 package com.example.fitdash
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
@@ -7,8 +9,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,31 +47,42 @@ fun DiaryNutrients(entries: List<FoodLogEntry>, open: () -> Unit, fits: (() -> U
                 }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { listOfNotNull("Nutrition Details" to open, fits?.let { "What Fits Today" to it }).forEach { (text, act) ->
-            Row(Modifier.clip(SmallShape).clickable(role = Role.Button, onClick = act).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) { Text(text, color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium); Icon24(Ico.Right, null, Accent, 14.dp) } } }
+        MoreRow(*listOfNotNull("Nutrition Details" to open, fits?.let { "What Fits Today" to it }).toTypedArray())
     }
 }
 
-/** Water and caffeine belong to what you had that day, so they're logged next to it. */
+/** Water and caffeine on one line, because they belong to what you had that day. The numbers lead to everything about them, and the buttons add some. */
 @Composable
-fun DrinksCard(date: LocalDate, w: World) {
+fun DrinksStrip(date: LocalDate, w: World) {
     val context = LocalContext.current
     val track = rememberTrack()
     val iso = "$date"
     val water by remember(iso) { track.since(TrackKind.WATER, iso) }.collectAsState(emptyList())
     val caffeine by remember(iso) { track.since(TrackKind.CAFFEINE, iso) }.collectAsState(emptyList())
     val had = water.filter { it.date == iso }.sumOf { it.value }; val mg = caffeine.filter { it.date == iso }.sumOf { it.value }; val goal = waterGoal(context)
-    Column(Modifier.fillMaxWidth().card().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Row(Modifier.fillMaxWidth().clip(SmallShape).clickable(onClickLabel = "Open Water") { w.go(Place.WATER) }.heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Icon24(Ico.Drop, null, Blue, 19.dp); Text("Water", Modifier.weight(1f), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold); Text("${waterText(context, had)} of ${waterText(context, goal)}", color = if (had >= goal) Green else Muted, fontSize = 14.sp)
-        }
-        Bar((had / goal).toFloat(), Blue, Modifier.fillMaxWidth().height(6.dp))
-        if (date <= LocalDate.now()) Chips(waterCups(context).map { "+ ${waterText(context, it)}" }) { i -> keep { addWater(context, waterCups(context)[i], date) } }
-        Rule()
-        Row(Modifier.fillMaxWidth().clip(SmallShape).clickable(onClickLabel = "Open Caffeine") { w.go(Place.CAFFEINE) }.heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Caffeine", Modifier.weight(1f), color = Ink, fontSize = 15.sp); Text(if (mg > 0) "${mg.roundToInt()} mg" else "Add", color = if (mg > caffeineMost(context)) Orange else if (mg > 0) Ink else Accent, fontSize = 14.sp); Icon24(Ico.Right, null, Faint, 16.dp)
-        }
+    val large = LocalDensity.current.fontScale > 1.15f
+    @Composable fun Drink(name: String, color: Color, value: String, tint: Color, open: () -> Unit) = Column(Modifier.clip(SmallShape).clickable(onClickLabel = "Open $name", role = Role.Button, onClick = open).heightIn(min = 44.dp).padding(horizontal = 6.dp), verticalArrangement = Arrangement.Center) {
+        Text(name, color = color, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1); Text(value, color = tint, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+    @Composable fun Add(text: String, said: String, act: () -> Unit) = Text(text, Modifier.clip(ButtonShape).background(FieldBg).border(1.dp, Line, ButtonShape).semantics { contentDescription = said }.clickable(role = Role.Button, onClick = act).padding(horizontal = 9.dp, vertical = 9.dp), color = Ink, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    @Composable fun Water(modifier: Modifier) = Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.weight(1f)) { Drink("Water", Blue, waterShort(context, had, goal), if (had >= goal) Green else Ink) { w.go(Place.WATER) } }
+        if (date <= LocalDate.now()) waterCups(context).take(2).forEach { ml -> Add("+${cupShort(context, ml)}", "Add ${waterText(context, ml)} of water") { keep { addWater(context, ml, date) } } }
+    }
+    var adding by remember { mutableStateOf(false) }
+    @Composable fun Caffeine(modifier: Modifier = Modifier) = Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Drink("Caffeine", Gold, "${mg.roundToInt()} mg", if (mg > caffeineMost(context)) Orange else Ink) { w.go(Place.CAFFEINE) }
+        if (date <= LocalDate.now()) IconBtn(Ico.Plus, "Add caffeine", Accent, Modifier.size(38.dp)) { adding = true }
+    }
+    Column(Modifier.fillMaxWidth().card()) {
+        if (large) Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) { Water(Modifier.fillMaxWidth()); Caffeine() }
+        else Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Water(Modifier.weight(1f)); Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(28.dp).background(Track)); Caffeine()
+        }
+        // How far the water is, along the bottom edge
+        Box(Modifier.fillMaxWidth().height(3.dp).background(Track)) { Box(Modifier.fillMaxWidth((had / goal).toFloat().coerceIn(0f, 1f)).fillMaxHeight().background(fillOf(if (had >= goal) Green else Blue))) }
+    }
+    if (adding) CaffeinePanel(date) { adding = false }
 }
 
 /** What the meal plan has for the day and isn't in the diary yet. */
@@ -90,7 +107,7 @@ fun PlannedCard(date: LocalDate, w: World) {
 // ---- Nutrition, the part next to the diary ----
 
 @Composable
-fun NutritionSection(w: World, date: LocalDate, turn: (LocalDate) -> Unit) {
+fun NutritionSection(w: World, date: LocalDate) {
     val context = LocalContext.current
     val foods = remember { database(context).food() }
     val today = LocalDate.now()
@@ -100,8 +117,7 @@ fun NutritionSection(w: World, date: LocalDate, turn: (LocalDate) -> Unit) {
     val totals = remember(entries) { nutrientTotals(entries) }
     var open by remember { mutableStateOf<Nutrient?>(null) }
     var macro by remember { mutableIntStateOf(1) }
-    DayBar(date, 7, turn)
-    if (entries.isEmpty()) Group { Text("Nothing in the diary on this day.", color = Muted, fontSize = 15.sp); QuietButton("Open Food Diary", Modifier.fillMaxWidth()) { w.open(Section.DIARY) } }
+    if (entries.isEmpty()) Empty(Ico.Fork, "Nothing in the diary", "Vitamins, minerals and where your calories came from show up here once this day has foods.", "Open Food Diary") { w.open(Section.DIARY) }
     else {
         val sum = remember(entries) { entries.map { it.macros }.total() }
         Group {
