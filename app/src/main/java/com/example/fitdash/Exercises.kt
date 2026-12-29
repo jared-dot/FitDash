@@ -68,7 +68,7 @@ fun ExerciseBrowser(dao: SetDao, all: List<SetEntry>, lifts: List<Lift>, saved: 
             group == FAVORITES -> listOf("" to lifts.filter { it.favorite })
             now.muscles.isEmpty() -> listOf("" to lifts.filter { it.category == group })
             // What it's mainly for comes first, then what it helps with
-            else -> now.of(lifts).let { (main, helps) -> listOf("Mainly ${now.label}" to often(main), "${now.label} ${if (now.label.endsWith("s")) "help" else "helps"}" to often(helps)) }
+            else -> now.of(lifts).let { (main, helps) -> listOf("Mainly ${now.label}" to often(main), "Also Train ${now.label}" to often(helps)) }
         }
         when {
             narrowed == null && query.isBlank() -> listOf("Recent" to last.values.sortedByDescending { it.date }.mapNotNull { s -> lifts.firstOrNull { it.name == s.exercise } }.take(6)) + groups.filter { it != FAVORITES }.map { g -> g to lifts.filter { it.category == g } }

@@ -218,7 +218,6 @@ class MainActivity : ComponentActivity() {
                     return@AppTheme
                 }
                 UpdatePanel()
-                UndoBar()
                 AwakeWhileTraining(sets)
                 val settings = { page: SettingsPage -> settingsPage = page; screen = "settings" }
                 val analyze: (Mode) -> String? = { mode ->

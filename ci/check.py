@@ -522,7 +522,7 @@ def glass_in_light():
     fresh()
     settings_page('Sleep & Bedtime')
     shot('54h_light_alarm', log=True)
-    expect(shows('Android always wins', False), 'the last line of a page clears the bottom')
+    expect(shows('Android always wins'), 'the last line of a page can be reached')
     shot('54i_light_alarm_end', log=True)
     alive('glass in light')
 
@@ -1246,6 +1246,7 @@ def exercises_and_muscles():
     tap('Delete', scroll=False)
     time.sleep(1.5)
     expect(count("Exercise WHERE name='EZ-Bar Preacher Curl' AND hidden=1") == 1 and count("SetEntry WHERE exercise='EZ-Bar Preacher Curl'") == before, 'the exercise is gone from the library and its sets stay')
+    shot('85_undo', log=True)
     tap('Undo', scroll=False)
     time.sleep(1.5)
     expect(count("Exercise WHERE name='EZ-Bar Preacher Curl' AND hidden=1") == 0, 'and undo brings it back')

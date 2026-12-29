@@ -18,6 +18,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -26,6 +28,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.hypot
 
@@ -368,10 +371,13 @@ fun BodyFigure(back: Boolean, colors: Map<Muscle, Color>, chosen: Muscle?, words
         }
         // For screen readers, which go from one muscle to the next instead of tapping a place
         val unit = maxHeight / FIGURE_HEIGHT
-        side.where.forEach { (m, at) ->
+        // Android would make each of these places as large as a finger, so they'd lie over each other. Here they end where the muscle does.
+        val config = LocalViewConfiguration.current
+        val exact = remember(config) { object : ViewConfiguration by config { override val minimumTouchTargetSize get() = DpSize.Zero } }
+        CompositionLocalProvider(LocalViewConfiguration provides exact) { side.where.forEach { (m, at) ->
             val reach = (unit * side.room.getValue(m) * 0.7f).coerceIn(3.dp, 14.dp)
             Box(Modifier.offset(unit * (at.first - FIGURE_LEFT) - reach, unit * (at.second - FIGURE_TOP) - reach).size(reach * 2).semantics { contentDescription = words(m); role = Role.Button; selected = chosen in m; onClick("Show ${m.label}") { latest(m); true } })
-        }
+        } }
     }
 }
 

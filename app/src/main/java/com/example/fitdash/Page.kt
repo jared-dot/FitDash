@@ -156,6 +156,7 @@ fun GlassApp(content: @Composable () -> Unit) {
         Box(if (glass) Modifier.hazeSource(whole) else Modifier) {
             content()
             if (glass) Box(Modifier.matchParentSize(), contentAlignment = Alignment.BottomCenter) { DockOver(dock) }
+            Box(Modifier.matchParentSize()) { UndoBar() }
         }
     }
 }
@@ -249,8 +250,9 @@ fun Page(bar: (@Composable ColumnScope.() -> Unit)?, tab: Tab? = null, main: Boo
             if (bar == null) Spacer(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to p.bg.copy(alpha = 0.92f), 0.6f to p.bg.copy(alpha = 0.7f), 1f to p.bg.copy(alpha = 0f))).statusBarsPadding().height(12.dp))
             else Box(Modifier.fillMaxWidth()) {
                 Spacer(Modifier.matchParentSize().drawBehind {
-                    val solid = maxOf(0.72f, 1f - 36.dp.toPx() / size.height)
-                    drawRect(Brush.verticalGradient(0f to p.bg.copy(alpha = 0.98f), solid to p.bg.copy(alpha = 0.95f), 1f to p.bg.copy(alpha = 0f)))
+                    // A tall bar is more than glass buttons, so nothing shows through it but its last few pixels
+                    val tall = size.height > 240.dp.toPx(); val solid = if (tall) 1f - 10.dp.toPx() / size.height else 0.72f
+                    drawRect(Brush.verticalGradient(0f to p.bg.copy(alpha = if (tall) 1f else 0.98f), solid to p.bg.copy(alpha = if (tall) 1f else 0.95f), 1f to p.bg.copy(alpha = 0f)))
                 })
                 CompositionLocalProvider(LocalUnder provides page, LocalDocked provides dock) {
                     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = side, end = side, bottom = 10.dp)) { bar() }
