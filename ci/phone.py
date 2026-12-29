@@ -59,7 +59,7 @@ def shot(name, log=False):
 
 
 def nodes():
-    """Everything on screen as (text, description, x, y, class, bounds)."""
+    """Everything on screen as (text, description, x, y, class, bounds, selected)."""
     dump = ''
     for _ in range(4):
         sh('uiautomator dump /sdcard/u.xml')
@@ -78,7 +78,7 @@ def nodes():
     for m in re.finditer(r'<node [^>]*>', dump):
         a = dict(re.findall(r'([\w-]+)="([^"]*)"', m.group(0)))
         l, t, r, b = (round(int(n) * scale) for n in re.findall(r'\d+', a['bounds']))
-        found.append((html.unescape(a.get('text', '')), html.unescape(a.get('content-desc', '')), (l + r) // 2, (t + b) // 2, a.get('class', ''), (l, t, r, b)))
+        found.append((html.unescape(a.get('text', '')), html.unescape(a.get('content-desc', '')), (l + r) // 2, (t + b) // 2, a.get('class', ''), (l, t, r, b), a.get('selected') == 'true'))
     return found
 
 
@@ -89,6 +89,11 @@ def texts():
 def find(text, exact=True, n=0):
     hits = [x for x in nodes() if (text in (x[0], x[1]) if exact else (text in x[0] or text in x[1]))]
     return hits[n] if len(hits) > n else None
+
+
+def lit(name):
+    """Whether this part of a tab, or this choice, is the one that's open. The parts have no title, so this is how to tell where the app is."""
+    return any(x[0] == name and x[6] for x in nodes())
 
 
 def touch(x, y):

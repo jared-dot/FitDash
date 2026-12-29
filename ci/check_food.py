@@ -46,7 +46,7 @@ def diary():
     time.sleep(1)
     expect(sql('SELECT date,meal,amountText,kcal,run FROM FoodLogEntry') == f'{today()}|Breakfast|250 g|400.0|0', 'a food is logged with its amount')
     back()
-    expect(shows('FitDash', False) and shows('250 g'), 'the diary counts it from FitDash')
+    expect(shows('250 g') and not find('Sample data'), 'the diary counts it, and not what Health Connect says')
     shot('23_diary_logged')
     # The answer an AI app gives, fenced and with the wrong meal in it
     tap('Paste AI Log')
