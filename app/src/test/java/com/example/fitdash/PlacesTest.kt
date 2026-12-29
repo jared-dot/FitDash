@@ -272,7 +272,7 @@ class PlacesTest {
     }
 
     @Test fun `opening the app while an alarm rings shows the alarm`() {
-        val started = shadowOf(app)
+        val started = shadowOf(ApplicationProvider.getApplicationContext<Application>())
         while (started.nextStartedActivity != null) Unit
         Wake.front(app); assertNull("nothing rings", started.nextStartedActivity)
         // Brought back before the app's window is there, so it's only a notification at first
