@@ -498,8 +498,33 @@ def tour(looks):
 def glass():
     """On its own, because an emulator draws glass without a graphics chip and takes its time."""
     small()
-    tour((('Liquid Glass', 'Light'), ('Liquid Glass', 'Dark')))
+    tour((('Liquid Glass', 'Light'),))
+    glass_in_light()
+    tour((('Liquid Glass', 'Dark'),))
     drag()
+
+
+def glass_in_light():
+    """The body over the exercise list, and the alarm under the bedtime, where a light page shows what's washed out."""
+    open_log()
+    tap('Add exercise', scroll=False)
+    time.sleep(1.5)
+    shot('54e_light_browser', log=True)
+    tap('Exercises for Lats', scroll=False)
+    time.sleep(1.5)
+    sh('input swipe 540 1700 540 1100 400')
+    time.sleep(1)
+    expect(find('Exercises for Chest') and find('Lats') and chip('Back: Lats'), 'the body stays in sight on glass while the list scrolls')
+    shot('54f_light_lats', log=True)
+    tap('By Muscle', scroll=False)
+    time.sleep(1)
+    shot('54g_light_large', log=True)
+    fresh()
+    settings_page('Sleep & Bedtime')
+    shot('54h_light_alarm', log=True)
+    expect(shows('Android always wins', False), 'the last line of a page clears the bottom')
+    shot('54i_light_alarm_end', log=True)
+    alive('glass in light')
 
 
 def drag():
