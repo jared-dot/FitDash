@@ -162,11 +162,14 @@ fun GlassApp(content: @Composable () -> Unit) {
 /** The bar, on a page that fades out under it and around the phone's own line for going home. */
 @Composable
 private fun DockOver(dock: DockHost) {
-    if (!dock.shown) return
+    if (!dock.shown && !dock.rest) return
     val p = Look.now
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
         Spacer(Modifier.matchParentSize().background(Brush.verticalGradient(0.45f to p.bg.copy(alpha = 0f), 0.85f to p.bg.copy(alpha = 0.72f), 1f to p.bg.copy(alpha = 0.9f))))
-        CompositionLocalProvider(LocalUnder provides dock.page) { GlassDock(dock.tab, dock.page) { tab, again -> dock.go(tab, again) } }
+        CompositionLocalProvider(LocalUnder provides dock.page) { Column(Modifier.navigationBarsPadding()) {
+            if (dock.rest) RestPill(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = if (dock.shown) 0.dp else 10.dp), dock.page) { dock.go(Tab.WORKOUTS, dock.tab == Tab.WORKOUTS) }
+            if (dock.shown) GlassDock(dock.tab, dock.page, Modifier.padding(top = if (dock.rest) 8.dp else 12.dp)) { tab, again -> dock.go(tab, again) }
+        } }
     }
 }
 
@@ -178,7 +181,7 @@ fun OnPanel(content: @Composable () -> Unit) = CompositionLocalProvider(LocalInP
 
 /** The bar at the bottom, in every template but the signature one. There the buttons on the dashboard's cards lead everywhere. */
 enum class Tab(val label: String, val icon: Ico, val screen: String) {
-    HOME("Home", Ico.Home, "home"), FOOD("Food", Ico.Fork, "food"), WORKOUTS("Workouts", Ico.Dumbbell, "log"), PROGRESS("Progress", Ico.Trend, "progress"), COACH("Coach", Ico.Spark, "coach")
+    HOME("Home", Ico.Home, "home"), FOOD("Food", Ico.Fork, "food"), WORKOUTS("Workouts", Ico.Dumbbell, "log"), PROGRESS("Progress", Ico.Trend, "progress"), HEALTH("Health", Ico.Heart, "health")
 }
 
 /** Takes you to a screen. The flag is true when it's the one you're on already. */
@@ -209,19 +212,23 @@ fun Modifier.pageScroll(state: ScrollState = rememberScrollState()): Modifier = 
  * A whole screen. `bar` stays at the top. The dashboard has none, so there only the phone's own status bar is kept clear. The main screens set `main` and get
  * the bar at the bottom, in every template but the signature one. `tab` is the one that's lit up on it.
  * In Liquid Glass the content runs under both, so everything in it that scrolls uses pageScroll or pagePad.
+ * `rest` keeps the time that's left between two sets in sight, right above the bar or where it would be.
  */
 @Composable
-fun Page(bar: (@Composable ColumnScope.() -> Unit)?, tab: Tab? = null, main: Boolean = tab != null, keyboard: Boolean = true, side: Dp = 14.dp, content: @Composable ColumnScope.() -> Unit) {
+fun Page(bar: (@Composable ColumnScope.() -> Unit)?, tab: Tab? = null, main: Boolean = tab != null, keyboard: Boolean = true, side: Dp = 14.dp, rest: Boolean = tab != null, content: @Composable ColumnScope.() -> Unit) {
     val p = Look.now
     // The keyboard takes the place of the bottom bar
     val ime = WindowInsets.ime
     val density = LocalDensity.current
     val typing by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
     val dock = main && !p.signature && !typing
+    val pill = rest && !typing && RestTimer.showing
+    val go = LocalGoTo.current
     if (!p.glass) {
         val sides = WindowInsets.systemBars.let { if (!dock) it else it.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) }
         Column(Modifier.fillMaxSize().backdrop().windowInsetsPadding(sides).then(if (keyboard) Modifier.imePadding() else Modifier)) {
             CompositionLocalProvider(LocalDocked provides dock) { Column(Modifier.weight(1f).padding(horizontal = side)) { bar?.invoke(this); content() } }
+            if (pill) RestPill(Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)) { go(Tab.WORKOUTS, tab == Tab.WORKOUTS) }
             if (dock) FlatDock(tab)
         }
         return
@@ -230,11 +237,10 @@ fun Page(bar: (@Composable ColumnScope.() -> Unit)?, tab: Tab? = null, main: Boo
     val page = host?.page ?: rememberHazeState()
     if (host != null) {
         val me = remember { Any() }
-        val go = LocalGoTo.current
-        SideEffect { host.show(me, dock, tab, go) }
+        SideEffect { host.show(me, dock, pill, tab, go) }
         DisposableEffect(me) { onDispose { host.leave(me) } }
     }
-    val under = if (dock) dockRoom(tab) else 0.dp
+    val under = dockRoom(dock, pill)
     SubcomposeLayout(Modifier.fillMaxSize()) { c ->
         val loose = c.copy(minWidth = 0, minHeight = 0)
         val top = subcompose("bar") {

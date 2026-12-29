@@ -81,10 +81,34 @@ class RestTimerTest {
         RestTimer.pause(); RestTimer.ring(app, old + 30_000); assertTrue(RestTimer.paused); assertNull(shown(RestNotes.DONE))
     }
 
-    @Test fun `with the app open there's no pop-up over it`() { RestTimer.visible = true; RestTimer.start(60, "Row"); RestTimer.ring(app, RestTimer.endsAt); assertNull(shown(RestNotes.DONE)); assertFalse(RestTimer.running) }
+    @Test fun `with the app open there's no pop-up over it`() { RestTimer.visible = true; RestTimer.start(60, "Row"); RestTimer.ring(app, RestTimer.endsAt); assertNull(shown(RestNotes.DONE)); assertFalse(RestTimer.running); assertTrue("but the pill says so", RestTimer.overAt > 0 && RestTimer.showing); RestTimer.seen(); assertFalse(RestTimer.showing) }
 
     @Test @Config(sdk = [34]) fun `without permission it still runs and says so in Settings`() {
         shadowOf(app).denyPermissions("android.permission.POST_NOTIFICATIONS")
         RestTimer.start(60, "Row"); service(); assertTrue(RestTimer.running); assertFalse(RestNotes.allowed(app))
+    }
+
+    @Test @Config(sdk = [34]) fun `the end buzzes three times, and three more in a pocket`() {
+        assertEquals(listOf(0L, 250L, 130L, 250L, 130L, 250L), buzz(false).toList()); assertEquals("on at every second place", 6, buzz(true).filterIndexed { i, _ -> i % 2 == 1 }.count { it == 250L }); assertEquals(12, buzz(true).size)
+        val bell = chime(); val loud = bell.maxOf { kotlin.math.abs(it.toInt()) }
+        assertTrue("loud, without clipping", loud in 30_000..Short.MAX_VALUE.toInt()); assertTrue("under two seconds", bell.size < CHIME_RATE * 2); assertTrue("it rings out instead of stopping", bell.takeLast(400).all { kotlin.math.abs(it.toInt()) < loud / 12 })
+        fun power(from: Double) = (0 until 4_000).sumOf { kotlin.math.abs(bell[(from * CHIME_RATE).toInt() + it].toDouble()) }
+        assertTrue("the second pair of notes strikes again", power(0.90) > 2 * power(0.62))
+    }
+
+    @Test @Config(sdk = [34]) fun `the screen only stays on in the middle of a workout`() {
+        val now = 1_000_000_000L
+        fun set(done: Boolean, ago: Long, date: String = "2026-12-28") = SetEntry(date = date, exercise = "Row", category = "Back", weight = 100.0, reps = 8, done = done, at = if (done) now - ago else null)
+        fun on(resting: Boolean, vararg sets: SetEntry) = training(sets.toList(), "2026-12-28", now, resting)
+        assertTrue(on(true)); assertTrue(on(false, set(true, 60_000), set(false, 0))); assertFalse("everything is done", on(false, set(true, 60_000))); assertFalse("not started yet", on(false, set(false, 0)))
+        assertFalse("long over", on(false, set(true, 3_600_000), set(false, 0))); assertFalse("another day", on(false, set(true, 60_000, "2026-12-27"), set(false, 0, "2026-12-27")))
+    }
+
+    @Test @Config(sdk = [34]) fun `putting the pill away leaves the rest alone, and the next one brings it back`() {
+        RestTimer.start(60, "Row"); val end = RestTimer.endsAt
+        RestTimer.hide(); assertFalse(RestTimer.showing); assertTrue(RestTimer.tucked && RestTimer.running); assertEquals(end, RestTimer.endsAt)
+        RestTimer.pause(); assertTrue("also when it's paused from the shade", RestTimer.tucked); RestTimer.resume(); RestTimer.reveal(); assertTrue(RestTimer.showing); assertFalse(RestTimer.tucked)
+        RestTimer.hide(); RestTimer.visible = true; RestTimer.ring(app, RestTimer.endsAt); assertTrue("its end still shows", RestTimer.showing); assertFalse(RestTimer.tucked)
+        RestTimer.start(60, "Row"); assertTrue(RestTimer.showing)
     }
 }

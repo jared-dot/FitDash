@@ -42,7 +42,7 @@ fun workoutsThisWeek(sets: List<SetEntry>, today: LocalDate): Int =
  */
 fun trophies(sets: List<SetEntry>): Set<Long> {
     val won = mutableSetOf<Long>()
-    for (lift in sets.filter { it.done && it.reps > 0 }.groupBy { it.exercise.lowercase() to it.sessionRole }.values) {
+    for (lift in sets.filter { it.done && it.reps > 0 && !it.warmup }.groupBy { it.exercise.lowercase() to it.sessionRole }.values) {
         val ordered = lift.sortedWith(compareBy({ it.date }, { it.id }))
         val best = DoubleArray(101)
         for (s in ordered) {
@@ -193,12 +193,12 @@ fun planSets(plans: List<RoutineExercise>, all: List<SetEntry>, date: String, mo
         SetEntry(id = -1L - i, date = date, exercise = plan.exercise, category = "", weight = 0.0, reps = 0, position = lastPosition + i + 1, done = false,
             sessionRole = plan.role ?: SessionRole.PRIMARY, roleFrom = if (plan.role == null) RoleFrom.AUTO else RoleFrom.YOU) }, movements).takeLast(fresh.size).map { it.sessionRole }
     return fresh.flatMapIndexed { i, plan ->
-        val sets = parseSets(plan.sets).ifEmpty { previousSets(all, plan.exercise, date, roles[i]).map { it.weight to it.reps } }
-            .ifEmpty { listOf(0.0 to 0) }
-        sets.map { (w, r) ->
+        val sets = parseSets(plan.sets).map { (w, r) -> Triple(w, r, false) }.ifEmpty { previousSets(all, plan.exercise, date, roles[i]).map { Triple(it.weight, it.reps, it.warmup) } }
+            .ifEmpty { listOf(Triple(0.0, 0, false)) }
+        sets.map { (w, r, warm) ->
             SetEntry(date = date, exercise = plan.exercise, category = plan.category, weight = w, reps = r,
                 position = lastPosition + i + 1, superset = if (plan.superset == 0) 0 else lastSuperset + plan.superset, done = false,
-                sessionRole = roles[i], roleFrom = if (plan.role == null) RoleFrom.AUTO else RoleFrom.YOU)
+                sessionRole = roles[i], roleFrom = if (plan.role == null) RoleFrom.AUTO else RoleFrom.YOU, warmup = warm)
         }
     }
 }

@@ -1,6 +1,5 @@
 package com.example.fitdash
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -12,7 +11,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,7 +27,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 
 /** Every set of an exercise is ticked off. Without any set there's nothing to have finished. */
 fun exerciseDone(sets: List<SetEntry>) = sets.isNotEmpty() && sets.all { it.done }
@@ -92,15 +89,19 @@ fun WorkoutState(progress: WorkoutProgress) {
 
 /** Takes the place of the title bar while exercises are selected. */
 @Composable
-fun SelectionBar(count: Int, all: Boolean, subtitle: String, exit: () -> Unit, delete: () -> Unit, selectAll: () -> Unit, replace: () -> Unit) {
+fun SelectionBar(count: Int, all: Boolean, subtitle: String, exit: () -> Unit, delete: () -> Unit, selectAll: () -> Unit, replace: () -> Unit,
+    /** Null when nothing can be linked. `linked` says that everything selected is one superset already, and `joining` that the others are being picked. */
+    link: (() -> Unit)? = null, linked: Boolean = false, joining: Boolean = false, unlink: () -> Unit = {}) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).then(if (Look.now.glass) Modifier.chrome(Pill) else Modifier.clip(CardShape)).background(Accent.copy(alpha = 0.16f)).heightIn(min = 60.dp).padding(horizontal = if (Look.now.glass) 6.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        IconBtn(Ico.Check, "Done selecting", onTint(Accent), onClick = exit)
+        IconBtn(if (joining) Ico.Close else Ico.Check, if (joining) "Cancel superset" else "Done selecting", onTint(Accent), onClick = exit)
         Column(Modifier.weight(1f).padding(start = 2.dp)) {
-            Text("$count selected", color = Ink, fontSize = 19.sp, lineHeight = 24.sp, fontFamily = TitleFont, fontWeight = Heavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (joining) "Superset: $count" else "$count selected", color = Ink, fontSize = 19.sp, lineHeight = 24.sp, fontFamily = TitleFont, fontWeight = Heavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(subtitle, color = Muted, fontSize = 13.sp, maxLines = 1)
         }
+        if (joining) { if (link != null && count > 1) IconBtn(Ico.Check, "Confirm superset", Accent, onClick = link); return@Row }
+        if (linked) IconBtn(Ico.Link, "Unlink superset", Accent, onClick = unlink) else if (link != null) IconBtn(Ico.Link, "Add to superset", onClick = link)
         IconBtn(Ico.Trash, "Delete selected", onClick = delete)
         IconBtn(Ico.SelectAll, "Select all", if (all) Accent else Ink, onClick = selectAll)
         Box {
@@ -126,34 +127,14 @@ fun CompactExercise(s: Session, on: Boolean, held: Boolean, showRole: Boolean, h
                 else Box(Modifier.size(10.dp).background(groupColor(categoryOf(s.sets.first().category, s.name)), CircleShape))
             }
             Text(s.name, Modifier.weight(1f).padding(start = 12.dp, end = 8.dp), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (s.superset != 0) { SupersetBadge(s.superset); Spacer(Modifier.width(6.dp)) }
             if (showRole) Text(if (s.mixed) "Mixed" else s.role.label, color = onTint(if (s.mixed) Gold else if (s.role == SessionRole.PRIMARY) Pink else Teal), fontSize = 12.sp, maxLines = 1)
         }
         Box(handle.size(48.dp).semantics { contentDescription = "Drag to move ${s.name}" }, contentAlignment = Alignment.Center) { Icon24(Ico.Reorder, null, if (held) onTint(Accent) else Muted) }
     }
 }
 
-/** Picks one exercise to go in the place of another. It starts in the same muscle group, and going back leads to all of them. */
+/** Picks one exercise to go in the place of another. It starts in the same muscle group. */
 @Composable
-fun ReplacePicker(dao: SetDao, old: Session, lifts: List<Lift>, saved: List<Exercise>, back: () -> Unit, pick: (Lift) -> Unit) {
-    val scope = rememberCoroutineScope()
-    var query by rememberSaveable { mutableStateOf("") }
-    var group by rememberSaveable { mutableStateOf<String?>(categoryOf(old.sets.first().category, old.name).takeIf { it in categories }) }
-    var creating by remember { mutableStateOf(false) }
-    fun up() { if (query.isNotEmpty()) query = "" else if (group != null) group = null else back() }
-    BackHandler { up() }
-    Page({ TopBar("Replace Exercise", { up() }, subtitle = old.name) { IconBtn(Ico.Plus, "Create exercise") { creating = true } } }) {
-        ExerciseList(lifts.filter { it.name != old.name }, query, { query = it }, group, { group = it }, null, { lift ->
-            scope.launch { dao.saveExercise((saved.firstOrNull { it.name == lift.name } ?: Exercise(lift.name, lift.category)).copy(favorite = !lift.favorite)) }
-        }, { creating = true }, Modifier.weight(1f), pick)
-    }
-    if (creating) CreateExercisePanel(query.trim(), group ?: "Chest", { creating = false }) { typed, category ->
-        creating = false
-        val name = parseName(typed).name
-        // An existing exercise is used instead of being created twice
-        val known = lifts.firstOrNull { it.name.equals(name, ignoreCase = true) }
-        scope.launch {
-            if (known == null) dao.saveExercise(Exercise(name, category))
-            pick(known ?: Lift(name, category, false))
-        }
-    }
-}
+fun ReplacePicker(dao: SetDao, all: List<SetEntry>, old: Session, lifts: List<Lift>, saved: List<Exercise>, back: () -> Unit, pick: (Lift) -> Unit) =
+    ExerciseBrowser(dao, all, lifts.filter { it.name != old.name }, saved, "Replace Exercise", old.name, back, categoryOf(old.sets.first().category, old.name).takeIf { it in categories }, pick = pick)

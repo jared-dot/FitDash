@@ -28,7 +28,7 @@ class HealthSourcesTest {
     }
 
     @Test fun `a source only gives what it offers`() {
-        assertFalse(HealthKind.HEART in HealthConnectSource.kinds)
+        assertEquals(HealthKind.entries.toSet(), HealthConnectSource.kinds)
         assertEquals(HealthKind.entries.toSet(), GoogleHealth.kinds)
         assertEquals(HealthSources.all.size, HealthSources.all.map { it.id }.toSet().size)
     }
@@ -72,6 +72,18 @@ class HealthSourcesTest {
         val d = SourceData(mapOf(today to 6500), mapOf(today to SleepNight(430, null, 425)), mapOf(today to HeartDay(null, 48, 131, 70)), mapOf(today to weigh(168.2, today, "Google Health")), mapOf(today to weigh(18.5, today, "Google Health")))
         assertEquals(d, unpackSource(packSource(d)))
         assertTrue(unpackSource(null).empty); assertTrue(unpackSource("{").empty)
+    }
+
+    @Test fun `only what was measured is shown`() {
+        assertTrue(recoveryFacts(Day(sleepMin = 400, night = SleepNight(400))).isEmpty())
+        val from = mapOf(here to SourceData(recovery = mapOf(today to Recovery(hrv = 42))),
+            google to SourceData(sleep = mapOf(today to SleepNight(450, deep = 70, rem = 90, light = 290, awake = 50)), heart = mapOf(today to HeartDay(57)), recovery = mapOf(today to Recovery(hrv = 50, spo2 = 96.04))))
+        val day = Day().withRecovery(mergeSources(from, first(here)), today)
+        assertEquals(Recovery(57, 42, 96.04, null), day.recovery)
+        assertEquals(listOf("Resting heart rate", "Heart rate variability", "Blood oxygen", "Sleep stages", "Sleep efficiency"), recoveryFacts(day).map { it.first })
+        assertEquals("90%", recoveryFacts(day).last().second)
+        assertEquals(from.getValue(google), unpackSource(packSource(from.getValue(google))))
+        assertEquals(mapOf(today to 14.2), googleDaily("""{"dataPoints":[{"dailyRespiratoryRate":{"date":{"year":2026,"month":12,"day":25},"breathsPerMinute":14.2}}]}""", "dailyRespiratoryRate", "breathsPerMinute"))
     }
 
     // ---- Google Health API v4 ----

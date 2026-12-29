@@ -67,7 +67,8 @@ fun syncPlan(wanted: List<Outgoing>, hold: Set<String>, written: Collection<Heal
 
 // ---- Meals ----
 
-fun usualTime(meal: Meal): LocalTime = when (meal) { Meal.Breakfast -> LocalTime.of(8, 0); Meal.Lunch -> LocalTime.of(12, 30); Meal.Dinner -> LocalTime.of(18, 30); Meal.Snacks -> LocalTime.of(15, 30) }
+fun usualTime(meal: Meal): LocalTime = when (meal) { Meal.Breakfast -> LocalTime.of(8, 0); Meal.Lunch -> LocalTime.of(12, 30); Meal.Dinner -> LocalTime.of(18, 30); Meal.Snacks -> LocalTime.of(15, 30)
+    else -> Meals.slots.firstOrNull { it.key == meal.key }?.from?.let { LocalTime.of(it, 30) } ?: LocalTime.of(15, 30) }
 
 /** A food's minute in Health Connect: when it was logged, or the meal's usual time if it was logged on another day. It always falls on the diary's date. */
 fun foodTimes(e: FoodLogEntry, zone: ZoneId): Pair<Instant, Instant> {
@@ -86,7 +87,7 @@ fun nutritionRecord(e: FoodLogEntry, zone: ZoneId, version: Long): NutritionReco
         startTime = start, startZoneOffset = zone.rules.getOffset(start), endTime = end, endZoneOffset = zone.rules.getOffset(end),
         metadata = Metadata.manualEntry(clientRecordId = foodRecordId(e), clientRecordVersion = version),
         name = if (e.brand.isBlank() || e.name.contains(e.brand, ignoreCase = true)) e.name else "${e.name}, ${e.brand}",
-        mealType = when (e.meal) { Meal.Breakfast -> MealType.MEAL_TYPE_BREAKFAST; Meal.Lunch -> MealType.MEAL_TYPE_LUNCH; Meal.Dinner -> MealType.MEAL_TYPE_DINNER; Meal.Snacks -> MealType.MEAL_TYPE_SNACK },
+        mealType = when (e.meal) { Meal.Breakfast -> MealType.MEAL_TYPE_BREAKFAST; Meal.Lunch -> MealType.MEAL_TYPE_LUNCH; Meal.Dinner -> MealType.MEAL_TYPE_DINNER; Meal.Snacks -> MealType.MEAL_TYPE_SNACK; else -> MealType.MEAL_TYPE_UNKNOWN },
         energy = Energy.kilocalories(m.kcal.coerceIn(0.0, 50_000.0)), protein = grams(m.protein), totalCarbohydrate = grams(m.carbs), totalFat = grams(m.fat))
 }
 

@@ -4,10 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,7 +21,7 @@ import java.time.format.DateTimeFormatter
 
 /** Month view with workout days filled in. */
 @Composable
-fun CalendarPanel(workoutDays: Set<String>, selected: LocalDate, close: () -> Unit, pick: (LocalDate) -> Unit) {
+fun CalendarPanel(workoutDays: Set<String>, selected: LocalDate, close: () -> Unit, planned: Set<String> = emptySet(), pick: (LocalDate) -> Unit) {
     var month by remember { mutableStateOf(YearMonth.from(selected)) }
     val today = LocalDate.now()
     Panel("Calendar", close, listOf("Close" to close, "Today" to { pick(today) })) {
@@ -45,18 +42,20 @@ fun CalendarPanel(workoutDays: Set<String>, selected: LocalDate, close: () -> Un
                         if (n == null) Spacer(Modifier.weight(1f)) else {
                             val day = month.atDay(n)
                             val worked = day.toString() in workoutDays
-                            val ring = if (day == selected) Ink else if (day == today) Muted else Color.Transparent
+                            val due = !worked && "$day" in planned
+                            val ring = if (day == selected) Ink else if (due) Gold else if (day == today) Muted else Color.Transparent
                             Box(Modifier.weight(1f).aspectRatio(1f).padding(3.dp).clip(CircleShape)
                                 .background(if (worked) Pink else Color.Transparent).border(2.dp, ring, CircleShape)
-                                .clickable(onClickLabel = if (worked) "Open workout" else "Open day") { pick(day) },
+                                .clickable(onClickLabel = if (worked) "Open workout" else if (due) "Open planned day" else "Open day") { pick(day) },
                                 contentAlignment = Alignment.Center) {
-                                Text("$n", color = if (worked) textOn(Pink) else Ink, fontSize = 15.sp, fontWeight = if (worked) FontWeight.SemiBold else FontWeight.Normal)
+                                Text("$n", color = if (worked) textOn(Pink) else if (due) Gold else Ink, fontSize = 15.sp, fontWeight = if (worked || due) FontWeight.SemiBold else FontWeight.Normal)
                             }
                         }
                     }
                 }
             }
         }
+        if (planned.isNotEmpty()) Text("Days in gold are planned in your program.", color = Muted, fontSize = 13.sp)
     }
 }
 
@@ -97,52 +96,6 @@ fun NamePanel(title: String, label: String, initial: String = "", allowBlank: Bo
 @Composable
 fun ConfirmPanel(title: String, text: String, action: String, close: () -> Unit, confirm: () -> Unit) =
     Panel(title, close, listOf("Cancel" to close, action to { close(); confirm() })) { Text(text, color = Muted, fontSize = 16.sp) }
-
-/** Categories first, then exercises, with search across everything. `chosen` turns on ticks for picking several. */
-@Composable
-fun ExerciseList(lifts: List<Lift>, query: String, type: (String) -> Unit, group: String?, openGroup: (String) -> Unit,
-    chosen: List<String>?, favorite: (Lift) -> Unit, create: () -> Unit, modifier: Modifier = Modifier, pick: (Lift) -> Unit) {
-    val extra = lifts.map { it.category }.distinct().filter { it !in categories }.sorted()
-    val names = (if (lifts.any { it.favorite }) listOf("Favorites") else emptyList()) + categories + extra
-    val browsing = query.isBlank() && group == null
-    val shown = when {
-        query.isNotBlank() -> search(lifts, query)
-        group == "Favorites" -> lifts.filter { it.favorite }
-        else -> lifts.filter { it.category == group }
-    }
-    Column(modifier.padding(top = pagePad.top)) {
-        Entry(query, type, "Search exercises")
-        Spacer(Modifier.height(10.dp))
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
-            if (browsing) items(names) { name ->
-                Column {
-                    Row(Modifier.fillMaxWidth().clip(SmallShape).clickable { openGroup(name) }.padding(vertical = 16.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(width = 4.dp, height = 22.dp).background(groupColor(name), RoundedCornerShape(2.dp)))
-                        Text(name, Modifier.weight(1f).padding(start = 14.dp), color = Ink, fontSize = 17.sp)
-                        Icon24(Ico.Right, null, Muted, 20.dp)
-                    }
-                    Rule()
-                }
-            } else items(shown) { lift ->
-                Column {
-                    Row(Modifier.fillMaxWidth().clip(SmallShape).clickable { pick(lift) }.heightIn(min = 56.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (chosen != null) Tick(lift.name in chosen, Modifier.padding(end = 14.dp).size(24.dp))
-                        Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
-                            Text(lift.name, color = Ink, fontSize = 16.sp)
-                            if (query.isNotBlank() || group == "Favorites") Text(lift.category, color = Muted, fontSize = 13.sp)
-                        }
-                        IconBtn(if (lift.favorite) Ico.Star else Ico.StarOutline, if (lift.favorite) "Remove from favorites" else "Add to favorites",
-                            if (lift.favorite) Gold else Faint) { favorite(lift) }
-                    }
-                    Rule()
-                }
-            }
-            if (!browsing && shown.isEmpty()) item {
-                QuietButton(if (query.isBlank()) "Create an exercise" else "Create \"${query.trim()}\"", Modifier.padding(top = 16.dp), icon = Ico.Plus) { create() }
-            }
-        }
-    }
-}
 
 @Composable
 fun CreateExercisePanel(initial: String, startCategory: String, close: () -> Unit, save: (String, String) -> Unit) {

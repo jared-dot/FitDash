@@ -98,8 +98,8 @@ class CoachPromptTest {
             "RPE 8.5 of 10", "Workout note: Slept badly, left shoulder sore", "[note: paused on the chest]", "My note on this exercise: Elbows tucked", " lbs since 2026-12-14", "200x8 not done", "Workouts this week, from Monday: 2 of 4", "Recovery status worked out by the app",
             "Pace: behind", "Nights, by the day I woke up", "Steps on the days before today", "goalWeight: 165 lbs", "scaleWeight: 171.5 lbs on 2026-12-22", "latestWeighIns: 174.0 on 2026-11-24, 171.5 on 2026-12-22", "changeOver4Weeks: −2.5 lbs", "dexaAnchor (GROUND TRUTH): 24.1% body fat"))
             assertTrue("$part\nmissing from\n$sent", part in sent)
-        for (sent in listOf(week, copied)) assertTrue("WHAT I ATE ON THOSE DAYS\nTue Dec 22\n- Breakfast: Garlic Rice" in sent)
-        assertFalse("the day view leaves the foods of earlier days out", "WHAT I ATE ON THOSE DAYS" in day1 || "LAST 7 FULL DAYS" in day1)
+        for (sent in listOf(day1, week, copied)) assertTrue("WHAT I ATE ON THOSE DAYS\nTue Dec 22\n- Breakfast: Garlic Rice" in sent && "LAST 7 FULL DAYS OF FOOD" in sent)
+        assertTrue("the day view says what's only background", day1.indexOf("REMAINING TODAY") < day1.indexOf("BACKGROUND, TO JUDGE TODAY BY") && day1.indexOf("BACKGROUND, TO JUDGE TODAY BY") < day1.indexOf("WHAT I ATE ON THOSE DAYS"))
         val order = listOf("MY QUESTION", "WHAT I WANT BACK", "HOW TO READ THE DATA", "TODAY'S FOOD LOG", "LAST 7 FULL DAYS OF FOOD", "WHAT I ATE ON THOSE DAYS", "ACTIVITY, STEPS AND SLEEP", "WORKOUT WEEK AND RECOVERY", "BACKGROUND AND AVERAGES", "WORKOUTS IN DETAIL").map { copied.indexOf(it) }
         assertFalse(copied, -1 in order); assertEquals("in this order", order.sorted(), order)
         assertTrue("what to eat next" in copied && "Don't tell me to skip meals" in copied)
@@ -121,5 +121,57 @@ class CoachPromptTest {
         fun at(time: String) = LocalDateTime.parse("2026-12-21T$time").atZone(zone).toInstant().toEpochMilli()
         val sets = listOf(SetEntry(1, "2026-12-21", "Bench", "Chest", 145.0, 6, at = at("18:01")), SetEntry(2, "2026-12-21", "Bench", "Chest", 145.0, 6, at = at("19:02")), SetEntry(3, "2026-12-20", "Row", "Back", 100.0, 6))
         assertEquals(mapOf("2026-12-21" to 62), workoutMinutes(workoutParts(sets, emptyMap(), LocalDateTime.parse("2026-12-23T12:00").atZone(zone).toInstant(), zone)))
+    }
+
+    // Everything the trackers know
+    private fun drink(kind: String, value: Double, date: String = "$today", name: String = "") = Tracked(kind = kind, date = date, at = LocalDate.parse(date).atTime(8, 10).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(), value = value, name = name)
+    private val data = CoachData(sets = lifts, foods = listOf(rice.copy(nutrients = mapOf(Nutrient.FIBER to 1.0, Nutrient.SODIUM to 5.0).json()), wings), water = listOf(drink("water", 750.0), drink("water", 1500.0, "2026-12-22")), caffeine = listOf(drink("caffeine", 95.0, name = "Coffee")), goals = readGoals(null),
+        book = Book(listOf(Routine(1, "Push Pull")), listOf(RoutineDay(1, 1, "Push", 1), RoutineDay(2, 1, "Pull", 2)), listOf(RoutineExercise(1, 1, bench, "Chest", 1, sets = "145x6;145x6"), RoutineExercise(2, 2, "Pull Up", "Back", 1))),
+        programs = listOf(Program(1, "Winter Base", "2026-12-14", 6, true)), programDays = listOf(ProgramDay(1, 1, 2, 5, 1, phase = "Volume", target = "one more rep")),
+        cardio = listOf(PastActivity(date = "2026-12-20", name = "Running", minutes = 30, distance = 5000.0, pulse = 150)), measures = listOf(Tracked(kind = "measure:Waist", date = "2026-12-01", at = 0, value = 34.0, name = "Waist"), Tracked(kind = "measure:Waist", date = "2026-12-20", at = 0, value = 33.5, name = "Waist")),
+        daily = listOf(DailyMetric("$today", TrackKind.MOOD, 4.0, note = "slept\nfine"), DailyMetric("$today", CheckIn.SORENESS.key, 4.0)), meals = listOf(PlannedMeal(date = "$today", meal = Meal.Dinner, name = "Curry", kcal = 600.0, protein = 40.0, carbs = 60.0, fat = 20.0)))
+
+    @Test fun `drinks, nutrients, volume, the routine and how it feels are spelled out`() {
+        val text = contextText(data, today)
+        for (line in listOf("Water today: 750 of 2,000 ml", "Tue Dec 22 1,500 ml", "Caffeine today: Coffee 95 mg at 8:10 am, 95 mg of at most 400 mg", "- Fiber: today 1 g (listed by 1 of 2 foods)", "WORKING SETS PER MUSCLE, BY WEEK", "- Chest: 0, 0, 1, 2", "Target 10 to 20 a week",
+            "Program: Winter Base, week 2 of 6. Coming up: Fri Dec 25 Push Pull, Push (volume), target: one more rep", "Routine: Push Pull\n- Push: Flat Barbell Bench Press 145x6, 145x6\n- Pull: Pull Up", "- Sun Dec 20: Running, 30 min, 5 km, 6:00 /km, 150 bpm", "- Waist: 33.5 in on 2026-12-20, −0.5 in since 2026-12-01",
+            "Mood today: good. Note: slept fine", "Check-in today: soreness 4 of 5", "Planned for today and not eaten yet: Dinner: Curry, ")) assertTrue(line + "\nmissing from\n" + text, line in text)
+        assertEquals("nothing is made up for what isn't tracked", "", contextText(CoachData(), today))
+    }
+
+    @Test fun `all four analyses get everything, and each has a job of its own`() {
+        val body = BodyStats(listOf(BodyEntry("2026-11-24", 174.0, null, MANUAL), BodyEntry("2026-12-22", 171.5, null, SYNCED)), targets, today)
+        val me = Me(BodyProfile(1, 70.0, "Male", "2023-10-22", "Cut"), listOf(BodyScan(1, "2026-12-20", 172.0, 24.1, 131.0)))
+        val full = CoachLog(lived.foods, 1, lived.minutes, true, lived.earlier, lived.details, lived.exerciseNotes, "Mood over the last 7 days: 4 of 5 (3 days)", contextText(data, today))
+        for (mode in Mode.entries) {
+            val sent = summaryFor(mode, day, targets, lifts, today, 17 * 60, body, me, full)
+            for (part in listOf("dexaAnchor (GROUND TRUTH): 24.1% body fat", "currentPhase: cut", "goalWeight: 165 lbs", "changeOver4Weeks: −2.5 lbs", "dailyCalorieTarget: 1700", "Sleep last night: 6h 25m of 8h", "Steps today: 1,200 of 6,500", "Recovery status worked out by the app", "bestEstimated1RM", "strengthTier",
+                "WORKOUTS IN DETAIL", "RPE 8.5 of 10", "WORKING SETS PER MUSCLE, BY WEEK", "TODAY'S FOOD LOG", "weighed on a scale", "REMAINING TODAY", "WHAT I ATE ON THOSE DAYS", "LAST 7 FULL DAYS OF FOOD AND WEIGHT TREND", "Water today: 750", "Caffeine today: Coffee", "- Fiber:", "MY PROGRAM AND ROUTINE", "CARDIO I LOGGED", "MEASUREMENTS", "Mood today: good", "Mood over the last 7 days"))
+                assertTrue("$mode is missing $part in\n$sent", part in sent)
+            for (block in listOf("TODAY'S FOOD LOG", "WORKOUTS IN DETAIL", "WHAT I ATE ON THOSE DAYS", "DRINKS\n")) assertEquals("$mode says $block once", 1, Regex(Regex.escape(block)).findAll(sent).count())
+            val prompt = Coach.prompt(mode, sent)
+            assertEquals(mode.general, "\"status\"" in prompt); assertEquals(!mode.general, "\"verdict\"" in prompt); assertTrue("cooked weights unless a name says raw" in prompt); assertFalse("medication never goes along", "medication" in sent.lowercase())
+        }
+        assertTrue("my next workout as I'd log it" in Coach.prompt(Mode.Workout, "") && "Never suggest a calorie change here" in Coach.prompt(Mode.Workout, "")); assertTrue("They have to fit REMAINING TODAY together" in Coach.prompt(Mode.Food, "") && "calorie_call" in Coach.prompt(Mode.Food, ""))
+        assertEquals(4, Mode.entries.map { it.key }.distinct().size); assertTrue(usualQuestion(Mode.Workout).endsWith("?") && usualQuestion(Mode.Food).endsWith("?") && usualQuestion(Mode.Today).isEmpty())
+    }
+
+    @Test fun `a workout and a food answer are read with their verdict and what comes next`() {
+        val (status, text) = Coach.parse("""Sure! {"verdict": "Your bench is up 5 lbs in a cut.", "on_track": ["Bench 145x6"], "fixes": ["Lats at 3 sets, add 2 of pulldowns"], "next": ["Bench: 145 x 7, 3 sets, one more rep", "Row: 130 x 8, 3 sets", "c", "d", "e", "f", "g"]}""", null, Mode.Workout)
+        val seen = Insight(status, text, "$today", true)
+        assertEquals("", status); assertEquals("Your bench is up 5 lbs in a cut.", seen.head); assertEquals(listOf("Bench 145x6"), seen.good); assertEquals(1, seen.fixes.size); assertEquals("a whole workout fits", 6, seen.next.size); assertNull(seen.plain); assertNull(seen.call)
+        val call = CalorieCall("Hold", "", "On pace", ""); val food = Insight("", Coach.parse("""{"verdict": "Protein fits.", "on_track": [], "fixes": [], "next": ["Dinner: 150 g cooked chicken, about 250 kcal and 45 g protein"], "calorie_call": "The trend is right."}""", call, Mode.Food).second, "$today", true)
+        assertEquals("The trend is right.", food.call!!.why); assertEquals("Protein fits.", food.head); assertEquals(1, food.next.size)
+        assertThrows(java.io.IOException::class.java) { Coach.parse("""{"verdict": "x"}""", null, Mode.Week) }
+        assertEquals("the general ones stay as they were", "+ a\n! b", bullets(listOf("a"), listOf("b")))
+    }
+
+    @Test fun `with less room, each analysis keeps what it's about`() {
+        val many = lifts + (1..5).map { set("2026-12-0$it", bench, "Chest", 130.0 + it, 6, 10L + it) }
+        val full = CoachLog(lived.foods, 1, lived.minutes, true, lived.earlier, lived.details, lived.exerciseNotes, "", contextText(data, today))
+        fun short(mode: Mode) = shorter(summaryFor(mode, day, targets, many, today, 17 * 60, null, Me(), full), mode)
+        fun workouts(text: String) = text.substringAfter("WORKOUTS IN DETAIL").lines().count { Regex("""^\d{4}-\d\d-\d\d \(""") in it }
+        assertTrue("WHAT I ATE ON THOSE DAYS" in short(Mode.Food) && "WHAT I ATE ON THOSE DAYS" !in short(Mode.Workout)); assertTrue("MY PROGRAM AND ROUTINE" in short(Mode.Workout) && "MY PROGRAM AND ROUTINE" !in short(Mode.Food))
+        assertEquals(5, workouts(short(Mode.Workout))); assertEquals(2, workouts(short(Mode.Food))); for (mode in Mode.entries) assertTrue("$mode", "REMAINING TODAY" in short(mode) && "- Garlic Rice, 250 g" in short(mode))
     }
 }

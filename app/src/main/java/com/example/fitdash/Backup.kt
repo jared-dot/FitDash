@@ -6,11 +6,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private val skipped = setOf("rest_ends", "rest_paused", "rest_used", "coach_waiting", "coach_waiting_live", "coach_waiting_at", "coach_waiting_mode", "camera_asked", "notify_asked",
-    "update_checked_at", "update_found", "update_waiting", "update_later", "update_later_at")
+    "update_checked_at", "update_found", "update_waiting", "update_later", "update_later_at", "remind_last")
 
 /** Added in version 0.6 and later, so older backups don't have them. */
 private val newer = setOf("BodyScan", "BodyProfile", "ExerciseMapping", "ExerciseAlias", "MergeChoice", "FoodItem", "FoodLogEntry", "SavedRecipe", "RecipeIngredient",
-    "MealDraft", "WorkoutDetail", "PastActivity", "ImportedRecord", "ImportRun")
+    "MealDraft", "WorkoutDetail", "PastActivity", "ImportedRecord", "ImportRun", "Tracked", "DailyMetric", "Med", "Fast", "Program", "ProgramDay", "PlannedMeal", "ShoppingItem")
+// Progress photos stay on the phone they were taken on, so their list isn't part of a backup either, and restoring one leaves them alone
 private val everyTable = listOf("SetEntry", "Exercise", "Routine", "RoutineDay", "RoutineExercise", "BodyEntry") + newer
 
 /** Everything except your keys, any photos and the list of what this phone has written to Health Connect, as one JSON file. */
@@ -72,6 +73,10 @@ suspend fun restoreBackup(c: Context, text: String): String {
         is String -> edit.putString(k, v)
     }
     edit.apply()
+    // A backup from before meals could be changed has the usual four
+    if (!settings.has("meals")) prefs(c).edit().remove("meals").apply()
+    Meals.load(c)
+    Reminders.schedule(c)
     file.optJSONObject("portions")?.let { Portions.save(c, portionReferences(it)) }
     file.optJSONObject("look")?.let { lookStore(c).restore(it) }
     return "Restored $sets sets, your routines and your settings"

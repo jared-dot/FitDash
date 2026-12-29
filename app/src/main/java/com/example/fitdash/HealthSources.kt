@@ -22,14 +22,24 @@ import org.json.JSONObject
 enum class HealthKind(val label: String, val key: String) { STEPS("Steps", "source_steps"), SLEEP("Sleep", "source_sleep"), HEART("Heart Rate", "source_heart"), BODY("Weight & Body Fat", "source_body") }
 
 /** A day's sleep, counted on the day you woke up. `bed` and `wake` are its longest stretch, in minutes after midnight. */
-data class SleepNight(val minutes: Int, val bed: Int? = null, val wake: Int? = null)
+data class SleepNight(val minutes: Int, val bed: Int? = null, val wake: Int? = null,
+    /** Minutes in each stage, when the tracker tells them apart. */
+    val deep: Int? = null, val rem: Int? = null, val light: Int? = null, val awake: Int? = null)
+/** Readings only some watches and rings take: beats a minute, milliseconds (RMSSD), percent and breaths a minute. Null when nothing measured it. */
+data class Recovery(val resting: Int? = null, val hrv: Int? = null, val spo2: Double? = null, val breathing: Double? = null,
+    /** ml/kg/min, as estimated by the watch. */
+    val vo2: Double? = null) {
+    val empty get() = resting == null && hrv == null && spo2 == null && breathing == null && vo2 == null
+    /** These readings, with the gaps filled from `other`. */
+    fun or(other: Recovery) = Recovery(resting ?: other.resting, hrv ?: other.hrv, spo2 ?: other.spo2, breathing ?: other.breathing, vo2 ?: other.vo2)
+}
 /** Beats per minute. */
 data class HeartDay(val resting: Int? = null, val low: Int? = null, val high: Int? = null, val average: Int? = null)
 
 /** What one source has, by day. Weight is in pounds and body fat in percent, each day's latest reading. */
 data class SourceData(val steps: Map<LocalDate, Int> = emptyMap(), val sleep: Map<LocalDate, SleepNight> = emptyMap(), val heart: Map<LocalDate, HeartDay> = emptyMap(),
-    val weight: Map<LocalDate, Reading> = emptyMap(), val fat: Map<LocalDate, Reading> = emptyMap()) {
-    val empty get() = steps.isEmpty() && sleep.isEmpty() && heart.isEmpty() && weight.isEmpty() && fat.isEmpty()
+    val weight: Map<LocalDate, Reading> = emptyMap(), val fat: Map<LocalDate, Reading> = emptyMap(), val recovery: Map<LocalDate, Recovery> = emptyMap(), val activities: List<Activity> = emptyList()) {
+    val empty get() = steps.isEmpty() && sleep.isEmpty() && heart.isEmpty() && weight.isEmpty() && fat.isEmpty() && recovery.isEmpty() && activities.isEmpty()
 }
 
 /** Something to tell the person who connected it, already in plain words. */
@@ -53,7 +63,7 @@ interface HealthSourceProvider {
 object HealthConnectSource : HealthSourceProvider {
     override val id = "health_connect"
     override val name = "Health Connect"
-    override val kinds = setOf(HealthKind.STEPS, HealthKind.SLEEP, HealthKind.BODY)
+    override val kinds = HealthKind.entries.toSet()
     override suspend fun connected(c: Context) = Health.granted(c).isNotEmpty()
     override fun syncedAt(c: Context) = SyncLog.workedAt(c)
     override fun known(c: Context) = Health.local
@@ -95,10 +105,19 @@ fun <T> firstPerDay(inOrder: List<Map<LocalDate, T>>): Map<LocalDate, T> = inOrd
 /** Several sources as one, with every day counted once. */
 fun mergeSources(from: Map<String, SourceData>, order: (HealthKind) -> List<String>): SourceData {
     fun <T> pick(kind: HealthKind, has: (T) -> Boolean, days: (SourceData) -> Map<LocalDate, T>) = firstPerDay(order(kind).mapNotNull { from[it] }.map { s -> days(s).filterValues(has) })
+    // Reading by reading, because one watch measures what another doesn't
+    val recovery = mutableMapOf<LocalDate, Recovery>()
+    for (s in order(HealthKind.HEART).mapNotNull { from[it] }) for (day in s.recovery.keys + s.heart.keys) {
+        val here = (s.recovery[day] ?: Recovery()).or(Recovery(resting = s.heart[day]?.resting))
+        if (!here.empty) recovery[day] = recovery[day]?.or(here) ?: here
+    }
     return SourceData(pick(HealthKind.STEPS, { n: Int -> n > 0 }) { it.steps }, pick(HealthKind.SLEEP, { n: SleepNight -> n.minutes > 0 }) { it.sleep }, pick(HealthKind.HEART, { _: HeartDay -> true }) { it.heart },
         // Apart from each other, because a source often has one without the other
-        pick(HealthKind.BODY, { r: Reading -> r.value > 0 }) { it.weight }, pick(HealthKind.BODY, { r: Reading -> r.value > 0 }) { it.fat })
+        pick(HealthKind.BODY, { r: Reading -> r.value > 0 }) { it.weight }, pick(HealthKind.BODY, { r: Reading -> r.value > 0 }) { it.fat }, recovery, order(HealthKind.STEPS).mapNotNull { from[it] }.fold(emptyList()) { all, s -> all + s.activities.filter { a -> all.none { sameActivity(it, a) } } })
 }
+
+/** The same run from two sources: they start within ten minutes of each other. */
+fun sameActivity(a: Activity, b: Activity) = kotlin.math.abs(java.time.Duration.between(a.start, b.start).toMinutes()) <= 10
 
 /** The day with everything the direct sources add. `from` includes Health Connect's own. `until` is the minute a source's numbers run up to. */
 fun Day.withSources(from: Map<String, SourceData>, order: (HealthKind) -> List<String>, t: Targets, today: LocalDate, until: (String) -> Int): Day {
@@ -112,9 +131,30 @@ fun Day.withSources(from: Map<String, SourceData>, order: (HealthKind) -> List<S
     val day = copy(steps = steps(today), stepStreak = currentStreak(met), bestStepStreak = longestStreak(met), stepDays = last(8) { steps(it) },
         sleepMin = asleep(today), sleepStreak = currentStreak(last(30) { asleep(it) >= t.sleepMin }, todayOpen = asleep(today) == 0), sleepDays = last(7) { asleep(it) },
         beds = nights.mapNotNull { it.bed }, bed = averageClock(nights.mapNotNull { it.bed }, 12 * 60), wake = averageClock(nights.mapNotNull { it.wake }, 18 * 60),
-        heart = all.heart[today], restingAvg = (1L..7L).mapNotNull { all.heart[today.minusDays(it)]?.resting }.takeIf { it.isNotEmpty() }?.average()?.let { Math.round(it).toInt() })
+        heart = all.heart[today]).withRecovery(all, today)
     return if (giver == null) day else day.copy(stepsDirect = HealthSources.name(giver), stepsFrom = null, stepsAllowed = true, stepsFailed = false,
         stepSources = listOf(StepSource("${HealthSources.name(giver)}, direct", steps(today), until(giver))) + stepSources)
+}
+
+/** Today's night and readings, and the usual resting heart rate to hold them against. */
+fun Day.withRecovery(all: SourceData, today: LocalDate): Day = copy(night = all.sleep[today], recovery = all.recovery[today]?.takeUnless { it.empty },
+    restingAvg = (1L..7L).mapNotNull { all.recovery[today.minusDays(it)]?.resting }.takeIf { it.isNotEmpty() }?.average()?.let { Math.round(it).toInt() })
+
+/** Each reading there is, by name, for the Sleep card and the coach. Nothing is listed for what wasn't measured. */
+fun recoveryFacts(d: Day): List<Pair<String, String>> {
+    val r = d.recovery
+    val n = d.night
+    val stages = listOfNotNull(n?.deep?.let { "deep" to it }, n?.rem?.let { "REM" to it }, n?.light?.let { "light" to it }, n?.awake?.let { "awake" to it }).filter { it.second > 0 }
+    // Only with stages, because without them nobody knows how long you lay awake
+    val efficiency = n?.takeIf { it.minutes > 0 && it.awake != null && (it.deep != null || it.rem != null || it.light != null) }?.let { it.minutes * 100 / (it.minutes + it.awake!!) }
+    return listOfNotNull(
+        r?.resting?.let { "Resting heart rate" to "$it bpm" + (d.restingAvg?.let { a -> ", $a on average" } ?: "") },
+        r?.hrv?.let { "Heart rate variability" to "$it ms" },
+        r?.spo2?.let { "Blood oxygen" to "${fmt(Math.round(it * 10) / 10.0)}%" },
+        r?.breathing?.let { "Breathing rate" to "${fmt(Math.round(it * 10) / 10.0)} a minute" },
+        r?.vo2?.let { "VO2 max, estimated" to fmt(Math.round(it * 10) / 10.0) },
+        stages.takeIf { it.isNotEmpty() }?.let { s -> "Sleep stages" to s.joinToString { "${it.first} ${hm(it.second)}" } },
+        efficiency?.let { "Sleep efficiency" to "$it%" })
 }
 
 /** One weigh-in per day for the weight history. */
@@ -125,8 +165,15 @@ fun bodyDays(d: SourceData): List<BodyEntry> = (d.weight.keys + d.fat.keys).sort
 fun packSource(d: SourceData): String {
     fun <T> days(map: Map<LocalDate, T>, row: (T) -> List<Any?>) = JSONObject().apply { map.forEach { (day, v) -> put("$day", JSONArray(row(v).map { it ?: JSONObject.NULL })) } }
     fun readings(map: Map<LocalDate, Reading>) = days(map) { listOf(it.value, "${it.at}", it.app) }
-    return JSONObject().put("steps", days(d.steps) { listOf(it) }).put("sleep", days(d.sleep) { listOf(it.minutes, it.bed, it.wake) })
-        .put("heart", days(d.heart) { listOf(it.resting, it.low, it.high, it.average) }).put("weight", readings(d.weight)).put("fat", readings(d.fat)).toString()
+    return JSONObject().put("steps", days(d.steps) { listOf(it) }).put("sleep", days(d.sleep) { listOf(it.minutes, it.bed, it.wake, it.deep, it.rem, it.light, it.awake) })
+        .put("heart", days(d.heart) { listOf(it.resting, it.low, it.high, it.average) }).put("weight", readings(d.weight)).put("fat", readings(d.fat))
+        .put("recovery", days(d.recovery) { listOf(it.resting, it.hrv, it.spo2, it.breathing, it.vo2) })
+        .put("activities", JSONArray(d.activities.map { a -> JSONArray(listOf(a.name, "${a.start}", a.minutes, a.app, a.distance ?: JSONObject.NULL, a.kcal ?: JSONObject.NULL, a.climb ?: JSONObject.NULL, a.pulse ?: JSONObject.NULL)) })).toString()
+}
+
+private fun unpackActivity(a: JSONArray): Activity {
+    fun x(i: Int): Double? = if (a.isNull(i)) null else a.getDouble(i)
+    return Activity(a.getString(0), LocalDateTime.parse(a.getString(1)), a.getInt(2), a.getString(3), x(4), x(5), x(6), x(7)?.toInt())
 }
 
 fun unpackSource(text: String?): SourceData = runCatching {
@@ -134,5 +181,8 @@ fun unpackSource(text: String?): SourceData = runCatching {
     fun <T> days(key: String, read: (JSONArray) -> T): Map<LocalDate, T> = o.getJSONObject(key).let { all -> all.keys().asSequence().associate { LocalDate.parse(it) to read(all.getJSONArray(it)) } }
     fun JSONArray.n(i: Int): Int? = if (isNull(i)) null else getInt(i)
     fun readings(key: String) = days(key) { Reading(it.getDouble(0), LocalDateTime.parse(it.getString(1)), it.getString(2)) }
-    SourceData(days("steps") { it.getInt(0) }, days("sleep") { SleepNight(it.getInt(0), it.n(1), it.n(2)) }, days("heart") { HeartDay(it.n(0), it.n(1), it.n(2), it.n(3)) }, readings("weight"), readings("fat"))
+    SourceData(days("steps") { it.getInt(0) }, days("sleep") { SleepNight(it.getInt(0), it.n(1), it.n(2), it.n(3), it.n(4), it.n(5), it.n(6)) }, days("heart") { HeartDay(it.n(0), it.n(1), it.n(2), it.n(3)) }, readings("weight"), readings("fat"),
+        // Kept by an earlier version, there is none
+        if (o.has("recovery")) days("recovery") { Recovery(it.n(0), it.n(1), if (it.isNull(2)) null else it.getDouble(2), if (it.isNull(3)) null else it.getDouble(3), if (it.length() < 5 || it.isNull(4)) null else it.getDouble(4)) } else emptyMap(),
+        o.optJSONArray("activities")?.let { l -> (0 until l.length()).map { l.getJSONArray(it) }.map { unpackActivity(it) } }.orEmpty())
 }.getOrDefault(SourceData())

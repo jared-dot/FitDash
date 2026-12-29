@@ -24,7 +24,7 @@
 
 <img src="docs/looks.webp" width="100%" alt="The same dashboard changing from GTA 6 to Liquid Glass in light and dark, Swiss Editorial and Warm Paper">
 
-Start with the phone from a certain neon-soaked city. Switch to glass, print or paper whenever you feel like it. Three of the four come in light and dark, with six accent colors.
+Start with the phone from a certain neon-soaked city. Switch to glass, print or paper whenever you feel like it. Three of the four come in light and dark, and all of them wear any of eight palettes.
 
 ## Glass that behaves like glass
 
@@ -41,6 +41,8 @@ Tap a set, get your rest timer, move on. FitDash knows what you lifted last time
 <img src="docs/drag.webp" width="100%" alt="Holding an exercise turns the workout into a compact list, and one is dragged from the bottom to the top">
 
 Bench taken? Hold an exercise and drag it somewhere else, or swap it for another one without losing a set.
+
+Next time, FitDash suggests the weight. It counts your weekly sets for 18 muscles and shows them on a body you can tap, follows programs of several weeks, and tells you when more than one sign says it's time for a lighter one.
 
 ## Photo in. Macros out.
 
@@ -60,6 +62,10 @@ Snap the plate, scan the barcode or the Nutrition Facts label, search millions o
 
 Your watch, your scale and your other apps already share with Health Connect. FitDash picks it all up from there, and can send your meals and workouts back. Rather skip the middleman? Connect Google Health directly under Apps & Devices.
 
+## Your whole day, where you'd look for it
+
+Water and vitamins are next to your meals. Programs, volume and records are next to your workouts. Sleep, heart rate, blood pressure and how you feel have a tab of their own. And Home starts with today: the workout that's planned, a glass of water, how you are, all done with one tap.
+
 ## Off the app, still on it
 
 <img src="docs/timer.webp" width="100%" alt="The rest timer as a notification with buttons, next to a home screen with FitDash widgets">
@@ -74,7 +80,10 @@ The countdown stays in your notification shade with its own buttons. Glass widge
 
 **Training**
 - Workout log with routines, supersets, records, notes, estimated one-rep max, history and graphs
-- Hold to select, drag to reorder, replace or delete exercises, with a check mark on everything you finish
+- A rest timer that stays above the tabs, and ends with three buzzes and a chime you'll hear over your music
+- Hold to select, drag to reorder, replace, delete or link exercises as a superset, with a check mark on everything you finish
+- RPE or RIR, warm-up sets, rep ranges, and a suggestion for the next weight
+- Muscle map with weekly sets, training balance, load and recovery, programs with phases, plate calculator, cardio with pace and records
 - Strength level from six core lifts, with primary and secondary sets kept apart
 - Imports FitNotes CSV files and exports them again
 
@@ -88,15 +97,29 @@ The countdown stays in your notification shade with its own buttons. Glass widge
 - Counted the way you eat it: by the piece, slice, wing, scoop or cup, with 100 g and 1 g always there
 - Bones and leftovers weighed after the meal, without taking off what the estimate had left out already
 - AI work that goes on in the background, with a queue for each day
-- Quick Add, recipes, copied meals, pending meals, leftovers and bones
+- Quick Add, copied meals, pending meals, leftovers and bones
+- Meals with your own names and order. Move foods between them, and keep everything from one photo together
+- Recipes that scale, with steps, tags and import from a link. A weekly meal plan and its shopping list
+- 31 vitamins, minerals and other nutrients with goals and sources, and allergies and diets to look out for
 - Imports MyFitnessPal exports
 
-**Body and habits**
+**Body and health**
 - Apps & Devices: Health Connect by default, Google Health directly with your own free OAuth client, and Renpho scales through Health Connect. You pick which one comes first, and nothing is counted twice
 - Weight and body fat trends, DEXA scans, and a weekly check on whether your pace fits your goal
 - Steps judged by the hours you're really up, sleep debt, and a bedtime reminder
+- Water, fasting, mood, a daily check-in, caffeine, medication and supplements
+- Measurements, private progress photos, weight outlook, body fat goal, blood pressure and glucose
+- Sleep stages, heart rate variability, resting heart rate, blood oxygen and VO2 max, when your watch or ring shares them
+- Reports with CSV export, and your year in review
+
+**Your way**
+- Choose, order and fold the cards on your dashboard, or start from one of seven presets
+- One search for foods, exercises, records, pages and settings
+- Reminders that check first whether they're still needed
+- Widgets, a Quick Settings tile, app shortcuts, NFC tags, and a broadcast for Tasker that's off until you allow it
 
 **AI, if you want it**
+- Four analyses: your day, your week, your workouts and your food. Each one sees everything the others see
 - One setup for the coach, meals and food estimates: Gemini, OpenRouter, Groq or your own Ollama
 - No key? Every AI feature also works by copying a prompt and pasting the answer
 
@@ -104,6 +127,8 @@ The countdown stays in your notification shade with its own buttons. Glass widge
 - Everything is stored on your phone, and API keys are encrypted
 - Backup and restore in one file
 - Updates arrive inside the app
+
+More about it: [every feature](docs/FEATURES.md), [keys and connections](docs/SETUP.md), [your data and backups](docs/DATA.md)
 
 </details>
 

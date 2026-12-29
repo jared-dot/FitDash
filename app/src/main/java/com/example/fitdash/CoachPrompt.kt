@@ -20,7 +20,11 @@ const val BUDGET_RULE = "Respect the user's remaining calorie budget and already
  */
 class CoachLog(
     val foods: List<FoodLogEntry> = emptyList(), val pending: Int = 0, val minutes: Map<String, Int> = emptyMap(), val cardio: Boolean = false,
-    val earlier: List<FoodLogEntry> = emptyList(), val details: Map<String, WorkoutDetail> = emptyMap(), val exerciseNotes: Map<String, String> = emptyMap()
+    val earlier: List<FoodLogEntry> = emptyList(), val details: Map<String, WorkoutDetail> = emptyMap(), val exerciseNotes: Map<String, String> = emptyMap(),
+    /** What the trackers know, ready to go along. Empty when none of them is used. */
+    val tracked: String = "",
+    /** Drinks, nutrients, volume by week, the routine and the rest of it, from contextText. */
+    val more: String = ""
 )
 
 /** Every food by day, chosen the way the day's totals are: from the food diary where it has something, and otherwise from what other apps shared. */
@@ -54,10 +58,13 @@ fun foodLine(e: FoodLogEntry): String {
     return "- ${e.name}" + (if (e.brand.isBlank() || e.name.contains(e.brand, ignoreCase = true)) "" else " (${e.brand})") + ", $size: ${e.macros.exact()}" + if (from.isEmpty()) "" else " [${from.joinToString(", ")}]"
 }
 
+/** How the grams in the food log are meant. */
+const val GRAMS_RULE = "Grams in the food log are what was on the plate, so they're cooked weights unless a name says raw or dry. When you suggest an amount, give it cooked too and say so."
+
 fun foodLogText(log: CoachLog, d: Day, t: Targets): String = buildString {
     appendLine("TODAY'S FOOD LOG")
     if (log.foods.isEmpty()) appendLine(if (d.kcal > 0) "The foods were logged in another app, so only today's totals are known." else "Nothing logged yet today.")
-    for (meal in Meal.entries) {
+    for (meal in Meals.and(log.foods.map { it.meal })) {
         val eaten = log.foods.filter { it.meal == meal }
         if (eaten.isEmpty()) continue
         appendLine("$meal (${eaten.map { it.macros }.total().exact()})")
@@ -88,15 +95,15 @@ fun earlierFoodsText(foods: List<FoodLogEntry>, today: LocalDate): String = buil
     append(EARLIER_FOODS)
     foods.filter { it.date < "$today" }.groupBy { it.date }.toList().sortedByDescending { it.first }.forEach { (date, day) ->
         append("\n${LocalDate.parse(date).format(weekday)}")
-        for (meal in Meal.entries) {
+        for (meal in Meals.and(day.map { it.meal })) {
             val eaten = day.filter { it.meal == meal }
             if (eaten.isNotEmpty()) append("\n- $meal: " + eaten.joinToString("; ") { e -> "${e.name}, ${amountOf(e)} (${e.macros.exact()})" })
         }
     }
 }
 
-private const val EARLIER_FOODS = "WHAT I ATE ON THOSE DAYS"
-private const val WORKOUTS = "WORKOUTS IN DETAIL"
+const val EARLIER_FOODS = "WHAT I ATE ON THOSE DAYS"
+const val WORKOUTS = "WORKOUTS IN DETAIL"
 
 /** The seven full days before today, and where the weight is heading. Without `body`, weight stays out of it. */
 fun weekByDayText(d: Day, t: Targets, body: BodyStats?, today: LocalDate): String = buildString {
@@ -129,8 +136,10 @@ fun movementText(d: Day, t: Targets, today: LocalDate, now: Int?, log: CoachLog)
     d.stepDays.dropLast(1).takeLast(7).let { l -> if (l.any { it > 0 }) appendLine("Steps on the days before today: " + l.mapIndexed { i, n -> "${today.minusDays((l.size - i).toLong()).format(weekday)} ${if (n > 0) "%,d".format(n) else "no data"}" }.joinToString(", ")) }
     append("Sleep last night: " + if (d.sleepMin > 0) "${hm(d.sleepMin)} of ${hm(t.sleepMin)}" + (d.sleepScore?.let { ", score $it" } ?: "") else "no data")
     append(". Sleep goal streak: ${days(d.sleepStreak)}. Average of the last 7 nights: ${d.avgSleep?.let { hm(it) } ?: "no data"}.")
-    d.heart?.resting?.let { append("\nResting heart rate today: $it bpm" + (d.restingAvg?.let { a -> ", $a on average over the last week" } ?: "") + ".") }
+    recoveryFacts(d).takeIf { it.isNotEmpty() }?.let { facts -> append("\nRecovery readings today: " + facts.joinToString("; ") { "${it.first.lowercase()} ${it.second}" } + ".") }
     d.sleepDays.takeLast(7).let { l -> if (l.any { it > 0 }) append("\nNights, by the day I woke up: " + l.mapIndexed { i, n -> "${today.minusDays((l.lastIndex - i).toLong()).format(weekday)} ${if (n > 0) hm(n) else "no data"}" }.joinToString(", ")) }
+    if (log.tracked.isNotEmpty()) append("\n\nWHAT I TRACK MYSELF\n" + log.tracked)
+    if (log.more.isNotEmpty()) append("\n\n" + log.more)
 }
 
 private fun daysAgo(date: LocalDate, today: LocalDate) = when (val n = daysBetween(date, today)) { 0 -> "today"; 1 -> "yesterday"; else -> "$n days ago" }
@@ -184,11 +193,28 @@ fun workoutsText(all: List<SetEntry>, today: LocalDate, log: CoachLog, count: In
     }.ifEmpty { "none" }
 }
 
-/** For an AI that takes less text at once: without the foods of earlier days, and only the two latest workouts. Today stays complete. */
-fun shorter(summary: String): String = summary.split("\n\n").filterNot { it.startsWith(EARLIER_FOODS) }.joinToString("\n\n") { block ->
-    if (!block.startsWith(WORKOUTS)) block
-    else { var seen = 0; block.lines().takeWhile { line -> if (Regex("""^\d{4}-\d\d-\d\d \(""") in line) seen++; seen <= 2 }.joinToString("\n") }
-}
-
 /** How long each day's strength workout took, from its first set to its last. Days without times are left out. */
 fun workoutMinutes(parts: List<WorkoutPart>): Map<String, Int> = parts.groupBy { it.date }.mapValues { (_, p) -> p.sumOf { java.time.Duration.between(it.start, it.end).toMinutes().toInt() } }.filterValues { it >= 2 }
+
+/**
+ * The trackers in a few lines for the coach: check-ins, mood, water, caffeine, nutrients that keep coming up short, how each muscle was trained and what the
+ * app itself makes of the load. Only numbers that are really stored, and nothing for what isn't tracked. Medication stays out of it.
+ */
+fun trackedText(sets: List<SetEntry>, daily: List<DailyMetric>, water: List<Tracked>, waterGoal: Double, caffeine: List<Tracked>, foods: List<FoodLogEntry>, goals: Map<Nutrient, NutrientGoal>, rules: VolumeRules, t: Targets, today: LocalDate): String {
+    val week = daily.filter { it.date > "${today.minusDays(7)}" && it.date <= "$today" }
+    fun average(kind: String) = week.filter { it.kind == kind }.map { it.value }.takeIf { it.isNotEmpty() }?.let { "${fmt(tenth(it.average()))} of 5 (${it.size} days)" }
+    val answers = CheckIn.entries.mapNotNull { q -> average(q.key)?.let { "${q.label.lowercase()} $it" } }
+    fun perDay(l: List<Tracked>) = l.filter { it.date > "${today.minusDays(7)}" && it.date <= "$today" }.groupBy { it.date }.mapValues { (_, x) -> x.sumOf { it.value } }.values
+    val volume = muscleVolume(sets, today.minusDays(6), today, rules).filterValues { it > 0 }
+    val quiet = neglected(sets, today, rules)
+    val signs = deloadAdvice(sets, today, daily.filter { it.kind == TrackKind.SLEEP }.takeLast(7).map { it.value.toInt() }, t.sleepMin).signs
+    fun trend(kind: String, name: String, unit: String) = baseline(daily.filter { it.kind == kind }.map { Point(LocalDate.parse(it.date), it.value) }, today)?.let { b -> "$name this week ${fmt(tenth(b.week))} $unit" + (b.usual?.let { ", usually ${fmt(tenth(it))}" } ?: "") }
+    val low = lowPatterns(foods.groupBy { it.date }, goals)
+    return listOfNotNull(
+        average(TrackKind.MOOD)?.let { "Mood over the last 7 days: $it" }, answers.takeIf { it.isNotEmpty() }?.let { "Check-ins over the last 7 days, 5 is most: ${it.joinToString(", ")}" },
+        perDay(water).takeIf { it.isNotEmpty() }?.let { "Water: %,.0f ml on an average day with some logged, target %,.0f ml".format(it.average(), waterGoal) }, perDay(caffeine).takeIf { it.isNotEmpty() }?.let { "Caffeine: %.0f mg on an average day with some logged".format(it.average()) },
+        listOfNotNull(trend(TrackKind.HRV, "HRV", "ms"), trend(TrackKind.RESTING, "resting heart rate", "bpm")).takeIf { it.isNotEmpty() }?.let { "Recovery trend: ${it.joinToString("; ")}" },
+        volume.takeIf { it.isNotEmpty() }?.let { v -> "Working sets per muscle over the last 7 days (helping muscles count ${fmt(rules.half)}, target ${rules.low} to ${rules.high}): " + v.toList().sortedByDescending { it.second }.joinToString(", ") { "${it.first.label} ${fmt(tenth(it.second))}" } },
+        quiet.takeIf { it.isNotEmpty() }?.let { "Muscles with little work in two weeks: ${it.joinToString { m -> m.label }}" }, signs.takeIf { it.isNotEmpty() }?.let { "Signs of tiredness the app sees: ${it.joinToString("; ")}" },
+        low.takeIf { it.isNotEmpty() }?.let { l -> "Nutrients often under my goal in the foods that list them (a pattern in the diary, not a diagnosis): ${l.take(5).joinToString { "${it.first.label} on ${it.second.first} of ${it.second.second} days" }}" }).joinToString("\n")
+}

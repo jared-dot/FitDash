@@ -9,7 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -120,6 +120,43 @@ class WorkoutEditTest {
         assertTrue(speed(890f) > 0); assertTrue(speed(930f) > speed(890f)); assertEquals(800f, speed(1200f), 0f)
     }
 
+    // The session
+
+    private fun done(name: String, category: String, vararg reps: Int, weight: Double = 115.0, date: String = "2026-01-05") = reps.map { SetEntry(date = date, exercise = name, category = category, weight = weight, reps = it, done = true) }
+
+    @Test fun `the line under an exercise says what was last and what's next`() {
+        assertEquals(StepUp("115 × 10, 9, 10", "115 × 10–12"), stepUp(done("Lat Pulldown", "Back", 10, 9, 10), 8, 12, 5.0))
+        assertEquals("at the top of the range the weight goes up", StepUp("115 × 12, 12", "120 × 8–12"), stepUp(done("Lat Pulldown", "Back", 12, 12), 8, 12, 5.0))
+        assertEquals("one short of it, there's a single number", "115 × 12", stepUp(done("Lat Pulldown", "Back", 12, 11), 8, 12, 5.0)!!.target)
+        assertEquals("135 × 5, 115 × 8, 8", setsText(done("Bench", "Chest", 5, weight = 135.0) + done("Bench", "Chest", 8, 8))); assertEquals("without weight, only the reps", "12, 10", setsText(done("Pull Up", "Back", 12, 10, weight = 0.0)))
+        assertNull(stepUp(emptyList(), 8, 12, 5.0)); assertNull("warm-ups aren't a last time", stepUp(done("Row", "Back", 10).map { it.copy(warmup = true) }, 8, 12, 5.0))
+    }
+
+    private val book = Book(listOf(Routine(1, "Upper Lower")), listOf(RoutineDay(1, 1, "Upper", 1), RoutineDay(2, 1, "Lower", 2), RoutineDay(3, 1, "Arms", 3), RoutineDay(4, 1, "Empty", 4)),
+        listOf(RoutineExercise(1, 1, "Flat Barbell Bench Press", "Chest", 1, sets = "100x8;100x8"), RoutineExercise(2, 1, "Barbell Row", "Back", 2), RoutineExercise(3, 2, "Barbell Squat", "Legs", 1), RoutineExercise(4, 2, "Leg Curl", "Legs", 2, superset = 1), RoutineExercise(5, 2, "Leg Extension", "Legs", 3, superset = 1), RoutineExercise(6, 3, "Barbell Curl", "Biceps", 1)))
+
+    @Test fun `a workout is named after the routine's day it comes from, or its muscles`() {
+        assertEquals("Upper", book.dayOf(listOf("barbell row", "Flat Barbell Bench Press"))?.name); assertEquals("two of three is still the same day", "Lower", book.dayOf(listOf("Barbell Squat", "Leg Curl"))?.name)
+        assertNull("half isn't", book.dayOf(listOf("Flat Barbell Bench Press"))); assertNull(book.dayOf(emptyList()))
+        assertEquals("Chest and Triceps", groupName(done("Bench", "Chest", 8, 8, 8) + done("Pushdown", "Triceps", 10, 10))); assertEquals("Legs", groupName(done("Squat", "Legs", 5))); assertEquals("Workout", groupName(emptyList()))
+        assertEquals("Back, Chest and More", groupName(done("Row", "Back", 8, 8, 8) + done("Bench", "Chest", 8, 8) + done("Curl", "Biceps", 8)))
+    }
+
+    @Test fun `the day that's been waiting the longest comes next`() {
+        assertEquals("nothing done yet: in the routine's order, without the empty day", listOf("Upper", "Lower", "Arms"), book.upNext(emptyList()).map { it.name })
+        val past = done("Flat Barbell Bench Press", "Chest", 8, date = "2026-01-05") + done("Barbell Row", "Back", 8, date = "2026-01-05") + listOf("Barbell Squat", "Leg Curl", "Leg Extension").flatMap { done(it, "Legs", 8, date = "2026-01-03") }
+        assertEquals(listOf("Arms", "Lower", "Upper"), book.upNext(past).map { it.name }); assertTrue(Book(emptyList(), emptyList(), emptyList()).upNext(past).isEmpty())
+    }
+
+    @Test fun `a routine's day knows its muscles, sets and about how long it takes`() {
+        val upper = dayShape(book.plansOf(book.days[0]), done("Barbell Row", "Back", 8, 8, 8, 8)) { 90 }
+        assertEquals("two that are set and four from last time", 6, upper.sets); assertEquals("2 exercises, 6 sets", upper.text); assertEquals(2.0, upper.muscles.getValue(Muscle.CHEST), 0.0); assertTrue(Muscle.QUADS !in upper.muscles)
+        // 2 × 90 to get going, and 6 sets of 40 seconds with 90 seconds of rest
+        assertEquals(20, upper.minutes)
+        val lower = book.plansOf(book.days[1]); assertTrue("a superset saves its rests", dayShape(lower, emptyList()) { 90 }.minutes < dayShape(lower.map { it.copy(superset = 0) }, emptyList()) { 90 }.minutes)
+        assertEquals(DayShape(emptyMap(), 0, 0, 0), dayShape(emptyList(), emptyList()) { 90 }); assertEquals("half a set for a muscle that helps", 1.0, dayMuscles(done("Flat Barbell Bench Press", "Chest", 8, 8)).getValue(Muscle.TRICEPS), 0.0)
+    }
+
     // Replace
 
     @Test fun `replacing an exercise keeps its place, superset and sets`() {
@@ -177,10 +214,10 @@ class WorkoutEditTest {
         for (t in listOf(AppTemplate.WARM_PAPER, AppTemplate.SWISS, AppTemplate.LIQUID_GLASS, AppTemplate.GTA6)) {
             runBlocking { store.setTemplate(t) }
             compose.waitUntil(10_000) { Look.now.template == t }
-            compose.onNodeWithText("Workout log empty").assertExists()
+            compose.onNodeWithText("Nothing logged yet").assertExists()
             compose.runOnIdle { Again.taps++ }
             compose.waitForIdle()
-            compose.onNodeWithText("Search exercises").assertExists()
+            compose.onNodeWithContentDescription("Search exercises").assertExists()
             compose.onNodeWithContentDescription("Back").performClick()
         }
     }
@@ -229,5 +266,5 @@ class WorkoutEditTest {
 private fun LogFixture(dao: SetDao) {
     val flow = androidx.compose.runtime.remember { dao.all() }
     val sets by flow.collectAsState(emptyList())
-    LogScreen(dao, sets, Targets(170.0, 4, 6500, 480, 1700, 160, 127, 60, 5.0, 90), Movements()) {}
+    LogScreen(dao, sets, Targets(170.0, 4, 6500, 480, 1700, 160, 127, 60, 5.0, 90), Movements(), testWorld(androidx.compose.ui.platform.LocalContext.current)) {}
 }

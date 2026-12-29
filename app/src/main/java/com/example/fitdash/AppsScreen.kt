@@ -20,8 +20,14 @@ import java.time.LocalDate
 import kotlinx.coroutines.delay
 
 private const val RENPHO = "com.renpho.health"
-/** Apps that could get a connection of their own one day. */
-private val planned = listOf("Strava", "Withings", "Polar Flow", "Garmin Connect", "Samsung Health")
+/** Apps without a connection of their own, and what does work with each of them today. */
+private val others = listOf(
+    "Fitbit" to "Its data comes through Google Health, above, or through Health Connect.",
+    "Samsung Health" to "In its settings, open Health Connect and allow sharing. Then FitDash reads it from there.",
+    "Oura" to "If its app offers Health Connect in its settings, turn that on.", "Withings" to "If its app offers Health Connect in its settings, turn that on.", "Polar Flow" to "If its app offers Health Connect in its settings, turn that on.",
+    "Garmin Connect" to "If its app offers Health Connect in its settings, turn that on. Garmin's own interface is only open to approved companies.", "COROS" to "If its app offers Health Connect in its settings, turn that on. COROS gives access to its own interface only on application.",
+    "Strava" to "If its app offers Health Connect in its settings, turn that on. A direct connection needs a secret that an app without a server can't keep safe.",
+    "Mealie" to "There's no direct connection. In the Food Diary, import the recipe from its original web page under Recipes, From a Link.", "Tandoor" to "There's no direct connection. In the Food Diary, import the recipe from its original web page under Recipes, From a Link.")
 
 /** One app in the list, in the same card as everything else in the chosen look. */
 @Composable
@@ -55,7 +61,7 @@ fun AppsAndDevices(granted: Set<String>?, resumes: Int, changed: () -> Unit, ope
     if (all || localOn) AppCard("Health Connect", Teal, "Steps, sleep, food, weight and body fat from the apps on this phone",
         when { !available -> "Unavailable"; granted == null -> "Checking…"; !localOn -> "Not connected"; missing.isEmpty() -> "Connected"; else -> "Connected, but not to ${missing.joinToString(" or ")}" },
         if (localOn && missing.isEmpty()) Green else if (granted == null) Muted else Orange) { open(SettingsPage.HEALTH) }
-    if (all || googleOn) AppCard("Google Health", Blue, "Steps, sleep, heart rate, weight and body fat straight from your Google account",
+    if (all || googleOn) AppCard("Google Health", Blue, "Steps, sleep, activities, heart and recovery readings, weight and body fat straight from your Google account",
         when { GoogleHealth.running -> "Syncing…"; googleOn && googleError != null -> "Connected, with a problem"; googleOn -> "Connected"; googleError != null -> "Needs a new sign-in"; else -> "Not connected" },
         if (googleOn && googleError == null) Green else if (googleError != null) Orange else Muted) { open(SettingsPage.GOOGLE) }
     if (all || renpho != null) AppCard("Renpho Health", Violet, "Weight and body fat from your scale, through Health Connect",
@@ -67,9 +73,11 @@ fun AppsAndDevices(granted: Set<String>?, resumes: Int, changed: () -> Unit, ope
         SourceOrder(changed)
     }
     if (all) {
-        GroupTitle("Coming Soon")
-        Rows(*planned.map<String, (@Composable () -> Unit)?> { name -> { SettingRow(name, "Planned", color = Faint) } }.toTypedArray())
-        Text("If one of these shares with Health Connect, its data is already here.", Modifier.padding(horizontal = 4.dp), color = Muted, fontSize = 13.sp)
+        GroupTitle("Other Apps")
+        var about by remember { mutableStateOf<Pair<String, String>?>(null) }
+        Rows(*others.map { o -> @Composable { SettingRow(o.first, "How", color = Faint) { about = o } } }.toTypedArray())
+        Text("FitDash doesn't connect to these directly. Most of them can share through Health Connect, and then their data is already here.", Modifier.padding(horizontal = 4.dp), color = Muted, fontSize = 13.sp)
+        about?.let { (name, text) -> Panel(name, { about = null }) { Text(text, color = Ink, fontSize = 15.sp, lineHeight = 22.sp) } }
     }
 }
 
@@ -85,7 +93,7 @@ private fun SourceOrder(changed: () -> Unit) = Group {
             Segments(from.map { it.name }, from.indexOfFirst { it.id == first }.coerceAtLeast(0), compact = true) { first = from[it].id; HealthSources.choose(context, kind, first); changed() }
         }
     }
-    Text("Each day counts from one source only, so nothing is added up twice. The other one fills days the first has nothing for. Heart rate comes from Google Health, and food from your diary and Health Connect.",
+    Text("Each day counts from one source only, so nothing is added up twice. The other one fills days the first has nothing for. Food comes from your diary and Health Connect.",
         color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
 }
 

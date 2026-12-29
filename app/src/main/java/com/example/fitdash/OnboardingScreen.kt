@@ -63,7 +63,7 @@ fun OnboardingScreen(dao: SetDao, profile: BodyProfile, lastWeight: Double?, t: 
                 when (at) {
                     SetupStep.PROFILE -> ProfileStep(dao, profile, lastWeight, t, changed)
                     SetupStep.LOOK -> LookStep()
-                    SetupStep.HEALTH -> HealthStep(granted, Health.available(context)) { connect.launch(Health.permissions(context) + HealthSync.permissions.values) }
+                    SetupStep.HEALTH -> HealthStep(granted, Health.available(context)) { connect.launch(Health.permissions(context) + Health.recoveryPermissions + HealthSync.permissions.values) }
                     SetupStep.WEARABLE -> WearableStep(connected, cardio) { cardio = it; prefs(context).edit().putBoolean("cardio", it).apply(); changed() }
                     SetupStep.EXTRAS -> CameraStep(changed)
                     SetupStep.SUMMARY -> SummaryStep(t, connected, resumes)
@@ -302,4 +302,5 @@ private fun SummaryStep(t: Targets, connected: Boolean, resumes: Int) {
         Fact("AI", ai?.preset?.short ?: "Copy & Paste", if (ai != null) Green else Ink)
     }
     if (!connected) Text("Steps and sleep show sample numbers until you connect Health Connect in Settings.", color = Muted, fontSize = 13.sp)
+    CreditsNote()
 }

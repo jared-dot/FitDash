@@ -1,27 +1,24 @@
 package com.example.fitdash
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /** All routines with their days and exercises. */
@@ -58,10 +55,16 @@ fun Modifier.bracket(group: Int, first: Boolean, last: Boolean): Modifier = if (
 fun edges(groups: List<Int>, i: Int): Pair<Boolean, Boolean> =
     (groups.getOrNull(i - 1) != groups[i]) to (groups.getOrNull(i + 1) != groups[i])
 
+fun slotsOf(plans: List<RoutineExercise>) = plans.map { Slot("${it.id}", it.superset) }
+
+/** Writes a slot order back onto the routine rows. */
+fun arranged(plans: List<RoutineExercise>, slots: List<Slot>): List<RoutineExercise> = slots.mapIndexedNotNull { i, slot ->
+    plans.firstOrNull { "${it.id}" == slot.key }?.copy(position = i + 1, superset = slot.superset)
+}
+
 private sealed interface Task {
-    data object NewRoutine : Task
-    data object RenameRoutine : Task
-    data object DeleteRoutine : Task
+    data object Rename : Task
+    data object Delete : Task
     data class RenameDay(val day: RoutineDay) : Task
     data class DeleteDay(val day: RoutineDay) : Task
     data class Options(val plan: RoutineExercise) : Task
@@ -69,133 +72,159 @@ private sealed interface Task {
     data class Link(val plan: RoutineExercise) : Task
     data class Move(val plan: RoutineExercise) : Task
     data class Details(val plan: RoutineExercise) : Task
-    data object NewExercise : Task
-    data object DiscardPicks : Task
+    data object Discard : Task
 }
 
-/** FitNotes' exercise screen: "All Exercises" or one of your routines, switched from the title. */
+/** What a day of a routine is for: sets for each muscle, with half of one for a muscle that helps, and about how long it takes. */
+data class DayShape(val muscles: Map<Muscle, Double>, val exercises: Int, val sets: Int, val minutes: Int) {
+    val text get() = "${if (exercises == 1) "1 exercise" else "$exercises exercises"}, ${if (sets == 1) "1 set" else "$sets sets"}"
+}
+
+/**
+ * `rest` is how many seconds an exercise rests for. An exercise that copies its sets counts as many as last time, or three if there was none. Every set takes about 40 seconds,
+ * getting to the next exercise about a minute and a half, and a superset only rests once a round.
+ */
+fun dayShape(plans: List<RoutineExercise>, all: List<SetEntry>, rest: (String) -> Int): DayShape {
+    val sets = plans.map { p -> p to (parseSets(p.sets).size.takeIf { it > 0 } ?: previousSets(all, p.exercise, "9999").count { !it.warmup }.takeIf { it > 0 } ?: 3) }
+    val muscles = HashMap<Muscle, Double>()
+    var seconds = 0
+    sets.forEachIndexed { i, (p, n) ->
+        musclesOf(p.exercise, p.category).let { w -> w.primary.forEach { muscles.merge(it, n.toDouble(), Double::plus) }; w.secondary.forEach { muscles.merge(it, n / 2.0, Double::plus) } }
+        val more = p.superset != 0 && sets.getOrNull(i + 1)?.first?.superset == p.superset
+        seconds += 90 + n * (40 + if (more) 0 else rest(p.exercise))
+    }
+    return DayShape(muscles, plans.size, sets.sumOf { it.second }, if (plans.isEmpty()) 0 else (seconds / 300.0).let { kotlin.math.ceil(it).toInt() * 5 })
+}
+
+/** The shape of every day in the book, with the rest times that are set. */
 @Composable
-fun ExerciseHub(dao: SetDao, lifts: List<Lift>, saved: List<Exercise>, all: List<SetEntry>, book: Book, date: String, t: Targets, movements: Movements,
-    back: () -> Unit, open: (String) -> Unit, logged: () -> Unit) {
-    val context = LocalContext.current
+fun rememberShapes(book: Book, w: World): Map<Long, DayShape> {
+    val saved by remember { w.dao.exercises() }.collectAsState(emptyList())
+    return remember(book, w.sets, saved, w.t.restSec) { val own = saved.associate { it.name to it.rest }; book.days.associate { d -> d.id to dayShape(book.plansOf(d), w.sets) { own[it] ?: w.t.restSec } } }
+}
+
+/** The routine's day this workout is, if most of it matches: at least six in ten of all the exercises in either are in both. */
+fun Book.dayOf(exercises: Collection<String>): RoutineDay? {
+    val mine = exercises.map { it.lowercase() }.toSet()
+    if (mine.isEmpty()) return null
+    return days.map { d -> d to plansOf(d).map { it.exercise.lowercase() }.toSet() }.filter { it.second.isNotEmpty() }.map { (d, its) -> d to (mine intersect its).size / (mine union its).size.toDouble() }.filter { it.second >= 0.6 }.maxByOrNull { it.second }?.first
+}
+
+/** The days to train next: the one that's been waiting the longest comes first, and one that was never done before all of them. Only from the routine used last. */
+fun Book.upNext(sets: List<SetEntry>): List<RoutineDay> {
+    val done = sets.filter { it.done }.groupBy { it.date }.toList().sortedByDescending { it.first }.take(40).mapNotNull { (date, l) -> dayOf(l.map { it.exercise }.distinct())?.let { it to date } }
+    val mine = done.firstOrNull()?.first?.routineId ?: routines.firstOrNull { r -> daysOf(r).any { plansOf(it).isNotEmpty() } }?.id ?: return emptyList()
+    val last = done.groupBy { it.first.id }.mapValues { (_, l) -> l.first().second }
+    return days.filter { it.routineId == mine && plansOf(it).isNotEmpty() }.sortedWith(compareBy({ last[it.id].orEmpty() }, { it.position }))
+}
+
+/** One day of a routine: the muscles it's for, how much it is, and a way to start it. */
+@Composable
+fun DayRow(name: String, shape: DayShape, note: String? = null, open: (() -> Unit)? = null, start: (() -> Unit)?) = Row(Modifier.fillMaxWidth().then(if (open != null) Modifier.clickable(onClickLabel = "Edit $name", onClick = open) else Modifier).padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    MiniBody(workColors(shape.muscles), 64.dp)
+    Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(name, color = Ink, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(if (shape.exercises == 0) "No exercises yet" else shape.text, color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
+        if (shape.exercises > 0) Text(note ?: "About ${duration(shape.minutes)}", color = Muted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    if (shape.exercises > 0 && start != null) QuietButton("Start", onClick = start)
+}
+
+/** One routine with its days and exercises, all of it to change right where it is. `log` puts exercises into today's workout. */
+@Composable
+fun RoutineScreen(w: World, book: Book, routine: Routine, log: (List<RoutineExercise>) -> Unit, back: () -> Unit) {
+    val dao = w.dao
     val scope = rememberCoroutineScope()
-    val p = prefs(context)
-    var routineId by rememberSaveable { mutableLongStateOf(p.getLong("routine", 0L)) }
-    var editing by rememberSaveable { mutableStateOf(false) }
+    val saved by remember { dao.exercises() }.collectAsState(emptyList())
+    val lifts = remember(w.sets, saved) { library(w.sets, saved) }
+    val shapes = rememberShapes(book, w)
     var addingTo by rememberSaveable { mutableStateOf<Long?>(null) }
-    var titleMenu by remember { mutableStateOf(false) }
+    var chosen by rememberSaveable { mutableStateOf(listOf<String>()) }
     var menu by remember { mutableStateOf(false) }
     var task by remember { mutableStateOf<Task?>(null) }
-    var query by rememberSaveable { mutableStateOf("") }
-    var group by rememberSaveable { mutableStateOf<String?>(null) }
-    var chosen by rememberSaveable { mutableStateOf(listOf<String>()) }
-    val routine = book.routines.firstOrNull { it.id == routineId }
     val adding = book.days.firstOrNull { it.id == addingTo }
-
-    fun select(id: Long) { routineId = id; editing = false; query = ""; group = null; p.edit().putLong("routine", id).apply() }
-    fun favorite(lift: Lift) = scope.launch {
-        val now = saved.firstOrNull { it.name == lift.name } ?: Exercise(lift.name, lift.category)
-        dao.saveExercise(now.copy(favorite = !lift.favorite))
+    val close = { task = null }
+    if (adding != null) {
+        ExerciseBrowser(dao, w.sets, lifts, saved, if (chosen.isEmpty()) "Add Exercises" else "${chosen.size} selected", adding.name, { if (chosen.isEmpty()) addingTo = null else task = Task.Discard }, chosen = chosen,
+            foot = if (chosen.isEmpty()) null else ({ MainButton("Add ${chosen.size} to ${adding.name}", Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                val start = (book.plansOf(adding).maxOfOrNull { it.position } ?: 0) + 1
+                val rows = chosen.mapIndexed { i, name -> RoutineExercise(dayId = adding.id, exercise = name, category = lifts.firstOrNull { it.name == name }?.category ?: "Other", position = start + i) }
+                keep { dao.addPlans(rows) }
+                addingTo = null; chosen = emptyList()
+            } })) { lift -> chosen = if (lift.name in chosen) chosen - lift.name else chosen + lift.name }
+        if (task == Task.Discard) ConfirmPanel("Discard your picks?", "You've picked ${chosen.size} but haven't added them yet.", "Discard", close) { addingTo = null; chosen = emptyList() }
+        return
     }
-    fun log(plans: List<RoutineExercise>, then: () -> Unit) = scope.launch {
-        val sets = planSets(plans, all, date, movements)
-        if (sets.isEmpty()) toast(context, "Already in this workout") else dao.insert(sets)
-        then()
-    }
-    fun up() {
-        when {
-            query.isNotEmpty() -> query = ""
-            group != null -> group = null
-            adding != null && chosen.isNotEmpty() -> task = Task.DiscardPicks
-            adding != null -> addingTo = null
-            editing -> editing = false
-            else -> back()
-        }
-    }
-    BackHandler { up() }
-
+    BackHandler(onBack = back)
+    val days = book.daysOf(routine)
     Page({
-        if (adding != null) TopBar(if (chosen.isEmpty()) "Add exercises" else "${chosen.size} selected", { up() }, subtitle = adding.name) {
-                IconBtn(Ico.Plus, "Create exercise") { task = Task.NewExercise }
-            }
-        else {
-            Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
-                LoneBtn(Ico.Left, "Back") { up() }
-                Box(Modifier.weight(1f).padding(horizontal = if (Look.now.glass) 12.dp else 0.dp)) {
-                    Row(Modifier.clip(SmallShape).clickable(onClickLabel = "Switch routine") { titleMenu = true }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(routine?.name ?: group ?: "All Exercises", Modifier.weight(1f, fill = false), color = Ink, fontSize = 19.sp,
-                            fontFamily = TitleFont, fontWeight = Heavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.width(6.dp))
-                        Icon24(Ico.Down, null, Muted, 20.dp)
-                    }
-                    Menu(titleMenu, { titleMenu = false }) {
-                        MenuItem("All Exercises", routine == null) { titleMenu = false; select(0L) }
-                        book.routines.forEach { r -> MenuItem(r.name, r.id == routineId) { titleMenu = false; select(r.id) } }
-                        MenuItem("Create New Routine", color = Accent) { titleMenu = false; task = Task.NewRoutine }
-                    }
+        TopBar(routine.name, back, subtitle = "${if (days.size == 1) "1 day" else "${days.size} days"}, ${days.sumOf { shapes[it.id]?.sets ?: 0 }} sets in all") {
+            Box {
+                IconBtn(Ico.More, "Routine options") { menu = true }
+                Menu(menu, { menu = false }) {
+                    MenuItem("Rename Routine") { menu = false; task = Task.Rename }
+                    MenuItem("Delete Routine", color = Red) { menu = false; task = Task.Delete }
                 }
-                BarActions {
-                    when {
-                        routine == null -> IconBtn(Ico.Plus, "Create exercise") { task = Task.NewExercise }
-                        !editing -> IconBtn(Ico.Pencil, "Edit routine") { editing = true }
-                        else -> {
-                            IconBtn(Ico.Check, "Done editing") { editing = false }
-                            Box {
-                                IconBtn(Ico.More, "Routine options") { menu = true }
-                                Menu(menu, { menu = false }) {
-                                    MenuItem("Rename routine") { menu = false; task = Task.RenameRoutine }
-                                    MenuItem("Delete routine", color = Red) { menu = false; task = Task.DeleteRoutine }
+            }
+        }
+    }, Tab.WORKOUTS, keyboard = false) {
+        Column(Modifier.weight(1f).pageScroll().padding(top = 4.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            days.forEachIndexed { index, day ->
+                val plans = book.plansOf(day)
+                val shape = shapes[day.id] ?: DayShape(emptyMap(), 0, 0, 0)
+                Column(Modifier.fillMaxWidth().card()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { DayRow(day.name, shape, start = if (plans.isEmpty()) null else ({ log(plans) })) }
+                        DayMenu(index > 0, index < days.lastIndex, { task = Task.RenameDay(day) }, { task = Task.DeleteDay(day) }, {
+                            scope.launch {
+                                val copy = dao.addDay(RoutineDay(routineId = routine.id, name = "${day.name} copy", position = (days.maxOf { it.position }) + 1))
+                                dao.addPlans(plans.map { it.copy(id = 0, dayId = copy) })
+                            }
+                        }) { step ->
+                            val order = days.toMutableList().apply { add(index + step, removeAt(index)) }
+                            scope.launch { dao.updateDays(order.mapIndexed { i, d -> d.copy(position = i + 1) }) }
+                        }
+                    }
+                    val groups = plans.map { it.superset }
+                    ReorderColumn(plans, { it.id }, { order -> scope.launch { dao.updatePlans(arranged(plans, order.map { Slot("${it.id}", it.superset) })) } }) { plan, handle ->
+                        val i = plans.indexOfFirst { it.id == plan.id }.coerceAtLeast(0)
+                        val (first, last) = edges(groups, i)
+                        Column(Modifier.bracket(plan.superset, first, last)) {
+                            Rule()
+                            Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Options for ${plan.exercise}") { task = Task.Options(plan) }.heightIn(min = 58.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Accented(categoryOf(plan.category, plan.exercise), Modifier.height(30.dp))
+                                Column(Modifier.weight(1f).padding(start = 12.dp, top = 9.dp, bottom = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) { Text(plan.exercise, Modifier.weight(1f, fill = false), color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); plan.role?.let { RoleDot(it) } }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        val sets = parseSets(plan.sets)
+                                        if (plan.superset != 0) SupersetBadge(plan.superset)
+                                        Text(if (sets.isEmpty()) "Copies your last sets" else sets.joinToString { "${fmt(it.first)} × ${it.second}" }, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
+                                Box(handle.size(48.dp).semantics { contentDescription = "Drag to move ${plan.exercise}" }, contentAlignment = Alignment.Center) { Icon24(Ico.Reorder, null, Muted, 20.dp) }
                             }
                         }
                     }
+                    Rule()
+                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { addingTo = day.id }.semantics { contentDescription = "Add exercises to ${day.name}" }.heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon24(Ico.Plus, null, Accent, 18.dp); Text("Add Exercises", color = Accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
-        }
-    }) {
-        if (adding != null) {
-            ExerciseList(lifts, query, { query = it }, group, { group = it }, chosen, { favorite(it) }, { task = Task.NewExercise }, Modifier.weight(1f)) { lift ->
-                chosen = if (lift.name in chosen) chosen - lift.name else chosen + lift.name
-            }
-            if (chosen.isNotEmpty()) MainButton("Add ${chosen.size} to ${adding.name}", Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-                val start = (book.plansOf(adding).maxOfOrNull { it.position } ?: 0) + 1
-                val rows = chosen.mapIndexed { i, name ->
-                    RoutineExercise(dayId = adding.id, exercise = name, category = lifts.firstOrNull { it.name == name }?.category ?: "Other", position = start + i)
-                }
-                scope.launch { dao.addPlans(rows) }
-                addingTo = null; chosen = emptyList(); query = ""; group = null
-            }
-        } else {
-            if (routine == null) ExerciseList(lifts, query, { query = it }, group, { group = it }, null, { favorite(it) }, { task = Task.NewExercise },
-                Modifier.weight(1f)) { open(it.name) }
-            else RoutineDays(dao, scope, book, routine, editing, { task = it }, { addingTo = it.id },
-                { day -> log(book.plansOf(day), logged) }) { plan -> log(listOf(plan)) { open(plan.exercise) } }
+            QuietButton("Add a Day", Modifier.fillMaxWidth(), icon = Ico.Plus) { scope.launch { dao.addDay(RoutineDay(routineId = routine.id, name = "Day ${days.size + 1}", position = (days.maxOfOrNull { it.position } ?: 0) + 1)) } }
+            Caption("Changes are saved right away. Workouts you've logged stay as they are.")
         }
     }
 
-    val close = { task = null }
     when (val now = task) {
-        null -> {}
-        Task.NewRoutine -> NamePanel("Create new routine", "Routine name", close = close) { name ->
-            close()
-            scope.launch {
-                val id = dao.addRoutine(Routine(name = name, position = (book.routines.maxOfOrNull { it.position } ?: 0) + 1))
-                dao.addDay(RoutineDay(routineId = id, name = "Day 1", position = 1))
-                select(id)
-                editing = true
-            }
+        null, Task.Discard -> {}
+        Task.Rename -> NamePanel("Rename Routine", "Routine name", routine.name, close = close) { close(); scope.launch { dao.updateRoutine(routine.copy(name = it)) } }
+        Task.Delete -> ConfirmPanel("Delete ${routine.name}?", "This removes the routine and its days. Logged workouts stay.", "Delete", close) {
+            // Not tied to this page, which closes with it
+            keep { book.daysOf(routine).forEach { dao.clearDay(it.id); dao.deleteDay(it) }; dao.deleteRoutine(routine) }
+            back()
         }
-        Task.RenameRoutine -> routine?.let { r -> NamePanel("Rename routine", "Routine name", r.name, close = close) { close(); scope.launch { dao.updateRoutine(r.copy(name = it)) } } }
-        Task.DeleteRoutine -> routine?.let { r ->
-            ConfirmPanel("Delete ${r.name}?", "This removes the routine and its days. Logged workouts stay.", "Delete", close) {
-                scope.launch {
-                    book.daysOf(r).forEach { dao.clearDay(it.id); dao.deleteDay(it) }
-                    dao.deleteRoutine(r)
-                    select(0L)
-                }
-            }
-        }
-        is Task.RenameDay -> NamePanel("Rename day", "Day name", now.day.name, close = close) { close(); scope.launch { dao.updateDays(listOf(now.day.copy(name = it))) } }
+        is Task.RenameDay -> NamePanel("Rename Day", "Day name", now.day.name, close = close) { close(); scope.launch { dao.updateDays(listOf(now.day.copy(name = it))) } }
         is Task.DeleteDay -> ConfirmPanel("Delete ${now.day.name}?", "This removes the day and its exercises from the routine. Logged workouts stay.", "Delete", close) {
             scope.launch { dao.clearDay(now.day.id); dao.deleteDay(now.day) }
         }
@@ -205,10 +234,15 @@ fun ExerciseHub(dao: SetDao, lifts: List<Lift>, saved: List<Exercise>, all: List
             val next = if (now.plan.role == SessionRole.SECONDARY) SessionRole.PRIMARY else SessionRole.SECONDARY
             ActionRow(if (next == SessionRole.PRIMARY) Ico.Up else Ico.Down, "Always log as ${next.label.lowercase()}") { close(); scope.launch { dao.updatePlans(listOf(now.plan.copy(role = next))) } }
             if (now.plan.role != null) ActionRow(Ico.Refresh, "Set role by order") { close(); scope.launch { dao.updatePlans(listOf(now.plan.copy(role = null))) } }
-            ActionRow(Ico.Drag, "Move to another day") { task = Task.Move(now.plan) }
+            ActionRow(Ico.Play, "Log only this one") { close(); log(listOf(now.plan)) }
+            if (book.days.size > 1) ActionRow(Ico.Right, "Move to another day") { task = Task.Move(now.plan) }
             ActionRow(Ico.Info, "Exercise details") { task = Task.Details(now.plan) }
+            ActionRow(Ico.Trash, "Remove from ${book.days.firstOrNull { it.id == now.plan.dayId }?.name ?: "this day"}", Red) {
+                close()
+                scope.launch { dao.deletePlan(now.plan); val left = book.plans.filter { it.dayId == now.plan.dayId && it.id != now.plan.id }; dao.updatePlans(arranged(left, tidySupersets(slotsOf(left)))) }
+            }
         }
-        is Task.Sets -> PlanSetsPanel(now.plan, previousSets(all, now.plan.exercise, "9999"), close) { scope.launch { dao.updatePlans(listOf(now.plan.copy(sets = it))) } }
+        is Task.Sets -> PlanSetsPanel(now.plan, previousSets(w.sets, now.plan.exercise, "9999"), close) { scope.launch { dao.updatePlans(listOf(now.plan.copy(sets = it))) } }
         is Task.Link -> {
             val day = book.plans.filter { it.dayId == now.plan.dayId }
             val linked = day.filter { it.superset != 0 && it.superset == now.plan.superset && it.id != now.plan.id }.map { "${it.id}" }.toSet()
@@ -218,9 +252,9 @@ fun ExerciseHub(dao: SetDao, lifts: List<Lift>, saved: List<Exercise>, all: List
         }
         is Task.Move -> Panel("Move to another day", close, listOf("Cancel" to close)) {
             book.routines.forEach { r ->
-                val days = book.daysOf(r).filter { it.id != now.plan.dayId }
-                if (days.isNotEmpty()) Text(r.name, color = Muted, fontSize = 14.sp)
-                days.forEach { day ->
+                val others = book.daysOf(r).filter { it.id != now.plan.dayId }
+                if (others.isNotEmpty()) Text(r.name, color = Muted, fontSize = 14.sp)
+                others.forEach { day ->
                     ActionRow(Ico.Right, day.name) {
                         close()
                         scope.launch {
@@ -232,101 +266,8 @@ fun ExerciseHub(dao: SetDao, lifts: List<Lift>, saved: List<Exercise>, all: List
                     }
                 }
             }
-            if (book.days.size < 2) Text("Add another day first.", color = Muted)
         }
-        is Task.Details -> {
-            val name = now.plan.exercise
-            InfoPanel(saved.firstOrNull { it.name == name } ?: Exercise(name, now.plan.category), t, { scope.launch { dao.saveExercise(it) } }, close)
-        }
-        Task.DiscardPicks -> ConfirmPanel("Discard your picks?", "You've picked ${chosen.size} but haven't added them yet.", "Discard", close) {
-            addingTo = null
-            chosen = emptyList()
-        }
-        Task.NewExercise -> CreateExercisePanel(query.trim(), group ?: "Chest", close) { typed, category ->
-            close()
-            // The role belongs to the workout, so it isn't kept in the name
-            val name = parseName(typed).name
-            // An existing exercise is used instead of being created twice
-            val known = lifts.firstOrNull { it.name.equals(name, ignoreCase = true) }?.name
-            scope.launch {
-                if (known == null) dao.saveExercise(Exercise(name, category))
-                query = ""
-                if (addingTo != null) chosen = chosen + (known ?: name) else open(known ?: name)
-            }
-        }
-    }
-}
-
-fun slotsOf(plans: List<RoutineExercise>) = plans.map { Slot("${it.id}", it.superset) }
-
-/** Writes a slot order back onto the routine rows. */
-fun arranged(plans: List<RoutineExercise>, slots: List<Slot>): List<RoutineExercise> = slots.mapIndexedNotNull { i, slot ->
-    plans.firstOrNull { "${it.id}" == slot.key }?.copy(position = i + 1, superset = slot.superset)
-}
-
-@Composable
-private fun ColumnScope.RoutineDays(dao: SetDao, scope: CoroutineScope, book: Book, routine: Routine, editing: Boolean, start: (Task) -> Unit,
-    add: (RoutineDay) -> Unit, logDay: (RoutineDay) -> Unit, logOne: (RoutineExercise) -> Unit) {
-    val days = book.daysOf(routine)
-    Column(Modifier.weight(1f).pageScroll().padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        days.forEachIndexed { index, day ->
-            val plans = book.plansOf(day)
-            val groups = plans.map { it.superset }
-            Column(Modifier.fillMaxWidth().card()) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(day.name, Modifier.weight(1f), color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (editing) {
-                        IconBtn(Ico.Plus, "Add exercises to ${day.name}") { add(day) }
-                        DayMenu(index > 0, index < days.lastIndex, { start(Task.RenameDay(day)) }, { start(Task.DeleteDay(day)) }, {
-                            scope.launch {
-                                val copy = dao.addDay(RoutineDay(routineId = routine.id, name = "${day.name} copy", position = (days.maxOf { it.position }) + 1))
-                                dao.addPlans(plans.map { it.copy(id = 0, dayId = copy) })
-                            }
-                        }) { step ->
-                            val order = days.toMutableList().apply { add(index + step, removeAt(index)) }
-                            scope.launch { dao.updateDays(order.mapIndexed { i, d -> d.copy(position = i + 1) }) }
-                        }
-                    } else if (plans.isNotEmpty()) Text("Log all", Modifier.clip(SmallShape).clickable { logDay(day) }.padding(horizontal = 14.dp, vertical = 16.dp),
-                        color = Pink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Box(Modifier.fillMaxWidth().height(2.dp).background(Track))
-                if (plans.isEmpty()) Text(if (editing) "Tap + to add exercises." else "No exercises yet. Tap the pencil to edit.", Modifier.padding(16.dp), color = Muted, fontSize = 15.sp)
-                ReorderColumn(plans, { it.id }, { order -> scope.launch { dao.updatePlans(arranged(plans, order.map { Slot("${it.id}", it.superset) })) } }) { plan, handle ->
-                    val i = plans.indexOfFirst { it.id == plan.id }.coerceAtLeast(0)
-                    val (first, last) = edges(groups, i)
-                    Column(Modifier.bracket(plan.superset, first, last)) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(SmallShape)
-                            .clickable { if (editing) start(Task.Options(plan)) else logOne(plan) }
-                            .padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f).padding(vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(plan.exercise, color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    val sets = parseSets(plan.sets)
-                                    if (plan.superset != 0) SupersetBadge(plan.superset)
-                                    plan.role?.let { Text(it.label, color = if (it == SessionRole.PRIMARY) Pink else Teal, fontSize = 13.sp) }
-                                    Text(if (sets.isEmpty()) "Copy previous sets" else sets.joinToString { "${fmt(it.first)} × ${it.second}" },
-                                        color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                            if (editing) {
-                                IconBtn(Ico.Close, "Remove ${plan.exercise}", Muted) {
-                                    scope.launch {
-                                        dao.deletePlan(plan)
-                                        val left = plans.filter { it.id != plan.id }
-                                        dao.updatePlans(arranged(left, tidySupersets(slotsOf(left))))
-                                    }
-                                }
-                                Box(handle.size(48.dp), contentAlignment = Alignment.Center) { Icon24(Ico.Drag, "Drag to reorder", Muted) }
-                            } else IconBtn(Ico.More, "Options for ${plan.exercise}", Muted) { start(Task.Options(plan)) }
-                        }
-                        if (i < plans.lastIndex) Rule()
-                    }
-                }
-            }
-        }
-        if (editing || days.isEmpty()) QuietButton("Add day", Modifier.fillMaxWidth(), icon = Ico.Plus) {
-            scope.launch { dao.addDay(RoutineDay(routineId = routine.id, name = "Day ${days.size + 1}", position = (days.maxOfOrNull { it.position } ?: 0) + 1)) }
-        }
+        is Task.Details -> InfoPanel(saved.firstOrNull { it.name == now.plan.exercise } ?: Exercise(now.plan.exercise, now.plan.category), w.t, { scope.launch { dao.saveExercise(it) } }, close)
     }
 }
 

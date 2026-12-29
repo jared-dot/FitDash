@@ -59,7 +59,7 @@ def shot(name, log=False):
 
 
 def nodes():
-    """Everything on screen as (text, description, x, y, class, bounds)."""
+    """Everything on screen as (text, description, x, y, class, bounds, selected)."""
     dump = ''
     for _ in range(4):
         sh('uiautomator dump /sdcard/u.xml')
@@ -78,7 +78,7 @@ def nodes():
     for m in re.finditer(r'<node [^>]*>', dump):
         a = dict(re.findall(r'([\w-]+)="([^"]*)"', m.group(0)))
         l, t, r, b = (round(int(n) * scale) for n in re.findall(r'\d+', a['bounds']))
-        found.append((html.unescape(a.get('text', '')), html.unescape(a.get('content-desc', '')), (l + r) // 2, (t + b) // 2, a.get('class', ''), (l, t, r, b)))
+        found.append((html.unescape(a.get('text', '')), html.unescape(a.get('content-desc', '')), (l + r) // 2, (t + b) // 2, a.get('class', ''), (l, t, r, b), a.get('selected') == 'true'))
     return found
 
 
@@ -89,6 +89,19 @@ def texts():
 def find(text, exact=True, n=0):
     hits = [x for x in nodes() if (text in (x[0], x[1]) if exact else (text in x[0] or text in x[1]))]
     return hits[n] if len(hits) > n else None
+
+
+def lit(name):
+    """Whether this part of a tab, or this choice, is the one that's open. The parts have no title, so this is how to tell where the app is."""
+    return any(x[0] == name and x[6] for x in nodes())
+
+
+def open_tab(name):
+    """Opens a part of a tab from the row at the very top. The same word can be on a card further down."""
+    hits = sorted((x for x in nodes() if x[0] == name), key=lambda x: x[3])
+    if not hits:
+        return fail(f'no part called "{name}"')
+    touch(hits[0][2], hits[0][3])
 
 
 def touch(x, y):
@@ -103,8 +116,8 @@ def tap(text, exact=True, n=0, scroll=True):
         hits = [x for x in seen if (text in (x[0], x[1]) if exact else (text in x[0] or text in x[1]))]
         hit = hits[n] if len(hits) > n else None
         # Something that lies under the bar at the bottom has to come up first
-        bar = next((x[5][1] for x in seen if x[0] == 'Coach' and x[3] > 1900), None)
-        if hit and scroll and bar and hit[3] > bar - 90 and hit[0] not in ('Home', 'Food', 'Workouts', 'Progress', 'Coach') and still < 3:
+        bar = next((x[5][1] for x in seen if x[0] == 'Health' and x[3] > 1900), None)
+        if hit and scroll and bar and hit[3] > bar - 90 and hit[0] not in ('Home', 'Food', 'Workouts', 'Progress', 'Health') and still < 3:
             still += 1
             sh('input swipe 540 1500 540 1050 450')
             time.sleep(0.6)
@@ -186,6 +199,29 @@ def field(label):
     return None
 
 
+def part(tab, name=None):
+    """Goes from the dashboard to a part of a tab, the way somebody would in the signature look, which has no bar at the bottom."""
+    fresh()
+    if tab == 'Workouts':
+        open_log()
+    elif tab == 'Food':
+        card('Nutrition')
+        tap('Open Food Diary')
+    else:
+        tap({'Progress': 'Trends & Body Composition', 'Health': 'Recovery, Sleep & Vitals'}[tab])
+    time.sleep(1.2)
+    if name:
+        up()
+        open_tab(name)
+        time.sleep(1.5)
+
+
+def turned(sideways):
+    """Turns the phone."""
+    sh('settings put system accelerometer_rotation 0; settings put system user_rotation ' + ('1' if sideways else '0'))
+    time.sleep(3)
+
+
 def hide_keyboard():
     """Back closes the keyboard, but without one it would leave the screen."""
     if 'mInputShown=true' in sh('dumpsys input_method | grep mInputShown'):
@@ -259,6 +295,15 @@ def up():
         # Slowly, because everything between down and up is left out when the app takes longer than this for the first touch, and that would be a tap
         sh('input swipe 540 760 540 1960 800')
     time.sleep(0.5)
+    # A long page needs more of them. At the top, another one changes nothing.
+    before = texts()[:8]
+    for _ in range(6):
+        sh('input swipe 540 760 540 1960 800')
+        time.sleep(0.5)
+        now = texts()[:8]
+        if now == before:
+            break
+        before = now
 
 
 def fresh():

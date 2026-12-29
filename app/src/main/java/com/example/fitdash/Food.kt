@@ -5,10 +5,8 @@ import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
 import kotlin.math.roundToInt
 
-enum class Meal { Breakfast, Lunch, Dinner, Snacks }
-
 /** The meal it probably is, by the hour. */
-fun mealAt(hour: Int): Meal = if (hour < 11) Meal.Breakfast else if (hour < 16) Meal.Lunch else if (hour < 21) Meal.Dinner else Meal.Snacks
+fun mealAt(hour: Int): Meal = Meals.at(hour)
 
 /** Where a food's numbers came from. */
 enum class FoodSource(val label: String) { LOCAL("My Food"), OFF("Open Food Facts"), USDA("USDA"), FATSECRET("FatSecret"), GEMINI("Gemini Est."), PHOTO("Gemini"), PASTE("AI Paste"), RECIPE("Recipe"), HEALTH("Health Connect"), IMPORT("Imported"),
@@ -43,7 +41,9 @@ data class FoodItem(
     val mine: Boolean = false, val note: String = "",
     val lastUsed: Long = 0, val uses: Int = 0, val lastAmount: Double? = null, val lastUnit: FoodUnit? = null,
     /** Everything it can be counted in as JSON, when that's more than its one serving. The one in use is in `servingText` and `servingGrams`. */
-    val servings: String? = null
+    val servings: String? = null,
+    /** What else its source lists, per 100 like the rest, as JSON. See Nutrients.kt. The allergens are as in `offAllergens`. */
+    val nutrients: String? = null, val ingredients: String? = null, val allergens: String? = null
 ) {
     val macros get() = Macros(kcal, protein ?: 0.0, carbs ?: 0.0, fat ?: 0.0)
     val complete get() = protein != null && carbs != null && fat != null
@@ -113,7 +113,9 @@ data class FoodLogEntry(
     /** The meal's photo, by its file name in the app's own folder. Foods from one meal share it. Null when there was none, or it isn't kept any more. */
     val localImageUri: String? = null,
     /** What the food can be counted in as JSON, and which of those `amount` is in. Null for entries in grams, or with a label's own serving. */
-    val servings: String? = null, val counted: String? = null
+    val servings: String? = null, val counted: String? = null,
+    /** Its other nutrients for the amount as logged, and the photo it was estimated from. Foods with the same `scan` were on one plate. */
+    val nutrients: String? = null, val scan: String? = null
 ) {
     /** Null for entries without a weight. */
     val served get() = originalGrams ?: grams
@@ -129,12 +131,17 @@ data class FoodLogEntry(
 @Entity
 data class SavedRecipe(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String, val servings: Double = 1.0, val lastUsed: Long = 0, val uses: Int = 0,
     /** Set when one of its amounts was estimated without a scale, so logging it again still says so. */
-    val basis: WeightBasis? = null)
+    val basis: WeightBasis? = null,
+    /** Minutes, the instructions with one step a line, tags with commas between them, and the page it was imported from. */
+    val prep: Int? = null, val cook: Int? = null, val steps: String? = null, val tags: String? = null, val link: String? = null) {
+    val labels get() = tags.orEmpty().split(",").map { it.trim() }.filter { it.isNotEmpty() }
+}
 
 @Entity
 data class RecipeIngredient(
     @PrimaryKey(autoGenerate = true) val id: Long = 0, val recipeId: Long, val position: Int, val foodId: Long? = null, val name: String,
-    val amountText: String, val grams: Double? = null, val kcal: Double, val protein: Double, val carbs: Double, val fat: Double
+    val amountText: String, val grams: Double? = null, val kcal: Double, val protein: Double, val carbs: Double, val fat: Double,
+    val nutrients: String? = null
 ) {
     val macros get() = Macros(kcal, protein, carbs, fat)
 }
@@ -146,7 +153,7 @@ data class Recipe(val saved: SavedRecipe, val ingredients: List<RecipeIngredient
     val servingGrams: Double? get() = ingredients.map { it.grams ?: return null }.sum().takeIf { it > 0 }?.div(saved.servings.coerceAtLeast(0.01))
     /** Lets a recipe be logged like any other food. */
     val food get() = perServing.let { m -> FoodItem(name = saved.name, source = FoodSource.RECIPE, sourceId = "${saved.id}", kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat,
-        perServing = true, servingGrams = servingGrams, uses = saved.uses, lastUsed = saved.lastUsed) }
+        perServing = true, servingGrams = servingGrams, uses = saved.uses, lastUsed = saved.lastUsed, nutrients = sumKnown(ingredients.map { readNutrition(it.nutrients) }).scaledBy(1 / saved.servings.coerceAtLeast(0.01)).json()) }
 }
 
 /** One day's totals from the food diary. */
@@ -167,6 +174,13 @@ interface FoodDao {
     @Update suspend fun updateEntry(entry: FoodLogEntry): Int
     @Query("SELECT * FROM FoodLogEntry WHERE id = :id") suspend fun entry(id: Long): FoodLogEntry?
     @Delete suspend fun deleteEntries(entries: List<FoodLogEntry>)
+    @Query("UPDATE FoodLogEntry SET date = :date, meal = :meal WHERE id IN (:ids)") suspend fun placeEntries(ids: List<Long>, date: String, meal: Meal)
+    @Query("UPDATE MealDraft SET date = :date, meal = :meal WHERE entryId IN (:ids) AND status != 'LOGGED'") suspend fun placeDrafts(ids: List<Long>, date: String, meal: Meal)
+    /** Puts foods in another meal or on another day. They stay the same rows, so nothing about them is lost, and only the ones asked for move. */
+    @Transaction suspend fun move(ids: List<Long>, date: String, meal: Meal) { placeEntries(ids, date, meal); placeDrafts(ids, date, meal) }
+    @Query("SELECT * FROM FoodLogEntry WHERE name = :name ORDER BY date DESC, id DESC LIMIT 12") suspend fun historyOf(name: String): List<FoodLogEntry>
+    @Query("SELECT * FROM FoodLogEntry WHERE name LIKE '%' || :text || '%' ORDER BY date DESC, id DESC LIMIT 20") suspend fun findLogged(text: String): List<FoodLogEntry>
+    @Query("SELECT * FROM FoodLogEntry WHERE date >= :from AND date <= :to ORDER BY date, at, id") suspend fun entriesIn(from: String, to: String): List<FoodLogEntry>
 
     @Query("SELECT * FROM FoodItem") fun foods(): Flow<List<FoodItem>>
     @Query("SELECT * FROM FoodItem") suspend fun foodsNow(): List<FoodItem>
@@ -176,6 +190,8 @@ interface FoodDao {
 
     @Query("SELECT * FROM SavedRecipe") fun recipes(): Flow<List<SavedRecipe>>
     @Query("SELECT * FROM RecipeIngredient ORDER BY recipeId, position, id") fun ingredients(): Flow<List<RecipeIngredient>>
+    @Query("SELECT * FROM SavedRecipe WHERE id = :id") suspend fun recipe(id: Long): SavedRecipe?
+    @Query("SELECT * FROM RecipeIngredient WHERE recipeId = :id ORDER BY position, id") suspend fun ingredientsOf(id: Long): List<RecipeIngredient>
     @Insert suspend fun addRecipe(recipe: SavedRecipe): Long
     @Update suspend fun updateRecipe(recipe: SavedRecipe)
     @Query("DELETE FROM SavedRecipe WHERE id = :id") suspend fun deleteRecipe(id: Long)
@@ -212,7 +228,9 @@ interface FoodDao {
     /** A reviewed meal, and its recipe if it's worth keeping. Both are saved, or neither is. */
     @Transaction
     suspend fun logMeal(entries: List<FoodLogEntry>, recipe: SavedRecipe?, ingredients: List<RecipeIngredient>) {
-        log(entries)
+        // Several foods from one plate stay together, and two plates at one meal stay apart
+        val scan = if (entries.size > 1) java.util.UUID.randomUUID().toString() else null
+        log(entries.map { if (it.scan == null) it.copy(scan = scan) else it })
         if (recipe != null) saveRecipe(recipe, ingredients)
     }
 
@@ -271,18 +289,19 @@ interface FoodDao {
 fun entryOf(food: FoodItem, amount: Double, unit: FoodUnit, date: String, meal: Meal, now: Long): FoodLogEntry = food.macros(amount, unit).let { m ->
     FoodLogEntry(date = date, meal = meal, name = food.name, brand = food.brand, source = food.source, foodId = food.id.takeIf { it > 0 }, amount = amount, unit = unit,
         amountText = food.amountText(amount, unit), grams = food.grams(amount, unit), kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat, note = food.note, at = now,
-        servings = food.servings, counted = food.counted?.label.takeIf { unit == FoodUnit.SERVING }) }
+        servings = food.servings, counted = food.counted?.label.takeIf { unit == FoodUnit.SERVING }, nutrients = food.nutrientsIn(amount, unit)) }
 
 fun ingredientOf(food: FoodItem, amount: Double, unit: FoodUnit): RecipeIngredient = food.macros(amount, unit).let { m ->
     RecipeIngredient(recipeId = 0, position = 0, foodId = food.id.takeIf { it > 0 }, name = food.name, amountText = food.amountText(amount, unit), grams = food.grams(amount, unit),
-        kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat) }
+        kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat, nutrients = food.nutrientsIn(amount, unit)) }
 
 /** The food behind a logged entry, rebuilt from the entry itself, so its amount can be changed even if the food is gone. */
 fun foodOf(e: FoodLogEntry): FoodItem {
     val one = e.amount.takeIf { it > 0 } ?: 1.0
     val serving = if (e.unit == FoodUnit.SERVING) e.amountText.substringAfter(" × ") else ""
     fun food(m: Macros, perServing: Boolean, grams: Double?) = FoodItem(name = e.name, brand = e.brand, source = e.source, kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat,
-        perServing = perServing, servingGrams = grams, servingText = serving, ml = e.amountText.endsWith(" ml") || serving.endsWith("ml)"), note = e.note)
+        perServing = perServing, servingGrams = grams, servingText = serving, ml = e.amountText.endsWith(" ml") || serving.endsWith("ml)"), note = e.note,
+        nutrients = readNutrition(e.nutrients).scaledBy(if (perServing) 1 / one else 100 / e.grams!!).json())
     // Its own units come along, also while it's in grams, so it can always go back to pieces
     val own = if (e.grams == null || e.grams <= 0 || e.recipeId != null) emptyList() else readServings(e.servings)
     if (own.isNotEmpty()) return food(e.logged * (100 / e.grams!!), false, null).copy(servings = e.servings, ml = false).having(Size(FoodUnit.SERVING, own.firstOrNull { it.label == e.counted } ?: own.first()))
@@ -292,11 +311,14 @@ fun foodOf(e: FoodLogEntry): FoodItem {
 
 /** A logged entry as part of a recipe, without the bones or what was left over. */
 fun ingredientOf(e: FoodLogEntry): RecipeIngredient = e.macros.let { m ->
-    RecipeIngredient(recipeId = 0, position = 0, foodId = e.foodId, name = e.name, amountText = e.netGrams?.takeIf { e.waste.uneaten > 0 }?.let { "${fmt(tenth(it))} g" } ?: e.amountText, grams = e.netGrams, kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat) }
+    RecipeIngredient(recipeId = 0, position = 0, foodId = e.foodId, name = e.name, amountText = e.netGrams?.takeIf { e.waste.uneaten > 0 }?.let { "${fmt(tenth(it))} g" } ?: e.amountText, grams = e.netGrams, kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat, nutrients = e.nutrition.json()) }
 
 /** The same entries for another day or meal. */
-fun copyEntries(entries: List<FoodLogEntry>, date: String, meal: Meal?, now: Long): List<FoodLogEntry> =
-    entries.map { it.copy(id = 0, date = date, meal = meal ?: it.meal, at = now, run = 0, localImageUri = null) }
+fun copyEntries(entries: List<FoodLogEntry>, date: String, meal: Meal?, now: Long): List<FoodLogEntry> {
+    // A copied plate is a plate of its own, so deleting one never reaches the other
+    val plates = entries.mapNotNull { it.scan }.distinct().associateWith { java.util.UUID.randomUUID().toString() }
+    return entries.map { it.copy(id = 0, date = date, meal = meal ?: it.meal, at = now, run = 0, localImageUri = null, scan = plates[it.scan]) }
+}
 
 /** Foods logged before, newest first. */
 fun recentFoods(foods: List<FoodItem>): List<FoodItem> = foods.filter { it.lastUsed > 0 }.sortedByDescending { it.lastUsed }

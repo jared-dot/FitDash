@@ -9,10 +9,15 @@ import androidx.health.connect.client.changes.UpsertionChange
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.BodyFatRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
+import androidx.health.connect.client.records.OxygenSaturationRecord
+import androidx.health.connect.client.records.RespiratoryRateRecord
+import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.NutritionRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
@@ -30,6 +35,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.Period
 import java.time.ZoneId
+import kotlin.math.roundToInt
 import kotlin.reflect.KClass
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +61,13 @@ object Health {
     private val fatPerm = HealthPermission.getReadPermission(BodyFatRecord::class)
     private val names = mapOf(stepsPerm to "steps", sleepPerm to "sleep", foodPerm to "nutrition", weightPerm to "weight", fatPerm to "body fat")
     private val activityPerm = HealthPermission.getReadPermission(ExerciseSessionRecord::class)
+    private val restingPerm = HealthPermission.getReadPermission(RestingHeartRateRecord::class)
+    private val hrvPerm = HealthPermission.getReadPermission(HeartRateVariabilityRmssdRecord::class)
+    private val spo2Perm = HealthPermission.getReadPermission(OxygenSaturationRecord::class)
+    private val breathingPerm = HealthPermission.getReadPermission(RespiratoryRateRecord::class)
+    private val vo2Perm = HealthPermission.getReadPermission(Vo2MaxRecord::class)
+    /** Asked for along with the rest, but never counted as missing, because most phones have nothing to measure these with. */
+    val recoveryPermissions = setOf(restingPerm, hrvPerm, spo2Perm, breathingPerm, vo2Perm)
     const val HISTORY = HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY
     /** Whether this phone's Health Connect can share data from more than 30 days before you first connected it. */
     fun historyOffered(c: Context): Boolean = available(c) && runCatching {
@@ -127,10 +140,15 @@ object Health {
         val own = here?.data ?: SourceData()
         val day = if (others.isEmpty()) here?.day ?: Day() else (here?.day ?: Day()).withSources(others + (HealthConnectSource.id to own), { HealthSources.order(c, it) }, goals, LocalDate.now()) { id -> HealthSources.minute(c, id) }
         val all = if (others.isEmpty()) own else mergeSources(others + (HealthConnectSource.id to own)) { HealthSources.order(c, it) }
+        // An activity that Google knows and Health Connect has as well is there once
+        val shown = day.withRecovery(all, LocalDate.now()).let { d -> d.copy(activities = (d.activities + all.activities.filter { a -> d.activities.none { sameActivity(it, a) } }).sortedByDescending { it.start }) }
+        val sources = others + (HealthConnectSource.id to own)
+        // The history is a bonus. Trouble with it never costs the sync.
+        attempt { keepDaily(c, dailyRows(all, System.currentTimeMillis()) { kind, date -> HealthSources.order(c, kind).firstOrNull { id -> sources[id]?.let { s -> when (kind) { HealthKind.STEPS -> (s.steps[date] ?: 0) > 0; HealthKind.SLEEP -> date in s.sleep; HealthKind.HEART -> date in s.recovery || date in s.heart; HealthKind.BODY -> date in s.weight } } == true }?.let { HealthSources.name(it) }.orEmpty() }) }
         month = month.copy(steps = all.steps, sleep = all.sleep.mapValues { it.value.minutes })
-        HealthCache.save(c, day)
+        HealthCache.save(c, shown)
         Widgets.refresh(c, now = true)
-        return day
+        return shown
     }
 
     /**
@@ -253,7 +271,8 @@ object Health {
             log = log.copy(allowed = stepsAllowed)
 
             val needs = listOf<Pair<KClass<out Record>, String>>(StepsRecord::class to stepsPerm, SleepSessionRecord::class to sleepPerm, NutritionRecord::class to foodPerm, WeightRecord::class to weightPerm,
-                BodyFatRecord::class to fatPerm, ExerciseSessionRecord::class to activityPerm)
+                BodyFatRecord::class to fatPerm, ExerciseSessionRecord::class to activityPerm, RestingHeartRateRecord::class to restingPerm,
+                HeartRateVariabilityRmssdRecord::class to hrvPerm, OxygenSaturationRecord::class to spo2Perm, RespiratoryRateRecord::class to breathingPerm, Vo2MaxRecord::class to vo2Perm)
             val types: Set<KClass<out Record>> = needs.filter { (type, permission) -> permission in have && (cardio || type != ExerciseSessionRecord::class) }.map { it.first }.toSet()
             val key = listOf(zone, have, cardio, t)
             val base = prior?.takeIf { !fresh && it.key == key }
@@ -313,12 +332,39 @@ object Health {
                 val main = (0L..6L).mapNotNull { sleep[today.minusDays(it)]?.maxByOrNull { s -> asleep(s) } }
                 read++
                 readAt[SleepSessionRecord::class] = now
-                data = data.copy(sleep = sleep.mapValues { (d, night) -> night.maxBy { asleep(it) }.let { SleepNight(on(d), minute(it.startTime), minute(it.endTime)) } })
+                data = data.copy(sleep = sleep.mapValues { (d, night) ->
+                    // A nap's stages say nothing about a night without any
+                    val stages = if (night.maxBy { asleep(it) }.stages.isEmpty()) emptyList() else night.flatMap { it.stages }
+                    fun minutes(vararg kinds: Int): Int? = stages.filter { it.stage in kinds }.takeIf { it.isNotEmpty() }?.sumOf { Duration.between(it.startTime, it.endTime).toMinutes() }?.toInt()
+                    night.maxBy { asleep(it) }.let { SleepNight(on(d), minute(it.startTime), minute(it.endTime), minutes(SleepSessionRecord.STAGE_TYPE_DEEP), minutes(SleepSessionRecord.STAGE_TYPE_REM),
+                        minutes(SleepSessionRecord.STAGE_TYPE_LIGHT), minutes(*awake.toIntArray())) }
+                })
                 // Last night is over once it has been recorded, so a short night ends the streak
                 day = day.copy(sleepMin = on(today), sleepStreak = currentStreak(lastMonth { on(it) >= t.sleepMin }, todayOpen = on(today) == 0), sleepDays = last(7) { on(it) },
                     beds = main.map { minute(it.startTime) }, bed = averageClock(main.map { minute(it.startTime) }, 12 * 60), wake = averageClock(main.map { minute(it.endTime) }, 18 * 60))
             }
             if (activityPerm in have && cardio && !current(ExerciseSessionRecord::class)) part("activities") { day = day.copy(activities = readActivities(c, it, zone)); readAt[ExerciseSessionRecord::class] = now }
+            // Each day's average of one kind of reading, over the last 30 days
+            suspend fun <T : Record> vital(type: KClass<T>, permission: String, name: String, at: (T) -> Instant, value: (T) -> Double, put: (Recovery, Double?) -> Recovery) {
+                if (permission in have && current(type)) return
+                val found = if (permission !in have) emptyMap() else part(name) { client ->
+                    val records = mutableListOf<T>()
+                    var next: String? = null
+                    do {
+                        val page = client.readRecords(ReadRecordsRequest(type, TimeRangeFilter.between(from.atStartOfDay(zone).toInstant(), today.plusDays(1).atStartOfDay(zone).toInstant()), pageSize = 5000, pageToken = next))
+                        records += page.records
+                        next = page.pageToken
+                    } while (!next.isNullOrEmpty())
+                    records.groupBy { at(it).atZone(zone).toLocalDate() }.mapValues { (_, l) -> l.map(value).average() }
+                } ?: return
+                if (permission in have) readAt[type] = now
+                data = data.copy(recovery = (data.recovery.keys + found.keys).associateWith { put(data.recovery[it] ?: Recovery(), found[it]) }.filterValues { !it.empty })
+            }
+            vital(RestingHeartRateRecord::class, restingPerm, "resting heart rate", { it.time }, { it.beatsPerMinute.toDouble() }) { r, x -> r.copy(resting = x?.roundToInt()) }
+            vital(HeartRateVariabilityRmssdRecord::class, hrvPerm, "heart rate variability", { it.time }, { it.heartRateVariabilityMillis }) { r, x -> r.copy(hrv = x?.roundToInt()) }
+            vital(OxygenSaturationRecord::class, spo2Perm, "blood oxygen", { it.time }, { it.percentage.value }) { r, x -> r.copy(spo2 = x) }
+            vital(RespiratoryRateRecord::class, breathingPerm, "breathing rate", { it.time }, { it.rate }) { r, x -> r.copy(breathing = x) }
+            vital(Vo2MaxRecord::class, vo2Perm, "VO2 max", { it.time }, { it.vo2MillilitersPerMinuteKilogram }) { r, x -> r.copy(vo2 = x) }
             // Nothing at all came back: say so instead of showing old numbers as new
             if (read == 0) first?.let { throw it }
             return Kept(key, today, day, data, token, readAt, log).also { kept = it }
@@ -367,9 +413,10 @@ object Health {
     /** Sessions from the last 14 days, such as walks and runs a Fitbit detected. */
     private suspend fun readActivities(c: Context, client: HealthConnectClient, zone: ZoneId): List<Activity> {
         val range = TimeRangeFilter.between(LocalDate.now().minusDays(13).atStartOfDay(zone).toInstant(), Instant.now())
+        val have = client.permissionController.getGrantedPermissions()
         return tidyActivities(client.readRecords(ReadRecordsRequest(ExerciseSessionRecord::class, range)).records.filter { it.metadata.dataOrigin.packageName != c.packageName }.map {
-            Activity(activityNames[it.exerciseType] ?: it.title?.takeIf { s -> s.isNotBlank() } ?: "Workout", it.startTime.atZone(zone).toLocalDateTime(),
-                Duration.between(it.startTime, it.endTime).toMinutes().toInt(), appName(c, it.metadata.dataOrigin.packageName))
+            HealthExtras.describe(client, have, Activity(activityNames[it.exerciseType] ?: it.title?.takeIf { s -> s.isNotBlank() } ?: "Workout", it.startTime.atZone(zone).toLocalDateTime(),
+                Duration.between(it.startTime, it.endTime).toMinutes().toInt(), appName(c, it.metadata.dataOrigin.packageName)), it.startTime, it.endTime)
         })
     }
 

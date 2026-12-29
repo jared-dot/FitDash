@@ -35,6 +35,12 @@ jobs:
             echo "::error::There's no APK for the latest commit yet. Wait for Build APK to finish, or run it again if it's older than 90 days."
             exit 1
           fi
+          # The same run also tried the APK on emulators, if it was asked to. What didn't pass isn't published.
+          state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.status + " " + (.conclusion // "")')
+          if [ "$state" != "completed success" ]; then
+            echo "::error::The build of this commit is '$state'. Wait for it, or run its failed checks again."
+            exit 1
+          fi
           gh run download "$run" -n app-debug
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           if "$tools/apksigner" verify --print-certs app-debug.apk | grep -q "CN=Android Debug"; then

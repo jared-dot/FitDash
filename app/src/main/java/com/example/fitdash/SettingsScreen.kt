@@ -27,7 +27,6 @@ import androidx.compose.ui.unit.sp
 import androidx.health.connect.client.PermissionController
 import kotlinx.coroutines.launch
 
-private const val KO_FI = "https://ko-fi.com/jarednazarethalasaas"
 
 /** The main list, and what its rows open. */
 enum class SettingsPage(val title: String) {
@@ -35,7 +34,8 @@ enum class SettingsPage(val title: String) {
     PROFILE("Profile"), GOALS("Calories & Macros"), WEIGHT("Target Weight"), BODY("Body Profile & DEXA"), STRENGTH("Strength Level"),
     ACTIVITY("Daily & Weekly Goals"), ACTIVE_DAY("Active Day"), SLEEP("Sleep & Bedtime"), WORKOUT("Workout Defaults"), PORTIONS("Portion References"),
     AI("AI Provider"), NO_KEY("Without an API Key"), FOODS("Food Databases"),
-    APPS("Apps & Devices"), HEALTH("Health Connect"), GOOGLE("Google Health"), RENPHO("Renpho Health"), SHORTCUTS("App Shortcuts"), WIDGETS("Home Screen Widgets"), BACKUP("Backup & Export")
+    APPS("Apps & Devices"), HEALTH("Health Connect"), GOOGLE("Google Health"), RENPHO("Renpho Health"), SHORTCUTS("App Shortcuts"), WIDGETS("Home Screen Widgets"), BACKUP("Backup & Export"),
+    MEALS("Meals"), NUTRIENTS("Nutrient Goals"), DIET("Allergies & Diet"), REMINDERS("Reminders"), DASHBOARD("Dashboard Cards"), AUTOMATION("Quick Logging & Automation"), UNITS("Units")
 }
 
 /** Everything here saves as it is changed. `changed` tells the rest of the app to re-read the settings. `start` is the page to open on, and back leaves from there. */
@@ -55,11 +55,14 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
     var fromApps by rememberSaveable { mutableStateOf(false) }
     fun up() { if (page == start) back() else { page = if (fromApps) SettingsPage.APPS else SettingsPage.MAIN; fromApps = false } }
     if (page != SettingsPage.MAIN) BackHandler { up() }
+    var query by rememberSaveable { mutableStateOf("") }
     val secretsChanged = { secretEdits++; changed() }
 
-    if (page == SettingsPage.MAIN) Page({ TopBar("Settings", back, "Back to dashboard") }, main = true) {
+    if (page == SettingsPage.MAIN) Page({ TopBar("Settings", back, "Back to dashboard"); Entry(query, { query = it }, null, Modifier.fillMaxWidth().padding(bottom = 10.dp), placeholder = "Search settings") }, main = true) {
         Column(Modifier.weight(1f).pageScroll(scroll).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MainSettings(sets, me, t, resumes, restored + secretEdits, granted, { connect.launch(it) }, { page = it }, changed, openImport, openSetup)
+            val found = findSettings(query)
+            if (query.isNotBlank()) { if (found.isEmpty()) Text("No setting found for \"${query.trim()}\".", color = Muted, fontSize = 15.sp) else Rows(*found.map { p -> @Composable { SettingRow(p.title) { page = p } } }.toTypedArray()) }
+            else MainSettings(sets, me, t, resumes, restored + secretEdits, granted, { connect.launch(it) }, { page = it }, changed, openImport, openSetup)
         }
     } else key(page) {
         Page({ TopBar(page.title, { up() }) }) {
@@ -92,21 +95,28 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                     }
                     SettingsPage.ACTIVE_DAY -> Group { ActiveDaySettings(t, changed) }
                     SettingsPage.SLEEP -> Group { BedtimeSettings(t, changed) }
-                    SettingsPage.WORKOUT -> Group {
+                    SettingsPage.WORKOUT -> { Group {
                         TwoSettings("inc", "Weight step (lbs)", "5", changed, "rest", "Rest timer (sec)", "90")
-                        Text("Any exercise can have its own under its info button.", color = Muted, fontSize = 13.sp)
-                        NotificationNote()
+                        EffortSettings()
                         Rule()
+                        Text("Any exercise can have its own under its info button.", color = Muted, fontSize = 13.sp)
+                    }
+                    GroupTitle("When a Rest Ends")
+                    Group { RestAlerts(); NotificationNote() }
+                    GroupTitle("Screen")
+                    Group { var awake by remember { mutableStateOf(prefs(context).getBoolean(AWAKE, false)) }
+                        ToggleRow("Keep Screen On", "While you rest and between the sets of a workout", awake) { awake = it; prefs(context).edit().putBoolean(AWAKE, it).apply() } }
+                    Group {
                         Help("If the timer stops in the background", "Some phones close apps to save power, even while a timer runs. On HONOR and Huawei, open Settings, Apps, App launch, find FitDash, turn off automatic management and allow all three switches. On Samsung, set Battery to Unrestricted in the app's settings. On Xiaomi, allow Autostart.")
                         QuietButton("Open App Settings", Modifier.fillMaxWidth()) { openAppSettings(context) }
-                    }
+                    } }
                     SettingsPage.PORTIONS -> Group { PortionSettings(restored) }
                     SettingsPage.AI -> {
                         Text("One setup for the coach, meals, food estimates and exercise names.", Modifier.padding(horizontal = 4.dp), color = Muted, fontSize = 14.sp)
                         Group { AiProviderSettings(secretEdits, secretsChanged) }
                         Group {
-                            Help("What gets sent", "Analyze sends your workouts with their effort and notes, activities, steps, sleep, the foods logged today and in the week before, nutrition, body profile and DEXA results. A meal estimate sends its photo without the location, its weights and your note. " +
-                                "When an exercise isn't recognized, its name is sent once with your other exercise names.\n\nYour name, your profile photo and your keys never go along. Keys are encrypted and stay on this phone.")
+                            Help("What gets sent", "Every analysis sends the same things: your workouts with their effort and notes, your routine and program, cardio, steps, sleep and recovery, the foods and drinks of today and the week before, nutrients, goals, weight, measurements, body profile and DEXA results, and your mood and check-ins. A meal estimate sends its photo without the location, its weights and your note. " +
+                                "When an exercise isn't recognized, its name is sent once with your other exercise names.\n\nYour name, your photos, your keys, medication, blood pressure and glucose never go along. Keys are encrypted and stay on this phone.")
                         }
                     }
                     SettingsPage.NO_KEY -> { NoKeyCard("1. Copy", "Coach: open AI Coach on the dashboard and tap Copy prompt.\nMeals: in the Food Diary, tap Paste AI Log, then Copy Prompt."); NoKeyCard("2. Ask", "Paste it into any AI app, such as Gemini or ChatGPT. For a meal, add the photo."); NoKeyCard("3. Paste", "Copy the whole answer and paste it into Paste AI Log. FitDash reads the numbers out of it, and you check them before anything is saved.") }
@@ -117,6 +127,13 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                     SettingsPage.HEALTH -> Group { Connections(granted, { connect.launch(it) }, changed, back) }
                     SettingsPage.SHORTCUTS -> AppLaunchers()
                     SettingsPage.WIDGETS -> Group { WidgetSettings(resumes) }
+                    SettingsPage.MEALS -> Group { MealSettings() }
+                    SettingsPage.NUTRIENTS -> NutrientSettings()
+                    SettingsPage.DIET -> DietSettings()
+                    SettingsPage.REMINDERS -> ReminderSettings { page = it }
+                    SettingsPage.DASHBOARD -> DashboardSettings(changed)
+                    SettingsPage.AUTOMATION -> AutomationSettings()
+                    SettingsPage.UNITS -> UnitSettings()
                     SettingsPage.BACKUP -> Group { BackupSettings(dao, sets) { restored++; changed() } }
                 }
             }
@@ -151,7 +168,11 @@ private fun MainSettings(sets: List<SetEntry>, me: Me, t: Targets, resumes: Int,
     )
 
     GroupTitle("Appearance")
-    Rows({ Box(Modifier.padding(16.dp)) { AppearancePicker() } }, { SettingRow("Home Screen Widgets") { open(SettingsPage.WIDGETS) } })
+    Rows({ Box(Modifier.padding(16.dp)) { AppearancePicker() } }, { SettingRow("Dashboard Cards", "${dashCards(context).size} shown", detail = "Order, hiding and presets") { open(SettingsPage.DASHBOARD) } }, { SettingRow("Home Screen Widgets") { open(SettingsPage.WIDGETS) } })
+
+    GroupTitle("Food")
+    Rows({ SettingRow("Meals", detail = "Names, order and your own") { open(SettingsPage.MEALS) } }, { SettingRow("Nutrient Goals", detail = "Fiber, sodium, vitamins and more") { open(SettingsPage.NUTRIENTS) } },
+        { SettingRow("Allergies & Diet", diet(context).let { d -> if (d.empty) "None" else "${d.avoid.size + d.own.size} set" }, detail = "Warnings when a food may not fit") { open(SettingsPage.DIET) } })
 
     GroupTitle("Tracking & Pacing")
     Rows(
@@ -163,12 +184,15 @@ private fun MainSettings(sets: List<SetEntry>, me: Me, t: Targets, resumes: Int,
         {
             var allowed by remember(resumes) { mutableStateOf(RestNotes.allowed(context)) }
             val ask = rememberNotificationRequest { allowed = it }
-            SettingRow("Notifications", if (allowed) "On" else "Off", detail = "Rest timer, bedtime reminder and AI results", color = if (allowed) Muted else Orange) { if (allowed) openNotificationSettings(context) else ask() }
+            SettingRow("Notifications", if (allowed) "On" else "Off", detail = "Rest timer, reminders and AI results", color = if (allowed) Muted else Orange) { if (allowed) openNotificationSettings(context) else ask() }
         },
         {
-            var keep by remember(edits) { mutableStateOf(keepsPhotos(context)) }
-            SettingSwitch("Keep Meal Photos", "On this phone only, deleted after $PHOTO_DAYS days", keep) { keep = it; savePhotoChoice(context, it) }
+            var keeping by remember(edits) { mutableStateOf(keepsPhotos(context)) }
+            SettingSwitch("Keep Meal Photos", "On this phone only, deleted after $PHOTO_DAYS days", keeping) { keeping = it; savePhotoChoice(context, it) }
         },
+        { SettingRow("Reminders", "${Reminder.entries.count { Reminders.on(context, it) }} on", detail = "Water, meals, workouts, medication and more") { open(SettingsPage.REMINDERS) } },
+        { SettingRow("Quick Logging & Automation", detail = "NFC tags, Quick Settings, Tasker") { open(SettingsPage.AUTOMATION) } },
+        { SettingRow("Units", detail = "Water, distance, tape and glucose") { open(SettingsPage.UNITS) } },
         { SettingRow("Portion References", "Hand and objects") { open(SettingsPage.PORTIONS) } }
     )
 
@@ -195,10 +219,10 @@ private fun MainSettings(sets: List<SetEntry>, me: Me, t: Targets, resumes: Int,
             p.edit().putBoolean("cardio", on).apply()
             changed()
             // Asks right away, so turning it on is all there is to do
-            if (on && live && available && Health.missing(context, granted.orEmpty()).isNotEmpty()) ask(Health.permissions(context))
+            if (on && live && available && (Health.missing(context, granted.orEmpty()).isNotEmpty() || !granted.orEmpty().containsAll(HealthExtras.activityPermissions))) ask(Health.permissions(context) + HealthExtras.activityPermissions)
         } },
         if (live && available) ({ SettingRow("Sync Diagnostics") { diagnosing = true } }) else null,
-        { SettingRow("App Shortcuts", "Google Health and more") { open(SettingsPage.SHORTCUTS) } }
+        { SettingRow("App Shortcuts", "Health Connect") { open(SettingsPage.SHORTCUTS) } }
     )
     if (diagnosing) DiagnosticsPanel { diagnosing = false; changed() }
 
@@ -216,10 +240,13 @@ private fun MainSettings(sets: List<SetEntry>, me: Me, t: Targets, resumes: Int,
     )
 
     GroupTitle("Credits & Support")
+    var thanks by remember { mutableStateOf(false) }
     Rows(
-        { SettingRow("Built by Jared Alasa-as") },
+        { SettingRow("Built by $MAKER") },
+        { SettingRow("Open Source & Inspirations") { thanks = true } },
         { SettingRow("Support on Ko-fi", detail = KO_FI.removePrefix("https://")) { openLink(context, KO_FI) } }
     )
+    if (thanks) Panel("Open Source & Inspirations", { thanks = false }) { THANKS.forEach { (what, who) -> Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { CardHead(what); Text(who, color = Muted, fontSize = 14.sp, lineHeight = 20.sp) } } }
 }
 
 // ---- What the list is made of ----
@@ -259,7 +286,7 @@ private fun NoKeyCard(title: String, text: String) = Group { Text(title, color =
 
 @Composable
 fun Group(content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    Column(Modifier.fillMaxWidth().card().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
 
 // ---- The pages ----
 
@@ -392,8 +419,13 @@ private fun Connections(granted: Set<String>?, ask: (Set<String>) -> Unit, chang
     }
     Text(label, color = color, fontSize = 15.sp)
     if (missing.isNotEmpty()) {
-        MainButton(if (missing.size == wanted.size) "Connect Health Connect" else "Allow the rest", Modifier.fillMaxWidth(), enabled = available) { ask(wanted + HealthSync.permissions.values) }
+        MainButton(if (missing.size == wanted.size) "Connect Health Connect" else "Allow the rest", Modifier.fillMaxWidth(), enabled = available) { ask(wanted + Health.recoveryPermissions + HealthSync.permissions.values) }
         Text("If no permission screen appears, open Health Connect with the button further down and allow FitDash there.", color = Muted, fontSize = 13.sp)
+    }
+    // Only worth offering once the basics are connected
+    if (available && missing.size < wanted.size && !granted.orEmpty().containsAll(Health.recoveryPermissions)) {
+        QuietButton("Allow Recovery Readings", Modifier.fillMaxWidth()) { ask(Health.recoveryPermissions) }
+        Text("Resting heart rate, heart rate variability, blood oxygen and breathing rate. They only show if your watch or ring records them.", color = Muted, fontSize = 13.sp)
     }
     if (available) {
         Rule()
@@ -406,4 +438,29 @@ private fun Connections(granted: Set<String>?, ask: (Set<String>) -> Unit, chang
     }
     Rule()
     Help("Readings from a smart scale", "Turn on Health Connect in the app your scale uses, or in Google Health if they go there first. Allow body fat as well as weight. The Weight card shows what has arrived.")
+}
+
+/** Everything that can be shown another way. Weight stays in pounds, which every chart and record is kept in. */
+@Composable
+private fun UnitSettings() {
+    val p = prefs(LocalContext.current)
+    listOf(listOf("Water", "water_unit", "ml", "Milliliters", "oz", "Fluid ounces"), listOf("Distance", "distance_unit", "km", "Kilometers", "mi", "Miles"), listOf("Body measurements", "tape_unit", "in", "Inches", "cm", "Centimeters"), listOf("Blood glucose", "glucose_unit", "mg", "mg/dL", "mmol", "mmol/L"), listOf("Plate calculator", "plate_unit", "lb", "Pounds", "kg", "Kilograms")).forEach { (title, key, a, first, b, second) ->
+        var on by remember { mutableStateOf(p.getString(key, a) == b) }
+        Group { CardHead(title); Segments(listOf(first, second), if (on) 1 else 0, compact = true) { on = it == 1; p.edit().putString(key, if (on) b else a).apply() } }
+    }
+    Text("Weights in the log and on the scale are in pounds. The plate calculator can work in kilograms.", color = Muted, fontSize = 13.sp)
+}
+private operator fun <T> List<T>.component6() = this[5]
+
+/** How hard a set was: off, as RPE, or as reps in reserve. */
+@Composable
+private fun EffortSettings() {
+    val p = prefs(LocalContext.current)
+    var mode by remember { mutableStateOf(p.getString("effort", "off") ?: "off") }
+    var tips by remember { mutableStateOf(p.getBoolean("next_target", true)) }
+    Text("Effort for each set", color = Ink, fontSize = 16.sp)
+    val modes = listOf("off", "rpe", "rir")
+    Segments(listOf("Off", "RPE", "Reps in reserve"), modes.indexOf(mode).coerceAtLeast(0), compact = true) { mode = modes[it]; p.edit().putString("effort", mode).apply() }
+    Text("RPE 10 is nothing left, and 8 is two more reps. Reps in reserve count those reps directly.", color = Muted, fontSize = 13.sp)
+    ToggleRow("Suggest the Next Step", "Weight and reps to try, from your last workout", tips) { tips = it; p.edit().putBoolean("next_target", it).apply() }
 }

@@ -156,7 +156,7 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, aiReady: Boolean, pas
                 }
                 if (image != null) AngleRow(angles, version, !saving, { MealPhoto.dropAngle(context, it); version++ }) { adding = true; shooting = true }
             }
-            Picker(Meal.entries.map { it.name }, slot.ordinal) { slot = Meal.entries[it] }
+            MealPicker(slot) { slot = it }
             Weights(fields)
             if (aiReady) Text("The ${if (angles.isEmpty()) "photo" else "photos"}, sizes and note go to ${remember { AiSetup.first(context)?.preset?.short }} when you tap Estimate. The location and other details in them are removed first, and FitDash ${if (keepsPhotos(context)) "keeps a small copy on this phone for $PHOTO_DAYS days" else "deletes its copy once you're done"}.", color = Muted, fontSize = 13.sp)
         }
@@ -207,7 +207,7 @@ fun PasteMealScreen(dao: FoodDao, date: String, meal: Meal, back: () -> Unit) {
         Column(Modifier.weight(1f).pageScroll().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.fillMaxWidth().card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                 Text("1. Copy the prompt", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Picker(Meal.entries.map { it.name }, slot.ordinal) { slot = Meal.entries[it] }
+                MealPicker(slot) { slot = it }
                 Weights(fields)
                 MainButton("Copy Prompt", Modifier.fillMaxWidth(), enabled = !fields.wrong) {
                     copyText(context, "FitDash meal prompt", MealPromptBuilder.build(fields.weights, slot))
@@ -304,7 +304,7 @@ fun ReviewMeal(reading: MealReading, source: FoodSource, meal: Meal, action: Str
                     Text("%,d kcal".format(total.kcal.roundToInt()), color = Gold, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     Text("P ${total.protein.roundToInt()} g, C ${total.carbs.roundToInt()} g, F ${total.fat.roundToInt()} g", color = Ink, fontSize = 13.sp)
                 }
-                Picker(Meal.entries.map { it.name }, slot.ordinal, Modifier.width(142.dp)) { slot = Meal.entries[it] }
+                MealPicker(slot, Modifier.width(142.dp)) { slot = it }
             }
             MainButton(if (replacing != null) action else "$action $slot", Modifier.fillMaxWidth(), enabled = !saving && items.isNotEmpty() && items.all { it.name.isNotBlank() } && (!keep || name.isNotBlank())) {
                 // The second half of a double tap can get here before the button is switched off

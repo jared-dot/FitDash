@@ -93,8 +93,8 @@ object AiNotes {
 
     fun coach(c: Context, mode: Mode) {
         if (Front.visible) return
-        post(c, COACH, base(c, Intent(c, MainActivity::class.java).setAction("com.example.fitdash.COACH").putExtra(COACH_CARD, true))
-            .setContentTitle(if (mode == Mode.Today) "Your coach looked at today" else "Your coach looked at the week").setContentText("Tap to read it").build())
+        post(c, COACH, base(c, Intent(c, MainActivity::class.java).setAction("com.example.fitdash.COACH").putExtra(COACH_CARD, mode.name))
+            .setContentTitle(when (mode) { Mode.Today -> "Your coach looked at today"; Mode.Week -> "Your coach looked at the week"; Mode.Workout -> "Your workout analysis is ready"; Mode.Food -> "Your food analysis is ready" }).setContentText("Tap to read it").build())
     }
     fun coachSeen(c: Context) { manager(c)?.cancel(COACH) }
 }
