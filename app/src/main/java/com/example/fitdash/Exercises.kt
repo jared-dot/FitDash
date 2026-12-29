@@ -158,7 +158,7 @@ fun DeleteExercisePanel(dao: SetDao, all: List<SetEntry>, name: String, category
             Choice("Keep my sets", "Your history, records and strength level stay as they are.", !sets) { sets = false }
             Choice("Delete the sets too", "${plural(mine.size, "set")} from ${plural(mine.map { it.date }.distinct().size, "workout")} go as well.", sets) { sets = true }
         }
-        Caption("You can undo this right after. Exercises you deleted can also be brought back under Workout Defaults in Settings.")
+        Caption("You can undo this right after. Exercises you deleted can also be brought back in Settings, under Workouts.")
     }
 }
 

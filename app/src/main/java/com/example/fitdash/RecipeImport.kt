@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text as Recognized
 import java.io.File
 import java.io.IOException
 import kotlin.coroutines.resume
@@ -148,7 +149,7 @@ private suspend fun wordsIn(c: Context, f: File): String {
     val reader = labelRecognizer()
     try {
         val image = withContext(Dispatchers.IO) { runCatching { InputImage.fromFilePath(c, Uri.fromFile(f)) }.getOrNull() } ?: return ""
-        val text = suspendCancellableCoroutine { cont -> reader.process(image).addOnSuccessListener { if (cont.isActive) cont.resume(it) }.addOnFailureListener { if (cont.isActive) cont.resume(null) } } ?: return ""
+        val text = suspendCancellableCoroutine<Recognized?> { cont -> reader.process(image).addOnSuccessListener { if (cont.isActive) cont.resume(it) }.addOnFailureListener { if (cont.isActive) cont.resume(null) } } ?: return ""
         return text.textBlocks.sortedWith(compareBy({ (it.boundingBox?.top ?: 0) / 24 }, { it.boundingBox?.left ?: 0 })).flatMap { b -> b.lines.map { it.text } }.joinToString("\n")
     } finally { reader.close() }
 }

@@ -314,9 +314,19 @@ def fresh():
     time.sleep(3)
 
 
+# Which row of the main list has what
+HUBS = {'Goals & Body': ('Calories & Macros', 'Target Weight', 'Body Profile & DEXA', 'Strength Level', 'Daily & Weekly Goals', 'Active Day'), 'Workouts': ('Workout Defaults', 'Main Lift or Done Tired', 'Exercise Muscles', 'Deleted Exercises'),
+        'Food': ('Meals', 'Nutrient Goals', 'Allergies & Diet', 'Food Databases', 'Portion References'), 'Sleep & Alarm': ('Wake-Up Alarm', 'Sleep & Bedtime'), 'Appearance': ('Dashboard Cards', 'Home Screen Widgets', 'Units'),
+        'Notifications': ('Reminders', 'Quick Logging & Automation'), 'AI & Coach': ('AI Provider', 'Without an API Key'), 'Updates & Setup': ('Check for Updates', 'Install Update', 'Re-run Setup Guide', 'Check on Startup'), 'Credits & Support': ('Support on Ko-fi',)}
+
+
 def settings_page(row):
-    """Opens Settings from the dashboard, and then the page behind one of its rows."""
+    """Opens Settings from the dashboard, and then the page behind one of its rows, through the row it's under."""
     tap('Settings')
+    hub = next((h for h, rows in HUBS.items() if row in rows), None)
+    if hub:
+        tap(hub)
+        time.sleep(0.8)
     tap(row)
     time.sleep(0.8)
 

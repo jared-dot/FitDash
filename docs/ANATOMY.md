@@ -1,24 +1,32 @@
 # The Body Figure
 
-The body on the Muscle Map, in the workout log and next to every routine is a flat drawing made for FitDash. It isn't traced or copied from another app or an atlas, so there's no license to keep to and nothing to credit.
+The body on the Muscle Map, in the workout log and next to every routine is a flat drawing with a front and a back. It's traced from a reference picture that was generated for FitDash. Nothing in it comes from another app or an atlas.
 
 It's all in one file, [`Figure.kt`](../app/src/main/java/com/example/fitdash/Figure.kt). There are no images.
 
 ## How It's Written Down
 
-Every line of the text at the top is one shape:
+There are two lists for each side, on a grid of 240 by 470. Only the left half is written down. The right half is its mirror image, so both are exactly alike.
+
+**Edges** are the lines of the drawing. Each is a point, and then for every curve its two handles and the point it leads to:
 
 ```
-F|CHEST|120,99* 117.5,91.5 108,88.5 92,86.5* 82,97 76,111* 77.5,124 87,133.5 102,136 114.5,133.5 120,125*
+82.6,91.2 85.1,91.9 88.6,92.3 91.3,92.4
 ```
 
-- `F` is the front, `K` the back, and `B` both.
-- Then comes the muscle. Any other name is a part that isn't trained, such as a hand or a knee.
-- `FRONT_DELTS+SIDE_DELTS` is one plate for two muscles. The shoulders have a single cap on each side, so the drawing stays clean. The cap takes the color of the one that got more sets, and both can be looked at below the map.
-- The points are on a grid of 240 by 460, on the left half of the body. The right half is the mirror image. A name that starts with `=` is whole already.
-- A curve runs through the points. A star makes a point a corner.
+**Shapes** put the edges together, by their number:
 
-The shapes are drawn from the top of the list down, so a later one lies over its neighbors and there's a single line between them. There are no lines inside a plate, and none on the hands and feet.
+```
+CHEST 12 -7 15 -3
+```
+
+- A minus means the edge runs backwards.
+- An edge between two muscles is written once and used by both. So there's one line between them, and never a gap or an overlap.
+- `=` is half of a shape that crosses the middle, such as the trapezius on the back.
+- `FRONT_DELTS+SIDE_DELTS` is one plate for two muscles, because each shoulder has a single cap. It takes the color of the one that got more sets, and both can be looked at below the map.
+- `BODY` is the whole silhouette, and `LIMB` a part that's gray without being a muscle, such as a hand.
+
+Lines inside a muscle, such as the ones in the thigh, are edges that no two different shapes meet at. They're drawn, and the muscle still lights up as a whole.
 
 ## Colors and Touch
 
@@ -31,6 +39,4 @@ The shapes are drawn from the top of the list down, so a later one lies over its
 
 Each state also has a sign and a word, so it doesn't take color to tell them apart.
 
-A touch is turned back into a place on the grid and checked against the same curves that are drawn. That works the same at any size. A touch that lands beside a plate, or anywhere in the box around it, goes to the closest one. Tapping the same plate again lets it go.
-
-The head has no face or hair on purpose.
+A touch is turned back into a place on the grid and checked against the same curves that are drawn, so what lights up is exactly what was touched. On a line, or in a gap that's thinner than a finger, the closest muscle counts. Tapping the same muscle again lets it go.

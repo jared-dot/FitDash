@@ -150,10 +150,15 @@ class PlacesTest {
         }
         val front = BodySide.front; val rear = BodySide.rear
         assertEquals("one cap on each shoulder", listOf(2, 2), listOf(front to Muscle.FRONT_DELTS, rear to Muscle.REAR_DELTS).map { (s, m) -> s.parts.count { m in it.muscles } }); assertTrue(listOf(Muscle.FRONT_DELTS, Muscle.SIDE_DELTS) in front.plates)
-        assertNull("nothing beside the head", front.at(30f, 30f, 8f)); assertNull("the head is no muscle", front.at(120f, 35f, 4f)); assertNull("neither is a hand", front.at(36f, 266f, 4f)); assertNull("nor a knee", front.at(96f, 339.5f, 2f)); assertNull("nor a foot", front.at(80f, 446f, 4f))
-        assertEquals("just beside an arm still means the arm", listOf(Muscle.FOREARMS), front.at(front.where.getValue(listOf(Muscle.FOREARMS)).first - 14f, front.where.getValue(listOf(Muscle.FOREARMS)).second, 9f))
-        // Anywhere in the box around a muscle, so there are no dead corners
-        front.parts.filter { it.muscles == listOf(Muscle.FOREARMS) }.forEach { assertNotNull(front.at(it.left + 0.5f, it.top + 0.5f, 0f)); assertNotNull(front.at(it.right - 0.5f, it.bottom - 0.5f, 0f)) }
+        assertNull("nothing beside the head", front.at(60f, 40f, 8f)); assertNull("the head is no muscle", front.at(120f, 50f, 4f)); assertNull("neither is a hand", front.at(48f, 245f, 4f)); assertNull("nor the kneecap", front.at(85f, 337f, 1f)); assertNull("nor a foot", front.at(66f, 450f, 4f))
+        // Exactly the drawn shape. A finger on its line still means it, and one further out doesn't.
+        val arm = front.parts.first { it.muscles == listOf(Muscle.FOREARMS) }; val edge = arm.outline.toList().chunked(2).minBy { it[0] }
+        assertEquals(arm.muscles, front.at(edge[0] + 1f, edge[1], 0f)); assertNull(front.at(edge[0] - 1f, edge[1], 0f)); assertEquals(arm.muscles, front.at(edge[0] - 1f, edge[1], 3f)); assertNull("the box around it doesn't count", front.at(edge[0] - 8f, edge[1], 3f))
+        // Both halves are the same, and no two muscles lie over each other
+        for (side in listOf(front, rear)) for (x in 40..199 step 3) for (y in 60..460 step 3) {
+            val here = side.parts.filter { it.muscles.isNotEmpty() && it.contains(x + 0.37f, y + 0.21f) }; assertTrue("one muscle at most at $x, $y: ${here.map { it.muscles }}", here.map { it.muscles }.distinct().size <= 1)
+            if (here.isNotEmpty() && here[0].away(x + 0.37f, y + 0.21f) > 0.3f) assertEquals(here[0].muscles, side.at(240 - x - 0.37f, y + 0.21f, 0f))
+        }
         for (side in listOf(front, rear)) assertTrue("everything fits on the grid", side.parts.all { it.left >= FIGURE_LEFT && it.right <= FIGURE_LEFT + FIGURE_WIDTH && it.top >= FIGURE_TOP && it.bottom <= FIGURE_TOP + FIGURE_HEIGHT })
     }
 
