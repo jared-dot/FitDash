@@ -96,7 +96,7 @@ def lit(name):
     return any(x[0] == name and x[6] for x in nodes())
 
 
-def tab(name):
+def open_tab(name):
     """Opens a part of a tab from the row at the very top. The same word can be on a card further down."""
     hits = sorted((x for x in nodes() if x[0] == name), key=lambda x: x[3])
     if not hits:
@@ -212,7 +212,7 @@ def part(tab, name=None):
     time.sleep(1.2)
     if name:
         up()
-        tab(name)
+        open_tab(name)
         time.sleep(1.5)
 
 

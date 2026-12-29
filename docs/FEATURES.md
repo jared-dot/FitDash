@@ -39,7 +39,6 @@ The magnifying glass on Home finds foods, recipes, exercises, records, pages and
 - 31 nutrients, from fiber and sodium to vitamin B12. A food that doesn't list a nutrient counts as unknown, never as zero, and the page says how many of your foods do. Set a minimum, a maximum, a range, or just watch it. Tap a nutrient for the foods it came from.
 - **Allergies & diet.** Milk, gluten, nuts, shellfish and others, plus vegetarian and vegan. Foods with a listed or likely match are marked. It only knows what a database says about a food, so always read the package.
 - **Food quality** is on each food: what speaks for it and what doesn't, in words. There's no single score.
-
 - **AI Food Analysis**: whether your eating fits your phase and your weight trend, what to change, and what to eat next, in cooked grams.
 
 **Plan** is a week of meals, with planned next to eaten, and a shopping list made from it.
