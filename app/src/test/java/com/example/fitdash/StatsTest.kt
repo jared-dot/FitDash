@@ -204,7 +204,7 @@ class StatsTest {
         val s = strength(listOf(heavy) + tired, 170.0, tuesday)
         // The heavy set is over 90 days older than the light ones, and still rates the lift
         assertEquals(145.0, s.lifts.single().set.weight, 0.0); assertEquals(120.0, s.secondary.getValue(Core.BENCH).weight, 0.0)
-        assertEquals("Secondary PR: +6.6 lbs e1RM on Flat Barbell Bench Press in the last 7 days", s.pr)
+        assertEquals("PR while tired: +6.6 lbs e1RM on Flat Barbell Bench Press in the last 7 days", s.pr)
         assertEquals(setOf(tired[1].id), trophies(listOf(heavy) + tired))
         assertEquals(listOf(heavy.e1rm), series(listOf(heavy) + tired, Metric.E1rm).map { it.value })
         assertEquals(3, series(listOf(heavy) + tired, Metric.WorkoutVolume).size)
