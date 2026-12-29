@@ -35,7 +35,7 @@ fun readNames(text: String, names: List<String>): List<NameAnswer> {
         val movement = Movement.entries.firstOrNull { core != null && it.name == row?.optString("movement") }
         NameAnswer(name, row?.optString("name")?.trim().orEmpty().take(60).ifEmpty { name },
             ExerciseMapping(mappingKey(name), lift, core?.variant(row?.optString("variant").orEmpty())?.id.orEmpty(), BY_GEMINI, movement?.name.orEmpty()),
-            SessionRole.entries.firstOrNull { it.name == row?.optString("role") && saysRole.containsMatchIn(name) })
+            SessionRole.entries.firstOrNull { it != SessionRole.NONE && it.name == row?.optString("role") && saysRole.containsMatchIn(name) })
     }
 }
 

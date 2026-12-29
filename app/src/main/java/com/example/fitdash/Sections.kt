@@ -20,7 +20,7 @@ class World(val dao: SetDao, val sets: List<SetEntry>, val raw: List<BodyEntry>,
 
 /** The parts of a tab, side by side at its top. The first one is where the tab opens. */
 enum class Section(val tab: Tab, val label: String, val title: String) {
-    DIARY(Tab.FOOD, "Diary", "Food Diary"), NUTRITION(Tab.FOOD, "Nutrition", "Nutrition"), PLAN(Tab.FOOD, "Plan", "Meal Plan"), RECIPES(Tab.FOOD, "Recipes", "Recipes"),
+    DIARY(Tab.FOOD, "Diary", "Food Diary"), NUTRITION(Tab.FOOD, "Nutrition", "Nutrition"), RECIPES(Tab.FOOD, "Recipes", "Recipes"),
     LOG(Tab.WORKOUTS, "Log", "Workout Log"), PROGRAMS(Tab.WORKOUTS, "Programs", "Programs and Routines"), ANALYSIS(Tab.WORKOUTS, "Analysis", "Training Analysis"), CARDIO(Tab.WORKOUTS, "Cardio", "Cardio"),
     OVERVIEW(Tab.PROGRESS, "Overview", "Progress"), BODY(Tab.PROGRESS, "Body", "Body"), STRENGTH(Tab.PROGRESS, "Strength", "Strength"), REVIEW(Tab.PROGRESS, "Review", "Review"),
     RECOVERY(Tab.HEALTH, "Recovery", "Health"), SLEEP(Tab.HEALTH, "Sleep", "Sleep"), VITALS(Tab.HEALTH, "Vitals", "Vitals"), WELLNESS(Tab.HEALTH, "Wellness", "Wellness");
@@ -39,10 +39,11 @@ fun SectionScreen(section: Section, w: World, date: LocalDate, turn: (LocalDate)
     val monday = startOfWeek(today).plusWeeks(at.toLong())
     val byDay = { d: LocalDate -> go(daysBetween(today, d)) }
     var adding by remember { mutableStateOf(false) }
+    // Nutrition looks at one day or at a whole week
+    var week by rememberSaveable { mutableStateOf(false) }
     Page({
         when (section) {
-            Section.NUTRITION -> SectionTop(section, w.open, back, { DayBar(date, 7, change = turn) }) { IconBtn(Ico.Pencil, "Nutrient goals") { w.settings(SettingsPage.NUTRIENTS) } }
-            Section.PLAN -> SectionTop(section, w.open, back, { WeekBar(at, ahead = true, change = go) }) { IconBtn(Ico.Label, "Shopping list") { w.go(Place.SHOPPING) } }
+            Section.NUTRITION -> SectionTop(section, w.open, back, { if (week) WeekBar(daysBetween(startOfWeek(today), startOfWeek(date)) / 7) { turn(minOf(startOfWeek(today).plusWeeks(it.toLong()).plusDays(date.dayOfWeek.value - 1L), today)) } else DayBar(date, 7, change = turn) }) { IconBtn(Ico.Pencil, "Nutrient goals") { w.settings(SettingsPage.NUTRIENTS) } }
             Section.ANALYSIS -> SectionTop(section, w.open, back, { WeekBar(at, change = go) }) { IconBtn(Ico.Trophy, "All Records") { w.go(Place.RECORDS) } }
             Section.CARDIO -> SectionTop(section, w.open, back, { WeekBar(at, change = go) }) { IconBtn(Ico.Plus, "Add an activity") { adding = true } }
             Section.SLEEP -> SectionTop(section, w.open, back, { DayBar(day, title = ::nightTitle, change = byDay) }) { IconBtn(Ico.Clock, "Bedtime and reminder") { w.settings(SettingsPage.SLEEP) } }
@@ -53,7 +54,7 @@ fun SectionScreen(section: Section, w: World, date: LocalDate, turn: (LocalDate)
         // Every part starts at its top
         key(section) { Column(Modifier.weight(1f).pageScroll().padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (section) {
-                Section.NUTRITION -> NutritionSection(w, date); Section.PLAN -> PlanPlace(w, monday)
+                Section.NUTRITION -> NutritionSection(w, date, week) { week = it }
                 Section.ANALYSIS -> AnalysisSection(w, monday); Section.CARDIO -> CardioPlace(w, monday, adding) { adding = it }
                 Section.STRENGTH -> StrengthSection(w); Section.REVIEW -> ReviewSection(w)
                 Section.RECOVERY -> RecoverySection(w); Section.SLEEP -> SleepPlace(w, day, byDay); Section.VITALS -> VitalsSection(w); Section.WELLNESS -> WellnessSection(w, day)
@@ -72,10 +73,9 @@ fun nightTitle(morning: LocalDate): String = if (morning == LocalDate.now()) "La
  */
 enum class Place(val title: String, val tab: Tab, val section: Section?, val about: String, val words: String = "") {
     SEARCH("Search", Tab.HOME, null, ""),
-    NUTRIENTS("Nutrition Details", Tab.FOOD, Section.NUTRITION, "Macros, vitamins, minerals and where they came from", "micronutrients nutrients fiber sodium sugar vitamin mineral source allergens quality"),
-    PLAN("Meal Plan", Tab.FOOD, Section.PLAN, "A week of meals, and into the diary with one tap", "planner week recipe schedule"),
-    RECIPES("Recipes", Tab.FOOD, Section.RECIPES, "Yours, scaled, tagged and imported from a link", "cook dish scale"),
-    SHOPPING("Shopping List", Tab.FOOD, null, "From your meal plan, or by hand", "groceries"),
+    NUTRIENTS("Nutrition Details", Tab.FOOD, Section.NUTRITION, "Calories, macros, vitamins and minerals, by day or week", "micronutrients nutrients fiber sodium sugar vitamin mineral source allergens quality"),
+    RECIPES("Recipes, Meals & Foods", Tab.FOOD, Section.RECIPES, "Your dishes, foods you eat together, and your own foods", "cook dish scale import screenshot website link my foods bundle"),
+    SHOPPING("Shopping List", Tab.FOOD, null, "From your recipes, or by hand", "groceries"),
     FITS("What Fits Today", Tab.FOOD, null, "Your foods and recipes for what's left of the day", "suggest remaining macros ideas"),
     WATER("Water", Tab.FOOD, null, "Drinks and your daily target", "hydration drink glass"),
     CAFFEINE("Caffeine", Tab.FOOD, null, "What you had and about how much is left", "coffee tea energy drink"),
@@ -137,10 +137,12 @@ private class Hit(val title: String, val detail: String, val open: (() -> Unit)?
 /** Settings by what you'd want to do there. */
 val settingWords = mapOf(
     SettingsPage.PROFILE to "name photo avatar", SettingsPage.GOALS to "change protein goal calories macros carbs fat calorie calculation target", SettingsPage.WEIGHT to "goal weight body fat pace bodyweight", SettingsPage.BODY to "height sex dexa scan calibration",
-    SettingsPage.STRENGTH to "strength standards mapping level", SettingsPage.ACTIVITY to "steps goal workouts per week sleep goal", SettingsPage.ACTIVE_DAY to "active day hours", SettingsPage.SLEEP to "bedtime reminder wake time", SettingsPage.WORKOUT to "rest timer weight step rpe rir effort units",
-    SettingsPage.PORTIONS to "hand palm fist portion", SettingsPage.AI to "api key gemini openrouter groq ollama ai provider coach", SettingsPage.NO_KEY to "copy paste prompt", SettingsPage.FOODS to "food database usda fatsecret open food facts barcode",
+    SettingsPage.STRENGTH to "strength standards mapping level", SettingsPage.ACTIVITY to "steps goal workouts per week sleep goal", SettingsPage.ACTIVE_DAY to "active day hours", SettingsPage.SLEEP to "bedtime reminder wake time wind-down", SettingsPage.ALARM to "alarm clock wake up snooze puzzle math ring", SettingsPage.TAGS to "primary secondary tags fresh tired strength", SettingsPage.MUSCLES to "muscle map mapping exercises",
+    SettingsPage.DELETED to "deleted exercise restore bring back", SettingsPage.WORKOUT to "rest timer weight step rpe rir effort units",
+    SettingsPage.PORTIONS to "hand palm fist portion", SettingsPage.AI to "api key gemini openrouter groq ollama ai provider coach", SettingsPage.NO_KEY to "copy paste prompt", SettingsPage.FOODS to "food database usda fatsecret open food facts barcode upload account share",
     SettingsPage.APPS to "connect apps devices strava garmin fitbit oura", SettingsPage.HEALTH to "connect health connect permissions sync mock sample data", SettingsPage.GOOGLE to "google health oauth client sign in", SettingsPage.RENPHO to "scale renpho", SettingsPage.WIDGETS to "home screen widget",
-    SettingsPage.BACKUP to "backup restore export csv fitnotes", SettingsPage.MEALS to "meal names order rename breakfast custom meals", SettingsPage.NUTRIENTS to "nutrient goals fiber sodium vitamins", SettingsPage.DIET to "allergies allergens gluten lactose vegan vegetarian dietary restrictions",
+    SettingsPage.BACKUP to "backup restore export import csv fitnotes google drive sync cloud data", SettingsPage.HUB_LOOK to "appearance theme look dark light glass template color accent", SettingsPage.HUB_NOTES to "notifications", SettingsPage.HUB_APP to "update version setup guide", SettingsPage.ABOUT to "credits support kofi licenses about",
+    SettingsPage.HUB_WORKOUTS to "cardio tracking", SettingsPage.MEALS to "meal names order rename breakfast custom meals", SettingsPage.NUTRIENTS to "nutrient goals fiber sodium vitamins", SettingsPage.DIET to "allergies allergens gluten lactose vegan vegetarian dietary restrictions",
     SettingsPage.REMINDERS to "enable reminders notifications water weight meals workout medication", SettingsPage.DASHBOARD to "dashboard cards order hide presets layout home", SettingsPage.AUTOMATION to "tasker nfc tag quick settings tile shortcuts automation", SettingsPage.UNITS to "change units water ounces glucose mmol")
 
 fun findSettings(query: String): List<SettingsPage> = query.lowercase().split(" ").filter { it.isNotBlank() }.let { words ->
@@ -161,7 +163,8 @@ private fun SearchScreen(w: World, back: () -> Unit) {
     var logged by remember { mutableStateOf<List<FoodLogEntry>>(emptyList()) }
     val q = query.trim()
     LaunchedEffect(q) { logged = if (q.length < 2) emptyList() else { kotlinx.coroutines.delay(150); attempt { foods.findLogged(q) }.getOrDefault(emptyList()) } }
-    val hits = remember(q, saved, recipes, measures, logged, w.sets) {
+    val kept by remember { w.dao.exercises() }.collectAsState(emptyList())
+    val hits = remember(q, saved, recipes, measures, logged, w.sets, kept) {
         if (q.length < 2) emptyList() else {
             val words = q.lowercase().split(" ").filter { it.isNotBlank() }
             fun fits(text: String) = text.lowercase().let { t -> words.all { it in t } }
@@ -171,7 +174,7 @@ private fun SearchScreen(w: World, back: () -> Unit) {
                 "Recipes" to recipes.filter { fits(it.name + " " + it.tags.orEmpty()) }.take(8).map { r -> Hit(r.name, r.labels.joinToString().ifEmpty { "Saved recipe" }) { w.openFood("recipe:${r.id}") } },
                 "Foods" to findSaved(q, saved).take(8).map { f -> Hit(f.name, listOf(f.brand, "${Math.round(f.kcal)} kcal per ${if (f.perServing) "serving" else "100 ${if (f.ml) "ml" else "g"}"}").filter { it.isNotBlank() }.joinToString(", ")) { w.openFood("food:${f.id}") } },
                 "Food Diary" to logged.take(8).map { e -> Hit(e.name, "${dayTitle(LocalDate.parse(e.date))}, ${e.meal}, ${Math.round(e.macros.kcal)} kcal") { w.openFood("day:${e.date}") } },
-                "Exercises" to library(w.sets, emptyList()).filter { fits(it.name) }.take(8).map { l -> w.sets.filter { it.exercise == l.name && it.done }.let { mine -> Hit(l.name, if (mine.isEmpty()) l.category else "${mine.map { it.date }.distinct().size} workouts, last ${dayTitle(LocalDate.parse(mine.maxOf { it.date }))}", w.openLog) } },
+                "Exercises" to library(w.sets, kept).filter { fits(it.name) }.take(8).map { l -> w.sets.filter { it.exercise == l.name && it.done }.let { mine -> Hit(l.name, if (mine.isEmpty()) l.category else "${mine.map { it.date }.distinct().size} workouts, last ${dayTitle(LocalDate.parse(mine.maxOf { it.date }))}", w.openLog) } },
                 "Measurements" to measures.filter { fits(it.name) }.groupBy { it.name }.map { (name, l) -> Hit(name, "${fmt(l.last().value)} in, ${dayTitle(LocalDate.parse(l.last().date))}") { w.go(Place.MEASURES) } }
             ).filter { it.second.isNotEmpty() }
         }

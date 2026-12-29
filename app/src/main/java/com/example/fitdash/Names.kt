@@ -119,9 +119,9 @@ data class MergeRecord(val sets: List<Long>, val plans: List<Long>, val source: 
     }
 }
 
-private fun Exercise.json() = JSONObject().put("name", name).put("category", category).put("favorite", favorite).put("notes", notes).put("increment", increment).put("rest", rest).put("graph", graph)
+private fun Exercise.json() = JSONObject().put("name", name).put("category", category).put("favorite", favorite).put("notes", notes).put("increment", increment).put("rest", rest).put("graph", graph).put("low", repLow).put("high", repHigh).put("hidden", hidden)
 private fun JSONObject.exercise() = Exercise(getString("name"), getString("category"), getBoolean("favorite"), getString("notes"), if (has("increment")) getDouble("increment") else null,
-    if (has("rest")) getInt("rest") else null, if (has("graph")) getString("graph") else null)
+    if (has("rest")) getInt("rest") else null, if (has("graph")) getString("graph") else null, if (has("low")) getInt("low") else null, if (has("high")) getInt("high") else null, optBoolean("hidden"))
 
 /** Moves everything called `source` to `target`. Set roles, weights and raw names aren't touched. */
 fun merge(state: NameState, source: String, target: String, by: String = BY_YOU): Pair<NameState, MergeRecord> {
@@ -129,7 +129,7 @@ fun merge(state: NameState, source: String, target: String, by: String = BY_YOU)
     val to = state.exercises[target]
     // A favorite stays one, notes are joined, and the target's own defaults win
     val joined = if (from == null) to else Exercise(target, (to ?: from).category, from.favorite || to?.favorite == true, listOfNotNull(to?.notes, from.notes).filter { it.isNotBlank() }.distinct().joinToString("\n"),
-        to?.increment ?: from.increment, to?.rest ?: from.rest, to?.graph ?: from.graph)
+        to?.increment ?: from.increment, to?.rest ?: from.rest, to?.graph ?: from.graph, to?.repLow ?: from.repLow, to?.repHigh ?: from.repHigh)
     val old = state.aliases.values.filter { it.rawName == source || it.canonicalName == source }
     val record = MergeRecord(state.sets.filter { it.name == source }.map { it.id }, state.plans.filter { it.name == source }.map { it.id }, from, to, joined, old)
     fun List<NamedRow>.moved() = map { if (it.name == source) it.copy(name = target) else it }
@@ -155,8 +155,8 @@ private fun <T> SupportSQLiteDatabase.rows(sql: String, read: (android.database.
 private fun loadNames(db: SupportSQLiteDatabase) = NameState(
     db.rows("SELECT id, exercise, rawName FROM SetEntry") { NamedRow(it.getLong(0), it.getString(1), it.getString(2)) },
     db.rows("SELECT id, exercise FROM RoutineExercise") { NamedRow(it.getLong(0), it.getString(1)) },
-    db.rows("SELECT name, category, favorite, notes, increment, rest, graph FROM Exercise") { Exercise(it.getString(0), it.getString(1), it.getInt(2) != 0, it.getString(3),
-        if (it.isNull(4)) null else it.getDouble(4), if (it.isNull(5)) null else it.getInt(5), it.getString(6)) }.associateBy { it.name },
+    db.rows("SELECT name, category, favorite, notes, increment, rest, graph, repLow, repHigh, hidden FROM Exercise") { Exercise(it.getString(0), it.getString(1), it.getInt(2) != 0, it.getString(3),
+        if (it.isNull(4)) null else it.getDouble(4), if (it.isNull(5)) null else it.getInt(5), it.getString(6), if (it.isNull(7)) null else it.getInt(7), if (it.isNull(8)) null else it.getInt(8), it.getInt(9) != 0) }.associateBy { it.name },
     db.rows("SELECT rawName, canonicalName, role, source FROM ExerciseAlias") { q -> ExerciseAlias(q.getString(0), q.getString(1), SessionRole.entries.firstOrNull { it.name == q.getString(2) }, q.getString(3)) }.associateBy { it.rawName })
 
 private fun writeNames(db: SupportSQLiteDatabase, old: NameState, new: NameState) {
@@ -165,7 +165,7 @@ private fun writeNames(db: SupportSQLiteDatabase, old: NameState, new: NameState
             rows.chunked(500).forEach { some -> db.execSQL("UPDATE $table SET exercise = ? WHERE id IN (${some.joinToString { "${it.id}" }})", arrayOf(name)) } }
     (old.exercises.keys - new.exercises.keys).forEach { db.execSQL("DELETE FROM Exercise WHERE name = ?", arrayOf(it)) }
     new.exercises.values.filter { old.exercises[it.name] != it }.forEach { e ->
-        db.execSQL("INSERT OR REPLACE INTO Exercise (name, category, favorite, notes, increment, rest, graph) VALUES (?, ?, ?, ?, ?, ?, ?)", arrayOf<Any?>(e.name, e.category, if (e.favorite) 1 else 0, e.notes, e.increment, e.rest, e.graph)) }
+        db.execSQL("INSERT OR REPLACE INTO Exercise (name, category, favorite, notes, increment, rest, graph, repLow, repHigh, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", arrayOf<Any?>(e.name, e.category, if (e.favorite) 1 else 0, e.notes, e.increment, e.rest, e.graph, e.repLow, e.repHigh, if (e.hidden) 1 else 0)) }
     (old.aliases.keys - new.aliases.keys).forEach { db.execSQL("DELETE FROM ExerciseAlias WHERE rawName = ?", arrayOf(it)) }
     new.aliases.values.filter { old.aliases[it.rawName] != it }.forEach { a ->
         db.execSQL("INSERT OR REPLACE INTO ExerciseAlias (rawName, canonicalName, role, source) VALUES (?, ?, ?, ?)", arrayOf(a.rawName, a.canonicalName, a.role?.name, a.source)) }

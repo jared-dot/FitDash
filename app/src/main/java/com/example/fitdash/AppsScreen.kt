@@ -158,7 +158,7 @@ fun GoogleHealthPage(resumes: Int, changed: () -> Unit) {
 }
 
 @Composable
-private fun CopyRow(label: String, value: String) {
+fun CopyRow(label: String, value: String) {
     val context = LocalContext.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Text(label, color = Muted, fontSize = 13.sp); Text(value.ifEmpty { "Couldn't be read" }, color = Ink, fontSize = 14.sp, lineHeight = 19.sp) }

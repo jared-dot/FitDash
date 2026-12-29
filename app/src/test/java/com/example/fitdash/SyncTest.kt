@@ -198,24 +198,15 @@ class SyncTest {
         assertEquals(listOf("Run"), planHistory(h, logged, false).activities.map { it.name })
     }
 
-    @Test fun `imports never change which exercise was primary`() {
-        val movements = Movements()
+    @Test fun `imports take over tags that are in the file and make none up`() {
         val mine = listOf(set(1, "Flat Barbell Bench Press", "17:00"), set(2, "Lat Pulldown", "17:20", category = "Back", position = 2))
-        assertEquals(listOf(SessionRole.PRIMARY, SessionRole.PRIMARY), assignRoles(mine, movements).map { it.sessionRole })
-        // An older file with another press on the same day goes after yours, so yours stays primary
         val csv = "Date,Exercise,Category,Weight (lbs),Reps\n2026-12-23,Incline Dumbbell Bench Press,Chest,60,10\n2026-12-23,Lat Pulldown,Back,120,10\n2026-12-01,Incline Dumbbell Bench Press,Chest,55,10\n"
         val t = readTables("sets.csv", csv.toByteArray()).single()
         val plan = planTable(t, t.kind, mapColumns(t.head, t.kind), ImportOptions(), Existing(sets = mine), zone, today)
-        assertEquals(3, plan.sets.size)
-        val all = assignRoles(mine + plan.sets.mapIndexed { i, s -> s.copy(id = 100L + i) }, movements).associateBy { it.id }
-        assertEquals(listOf(SessionRole.PRIMARY, SessionRole.PRIMARY), listOf(1L, 2L).map { all.getValue(it).sessionRole }); assertEquals(SessionRole.SECONDARY, all.getValue(100).sessionRole); assertEquals(SessionRole.PRIMARY, all.getValue(102).sessionRole)
-        // A role you set by hand isn't touched, and one in the file is kept
+        assertEquals(3, plan.sets.size); assertTrue(plan.sets.all { it.sessionRole == SessionRole.NONE })
         val light = mine.map { it.copy(sessionRole = SessionRole.SECONDARY, roleFrom = RoleFrom.YOU) }
-        assertEquals(light, assignRoles(light + plan.sets.mapIndexed { i, s -> s.copy(id = 100L + i) }, movements).take(2))
         val marked = readTables("x.csv", exportCsv(light).toByteArray()).single()
         assertEquals(listOf(SessionRole.SECONDARY to RoleFrom.IMPORT, SessionRole.SECONDARY to RoleFrom.IMPORT), planTable(marked, marked.kind, mapColumns(marked.head, marked.kind), ImportOptions(), Existing(), zone, today).sets.map { it.sessionRole to it.roleFrom })
-        // Imported sessions aren't sets, so they can't take a slot at all
-        assertEquals(mine, assignRoles(mine, movements))
     }
 
     // ---- Files ----

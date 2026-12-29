@@ -40,8 +40,8 @@ fun categoryOf(category: String, name: String): String {
     }
 }
 
-/** Built-in exercises, plus everything logged or imported, plus custom ones. */
-fun library(sets: List<SetEntry>, saved: List<Exercise>): List<Lift> {
+/** Built-in exercises, plus everything logged or imported, plus custom ones. The ones you deleted are left out, unless they're asked for with `deleted`. */
+fun library(sets: List<SetEntry>, saved: List<Exercise>, deleted: Boolean = false): List<Lift> {
     val all = linkedMapOf<String, Lift>()
     for ((c, names) in builtIn) for (n in names) all[n.lowercase()] = Lift(n, c, false)
     for (s in sets) if (s.exercise.isNotBlank())
@@ -50,6 +50,7 @@ fun library(sets: List<SetEntry>, saved: List<Exercise>): List<Lift> {
         val known = all[e.name.lowercase()]
         all[e.name.lowercase()] = known?.copy(favorite = e.favorite) ?: Lift(e.name, categoryOf(e.category, e.name), e.favorite)
     }
+    if (!deleted) saved.filter { it.hidden }.forEach { all.remove(it.name.lowercase()) }
     return all.values.sortedBy { plainName(it.name).lowercase() }
 }
 

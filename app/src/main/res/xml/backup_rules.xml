@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <exclude domain="sharedpref" path="secrets.xml" />
+    <exclude domain="sharedpref" path="drive.xml" />
     <exclude domain="sharedpref" path="health_cache.xml" />
     <exclude domain="file" path="drafts/" />
     <exclude domain="file" path="progress/" />

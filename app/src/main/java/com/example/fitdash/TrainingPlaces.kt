@@ -65,27 +65,29 @@ fun AnalysisSection(w: World, from: LocalDate) {
     var chosen by rememberSaveable { mutableStateOf<Muscle?>(null) }
     var back by rememberSaveable { mutableStateOf(false) }
     var opened by remember { mutableStateOf(false) }
-    val sets = remember(w.sets, from, rules) { muscleVolume(w.sets, from, to, rules) }
+    val sets = remember(w.sets, from, rules, OwnMuscles.all) { muscleVolume(w.sets, from, to, rules) }
     val colors = remember(sets, rules, Look.now) { volumeColors(sets, rules) }
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     fun count(n: Double) = "${fmt(tenth(n))} ${if (n == 1.0) "set" else "sets"}"
-    fun words(m: Muscle) = sets.getValue(m).let { n -> "${m.label}, ${count(n)}, ${volumeState(n, rules).label.lowercase()}" }
-    val tap = { m: Muscle -> chosen = tapped(chosen, m) }
+    val light = remember(sets, rules) { lightVolume(sets, rules) }
+    fun words(plate: List<Muscle>) = plate.joinToString(". ") { m -> sets.getValue(m).let { n -> "${m.label}, ${count(n)}, ${volumeState(n, rules).label.lowercase()}" } }
+    val tap = { plate: List<Muscle> -> chosen = tapped(chosen, plate.toPick(chosen, colors)) }
     Group {
         // Tall enough to see the muscles, and on a phone low enough for what a tap brings up to show below it
         val tall = (LocalConfiguration.current.screenHeightDp * if (wide) 0.60f else 0.47f).coerceIn(320f, 720f).dp
+        if (!wide) Segments(listOf("Front", "Back"), if (back) 1 else 0, compact = true) { back = it == 1 }
         Box(Modifier.fillMaxWidth()) {
             if (wide) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { listOf(false, true).forEach { b ->
-                Column(horizontalAlignment = Alignment.CenterHorizontally) { BodyFigure(b, colors, chosen, ::words, Modifier.height(tall), tap); Caption(if (b) "Back" else "Front") } } }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) { BodyFigure(b, colors, chosen, ::words, Modifier.height(tall), light, tap); Caption(if (b) "Back" else "Front") } } }
             else {
-                Crossfade(back, Modifier.fillMaxWidth(), tween(220), "side") { b -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { BodyFigure(b, colors, chosen, ::words, Modifier.height(tall), tap) } }
+                Crossfade(back, Modifier.fillMaxWidth(), tween(220), "side") { b -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { BodyFigure(b, colors, chosen, ::words, Modifier.height(tall), light, tap) } }
                 // The other side waits in the corner, in its colors, and a tap turns the body around
                 Column(Modifier.align(Alignment.BottomEnd).clip(SmallShape).clickable(role = Role.Button) { back = !back }.semantics { contentDescription = if (back) "Show the front" else "Show the back" }.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     MiniSide(!back, colors, 82.dp); Text(if (back) "Front" else "Back", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
             }
             if (chosen != null) Row(Modifier.align(Alignment.TopStart).clip(ButtonShape).background(FieldBg).border(1.dp, Line, ButtonShape).clickable(role = Role.Button) { chosen = null }.heightIn(min = 38.dp).padding(start = 12.dp, end = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("All muscles", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium); Icon24(Ico.Close, null, Muted, 14.dp)
+                Text("All Muscles", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium); Icon24(Ico.Close, null, Muted, 14.dp)
             }
         }
         val m = chosen
@@ -93,6 +95,9 @@ fun AnalysisSection(w: World, from: LocalDate) {
         else {
             val n = sets.getValue(m); val state = volumeState(n, rules)
             Rule()
+            // Where two muscles share a plate, both are one tap away
+            val plate = listOf(back, !back).firstNotNullOfOrNull { b -> BodySide.of(b).plates.firstOrNull { m in it && it.size > 1 } }
+            if (plate != null) Segments(plate.map { it.label }, plate.indexOf(m), compact = true) { chosen = plate[it] }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) { Text(m.label, color = Ink, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold); Text("${count(n)} ${weekWords(from)}", color = Muted, fontSize = 14.sp) }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Icon24(iconOf(state), null, volumeColor(state), 16.dp); Text(state.label, color = volumeColor(state), fontSize = 14.sp, fontWeight = FontWeight.Medium) }
@@ -105,7 +110,7 @@ fun AnalysisSection(w: World, from: LocalDate) {
     val shown = chosen
     if (shown != null) Group {
         CardHead("What Trained It", Pink)
-        val mine = remember(w.sets, from, shown, rules) { w.sets.filter { s -> s.date >= "$from" && s.date <= "$to" && working(s, rules) && shown in musclesOf(s.exercise, s.category).all }.groupBy { it.exercise }.toList().sortedByDescending { it.second.size } }
+        val mine = remember(w.sets, from, shown, rules, OwnMuscles.all) { w.sets.filter { s -> s.date >= "$from" && s.date <= "$to" && working(s, rules) && shown in musclesOf(s.exercise, s.category).all }.groupBy { it.exercise }.toList().sortedByDescending { it.second.size } }
         if (mine.isEmpty()) Caption("Nothing did ${weekWords(from)}.")
         mine.forEach { (name, l) -> Fact(plainName(name).ifEmpty { name }, "${count(l.size.toDouble())}${if (shown in musclesOf(name, l.first().category).primary) "" else ", helping"}") }
     }
@@ -129,17 +134,17 @@ fun AnalysisSection(w: World, from: LocalDate) {
             val halves = listOf(0.0, 0.25, 0.5, 1.0)
             Segments(halves.map { fmt(it) }, halves.indexOf(rules.half), compact = true) { save("volume_half", "${halves[it]}") }
             CheckRow("Only sets of RPE 6 or harder", rules.hardOnly, "Sets without a rating still count") { prefs(context).edit().putBoolean("volume_hard", it).apply(); rules = volumeRules(context) }
-            Caption("Warm-ups never count. 10 to 20 sets a week is a common range for building muscle, not a rule. Which muscles an exercise works goes by its name. The neck, shins and hands on the map aren't counted.")
+            Caption("Warm-ups never count. 10 to 20 sets a week is a common range for building muscle, not a rule. Which muscles an exercise works goes by its name, unless you set them yourself under Exercise Muscles in Settings. The neck, shins and hands on the map aren't counted.")
         }
     }
-    val spread = remember(w.sets, from, rules) { balance(w.sets, from, to, rules) }
+    val spread = remember(w.sets, from, rules, OwnMuscles.all) { balance(w.sets, from, to, rules) }
     if (spread.values.sum() > 0) Group {
         CardHead("Balance", Violet)
         balanceWords(spread)?.let { Text(it, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
         val most = spread.values.max()
         spread.forEach { (k, n) -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Text(k.label, Modifier.width(44.dp), color = Muted, fontSize = 14.sp); Bar(n / most.toFloat(), when (k) { Work.PUSH -> Pink; Work.PULL -> Blue; Work.LEGS -> Teal; Work.CORE -> Gold }, Modifier.weight(1f).height(9.dp)); Text("$n", Modifier.width(26.dp), color = Ink, fontSize = 14.sp, textAlign = TextAlign.End) } }
         // What's been left out lately says nothing about a week further back
-        val quiet = remember(w.sets, rules, from) { if (from == startOfWeek(today)) neglected(w.sets, today, rules) else emptyList() }
+        val quiet = remember(w.sets, rules, from, OwnMuscles.all) { if (from == startOfWeek(today)) neglected(w.sets, today, rules) else emptyList() }
         if (quiet.isNotEmpty()) { Rule(); Text(if (quiet.size > 6) "Most muscles got little work in the last two weeks" else "Little work in two weeks: ${quiet.joinToString { it.label.lowercase() }}", color = Orange, fontSize = 14.sp, lineHeight = 20.sp) }
     }
 
@@ -176,7 +181,8 @@ fun AnalysisSection(w: World, from: LocalDate) {
 @Composable
 private fun MusclePanel(w: World, m: Muscle, now: Double, from: LocalDate, rules: VolumeRules, close: () -> Unit) {
     val today = LocalDate.now()
-    val mine = remember(w.sets, m) { w.sets.filter { s -> working(s, rules) && m in musclesOf(s.exercise, s.category).all } }
+    val mine = remember(w.sets, m, OwnMuscles.all) { w.sets.filter { s -> working(s, rules) && m in musclesOf(s.exercise, s.category).all } }
+    val kept by remember { w.dao.exercises() }.collectAsState(emptyList())
     Panel(m.label, close, sheet = true) {
         Caption(m.anatomy)
         volumeState(now, rules).let { Fact(weekWords(from).replaceFirstChar { c -> c.uppercase() }, "${fmt(tenth(now))} sets, ${it.label.lowercase()}", volumeColor(it)) }
@@ -184,7 +190,7 @@ private fun MusclePanel(w: World, m: Muscle, now: Double, from: LocalDate, rules
         CardHead("Last 12 Weeks", Pink)
         Bars((11 downTo 0).map { a -> startOfWeek(today).minusWeeks(a.toLong()).let { s -> muscleVolume(mine, s, s.plusDays(6), rules).getValue(m).takeIf { it > 0 } } }, Pink, rules.low.toDouble(), "Weekly sets for ${m.label}")
         listOf("Works it directly" to true, "Works it along the way" to false).forEach { (title, main) ->
-            val list = library(w.sets, emptyList()).filter { l -> musclesOf(l.name, l.category).let { if (main) m in it.primary else m in it.secondary } }
+            val list = library(w.sets, kept).filter { l -> musclesOf(l.name, l.category).let { if (main) m in it.primary else m in it.secondary } }
             if (list.isNotEmpty()) {
                 Rule(); CardHead(title)
                 list.map { l -> l to mine.filter { it.exercise == l.name } }.sortedByDescending { it.second.size }.take(8).forEach { (l, s) ->
@@ -224,7 +230,7 @@ fun RecordsPlace(w: World) {
             if (i > 0) Rule()
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon24(Ico.Trophy, null, Gold, 18.dp)
-                Column(Modifier.weight(1f)) { Text(plainName(s.exercise).ifEmpty { s.exercise }, color = Ink, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis); Caption(dayTitle(LocalDate.parse(s.date)) + if (s.sessionRole == SessionRole.SECONDARY) ", secondary" else "") }
+                Column(Modifier.weight(1f)) { Text(plainName(s.exercise).ifEmpty { s.exercise }, color = Ink, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis); Caption(dayTitle(LocalDate.parse(s.date)) + if (s.sessionRole.tired) ", while tired" else "") }
                 Column(horizontalAlignment = Alignment.End) { Text("${fmt(s.weight)} lbs × ${s.reps}", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold); Caption("1RM about ${fmt(tenth(s.e1rm))}") }
             }
         }
@@ -314,7 +320,7 @@ fun ConsistencyPlace(w: World) {
     }
     Group { CardHead("Workouts a Week", Pink); Bars((15 downTo 0).map { a -> startOfWeek(today).minusWeeks(a.toLong()).let { s -> (0L..6L).count { "${s.plusDays(it)}" in trained }.toDouble().takeIf { it > 0 } } }, Pink, w.t.gym.toDouble(), "Workouts each week") }
     if (missed.isNotEmpty()) Group { CardHead("Missed Planned Workouts", Orange); missed.takeLast(8).asReversed().forEach { Fact(dayTitle(it), "Not done") } }
-    open?.let { d -> DayPanel(d, w.sets, trophies(w.sets), null, w.movements, { s -> keep { flipRole(w.dao, s) } }) { open = null } }
+    open?.let { d -> DayPanel(d, w.sets, trophies(w.sets), null, w.movements, { s, role -> keep { tag(w.dao, s, role) } }) { open = null } }
 }
 
 // ---- Cardio ----

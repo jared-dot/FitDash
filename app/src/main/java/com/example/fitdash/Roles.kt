@@ -1,15 +1,24 @@
 package com.example.fitdash
 
-/** Whether sets were done fresh or tired. Only primary sets rate a lift. Secondary ones count as volume and for their own records. */
-enum class SessionRole(val label: String) { PRIMARY("Primary"), SECONDARY("Secondary") }
+/**
+ * Whether an exercise was done fresh or tired that day. You're the one who says so: nothing here follows from the order of a workout. Sets without a tag count
+ * like primary ones, and only the ones marked secondary stay out of the strength level. They still count as volume and for their own records.
+ * `plain` says it in everyday words, and it's always shown next to the label. `effect` is what it does.
+ */
+enum class SessionRole(val label: String, val plain: String, val effect: String) {
+    PRIMARY("Primary", "main lift, done fresh", "Counts toward your strength level."),
+    SECONDARY("Secondary", "done later, already tired", "Stays out of your strength level, so a tired lift can't pull it down."),
+    NONE("No tag", "nothing marked", "Counts toward your strength level, just like Primary.");
+    val tired get() = this == SECONDARY
+}
 
-/** Who decided a set's role. AUTO follows the workout's order, IMPORT came with an old marked name, and YOU is a tap. */
+/** Who decided a set's role. AUTO is one that a version before 1.1.1 gave by the order of the workout, IMPORT came with a file or a marked name, and YOU is a tap. */
 enum class RoleFrom { AUTO, IMPORT, YOU }
 
-/** What a lift trains. Two lifts of one movement share the slot for being done fresh, and different movements never compete. */
+/** What a lift trains. */
 enum class Movement { SQUAT, HINGE, HORIZONTAL_PUSH, HORIZONTAL_PULL, VERTICAL_PULL, OHP }
 
-/** Null for exercises that aren't part of the strength level. They never take a slot, so push-ups to warm up can't demote a bench press. */
+/** Null for exercises that aren't part of the strength level. Only the ones that are show the tag an older version gave them. */
 fun movementOf(name: String, match: Match?): Movement? {
     fun has(pattern: String) = Regex("\\b($pattern)\\b").containsMatchIn(mappingKey(name).replace('-', ' '))
     return when (match?.core) {
@@ -33,50 +42,21 @@ class Movements(private val mapping: Map<String, ExerciseMapping> = emptyMap()) 
     }
 }
 
-/**
- * Gives every set its role. Within a day, sets are grouped by exercise first, so supersets and split blocks count once. The first
- * exercise of a movement is primary and later ones are secondary. Roles from you or an import are never changed, so a light day stays
- * secondary even when the lift comes first, and sets added next to them follow.
- */
-fun assignRoles(sets: List<SetEntry>, movements: Movements): List<SetEntry> {
-    val roles = HashMap<Long, SessionRole>()
-    for (day in sets.groupBy { it.date }.values) {
-        val taken = mutableSetOf<Movement>()
-        // Planned exercises go last, so one that gets skipped never holds a slot
-        val (started, planned) = sessions(day).partition { s -> s.sets.any { it.done } }
-        for (s in started + planned) {
-            val movement = movements[s.name]
-            var role = s.sets.firstOrNull { it.roleFrom != RoleFrom.AUTO }?.sessionRole
-                ?: if (movement != null && movement in taken) SessionRole.SECONDARY else SessionRole.PRIMARY
-            for (set in s.sets) {
-                if (set.roleFrom != RoleFrom.AUTO) role = set.sessionRole
-                roles[set.id] = role
-                if (role == SessionRole.PRIMARY && movement != null) taken.add(movement)
-            }
-        }
-    }
-    return sets.map { s -> roles[s.id]?.takeIf { it != s.sessionRole }?.let { s.copy(sessionRole = it) } ?: s }
+/** The tag an exercise has on a day. Sets added to it later get the same one. */
+fun roleOn(date: String, name: String, all: List<SetEntry>): SessionRole = all.firstOrNull { it.date == date && it.exercise.equals(name, ignoreCase = true) }?.sessionRole ?: SessionRole.NONE
+
+/** Tags every set of an exercise on that day. */
+suspend fun tag(dao: SetDao, s: Session, role: SessionRole) = dao.setRole(s.sets.first().date, s.name, role, if (role == SessionRole.NONE) RoleFrom.AUTO else RoleFrom.YOU)
+
+/** Which tags to take off: all of them, or only the ones that came from the order of a workout. `exercise` narrows it down to one. */
+fun taggedSets(all: List<SetEntry>, exercise: String? = null, byOrder: Boolean = false): List<SetEntry> =
+    all.filter { it.sessionRole != SessionRole.NONE && (exercise == null || it.exercise.equals(exercise, ignoreCase = true)) && (!byOrder || it.roleFrom == RoleFrom.AUTO) }
+
+/** Takes the tags off, and offers to put every one of them back. */
+suspend fun clearTags(dao: SetDao, sets: List<SetEntry>) {
+    dao.tagAll(sets, SessionRole.NONE, RoleFrom.AUTO)
+    Undo.offer("${plural(sets.size, "set")} no longer tagged") { sets.groupBy { it.sessionRole to it.roleFrom }.forEach { (was, l) -> dao.tagAll(l, was.first, was.second) } }
 }
 
-/** The role an exercise has on a day, or would get if it were added now. */
-fun roleOn(date: String, name: String, all: List<SetEntry>, movements: Movements): SessionRole {
-    val day = all.filter { it.date == date }
-    day.firstOrNull { it.exercise.equals(name, ignoreCase = true) }?.let { return it.sessionRole }
-    val next = SetEntry(id = -1, date = date, exercise = name, category = "", weight = 0.0, reps = 1, position = (day.maxOfOrNull { it.position } ?: 0) + 1)
-    return assignRoles(day + next, movements).last().sessionRole
-}
-
-/** Writes changed roles back. Only automatic ones are touched, and only that column, so an edit made meanwhile is safe. */
-suspend fun saveRoles(dao: SetDao, stored: List<SetEntry>, assigned: List<SetEntry>) {
-    val was = stored.associate { it.id to it.sessionRole }
-    assigned.filter { was[it.id] != it.sessionRole }.groupBy { it.sessionRole }.forEach { (role, sets) ->
-        sets.map { it.id }.chunked(500).forEach { dao.saveAutoRoles(it, role) }
-    }
-}
-
-/** One tap in the workout: primary becomes secondary and back, for that exercise on that day. */
-suspend fun flipRole(dao: SetDao, s: Session) =
-    dao.setRole(s.sets.first().date, s.name, if (s.role == SessionRole.PRIMARY) SessionRole.SECONDARY else SessionRole.PRIMARY, RoleFrom.YOU)
-
-/** The sets that speak for a lift's strength: the primary ones, or all of them if it's only ever done as a secondary. */
-fun headline(sets: List<SetEntry>): List<SetEntry> = sets.filter { it.sessionRole == SessionRole.PRIMARY && it.done }.ifEmpty { sets }
+/** The sets that speak for a lift's strength: the ones done fresh, or all of them if it's only ever done tired. Warm-ups never do. */
+fun headline(sets: List<SetEntry>): List<SetEntry> = sets.filter { !it.warmup }.let { l -> l.filter { !it.sessionRole.tired && it.done }.ifEmpty { l } }

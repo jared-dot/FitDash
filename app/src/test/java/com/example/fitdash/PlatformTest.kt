@@ -100,13 +100,13 @@ class PlatformTest {
         assertEquals("a copied plate is its own", 2, copy.take(3).mapNotNull { it.scan }.distinct().size + 1); assertFalse(copy.any { it.scan == "a" }); assertEquals(copy[0].scan, copy[2].scan); assertNull(copy[1].scan)
     }
 
-    @Test fun `a shopping list adds up the week`() {
-        val r = Recipe(SavedRecipe(id = 7, name = "Bowl", servings = 2.0), listOf(RecipeIngredient(recipeId = 7, position = 0, name = "Rice", amountText = "200 g", grams = 200.0, kcal = 1.0, protein = 0.0, carbs = 0.0, fat = 0.0), RecipeIngredient(recipeId = 7, position = 1, name = "Salt", amountText = "1 pinch", kcal = 0.0, protein = 0.0, carbs = 0.0, fat = 0.0)))
-        fun p(name: String, id: Long?, servings: Double, logged: Boolean = false) = PlannedMeal(date = "2026-12-28", meal = Meal.Dinner, name = name, recipeId = id, servings = servings, kcal = 1.0, protein = 0.0, carbs = 0.0, fat = 0.0, logged = logged)
-        val l = shoppingFor(listOf(p("Bowl", 7, 2.0), p("Bowl", 7, 1.0), p("Bowl", 7, 5.0, logged = true), p("Yogurt", null, 1.0)), mapOf(7L to r))
-        assertEquals(listOf("Rice" to "300 g", "Salt" to "1 pinch + 0.5 × 1 pinch", "Yogurt" to "1 serving"), l.map { it.name to it.amount })
-        assertEquals(listOf("2027-01-04", false), shiftedPlan(listOf(p("Bowl", 7, 1.0, true)), 1).single().let { listOf(it.date, it.logged) })
-        assertEquals(listOf("400 g", "2 pinch"), scaled(r.ingredients, 2.0).map { it.amountText })
+    @Test fun `a shopping list takes a recipe's ingredients and puts the same ones together`() {
+        fun part(name: String, amount: String, grams: Double?) = RecipeIngredient(recipeId = 7, position = 0, name = name, amountText = amount, grams = grams, kcal = 1.0, protein = 0.0, carbs = 0.0, fat = 0.0)
+        val r = Recipe(SavedRecipe(id = 7, name = "Bowl", servings = 2.0), listOf(part("Rice", "200 g", 200.0), part("Salt", "1 pinch", null), part(SITE_NUMBERS, "all servings", null)))
+        assertEquals(listOf("Rice" to "200 g", "Salt" to "1 pinch"), shoppingFor(r).map { it.name to it.amount }); assertEquals(listOf("Rice" to "300 g", "Salt" to "1.5 × 1 pinch"), shoppingFor(r, 3.0).map { it.name to it.amount })
+        val (old, new) = joinShopping(listOf(ShoppingItem(id = 1, name = "rice", amount = "100 g"), ShoppingItem(id = 2, name = "Salt", amount = "1 pinch", checked = true)), shoppingFor(r))
+        assertEquals(listOf(1L to "300 g"), old.map { it.id to it.amount }); assertEquals("what's ticked was bought already", listOf("Salt" to "1 pinch"), new.map { it.name to it.amount })
+        assertEquals(listOf("400 g", "2 pinch"), scaled(r.ingredients.take(2), 2.0).map { it.amountText })
     }
 
     @Test fun `a recipe page is read from its own description`() {

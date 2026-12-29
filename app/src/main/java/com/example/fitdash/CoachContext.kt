@@ -7,7 +7,7 @@ import kotlin.math.roundToInt
 
 /*
  * Everything the coach gets to see that isn't a food, a set, a step or a night: drinks, vitamins and minerals, the volume of each muscle week by week, your routine
- * and program, cardio you logged, measurements, how you feel and what's planned to eat. It's put together once and goes along with every kind of analysis.
+ * and program, cardio you logged, measurements and how you feel. It's put together once and goes along with every kind of analysis.
  *
  * Medication, blood pressure and blood glucose stay on the phone, and so do progress photos.
  */
@@ -18,7 +18,7 @@ private val dayName = DateTimeFormatter.ofPattern("EEE MMM d", Locale.US)
 class CoachData(
     val sets: List<SetEntry> = emptyList(), val foods: List<FoodLogEntry> = emptyList(), val water: List<Tracked> = emptyList(), val waterGoal: Double = 2000.0, val caffeine: List<Tracked> = emptyList(), val caffeineMost: Double = 400.0,
     val goals: Map<Nutrient, NutrientGoal> = emptyMap(), val rules: VolumeRules = VolumeRules(), val book: Book = Book(emptyList(), emptyList(), emptyList()), val programs: List<Program> = emptyList(), val programDays: List<ProgramDay> = emptyList(),
-    val cardio: List<PastActivity> = emptyList(), val measures: List<Tracked> = emptyList(), val daily: List<DailyMetric> = emptyList(), val fasts: List<Fast> = emptyList(), val meals: List<PlannedMeal> = emptyList()
+    val cardio: List<PastActivity> = emptyList(), val measures: List<Tracked> = emptyList(), val daily: List<DailyMetric> = emptyList(), val fasts: List<Fast> = emptyList()
 )
 
 private fun perDay(l: List<Tracked>, today: LocalDate, unit: String) = (6L downTo 0L).map { today.minusDays(it) }.map { d -> d to l.filter { it.date == "$d" }.sumOf { it.value } }.takeIf { x -> x.any { it.second > 0 } }?.joinToString(", ") { (d, n) -> "${d.format(dayName)} " + if (n > 0) "%,d$unit".format(n.roundToInt()) else "none logged" }
@@ -79,8 +79,7 @@ private fun today(c: CoachData, today: LocalDate): String? {
     val past = c.fasts.filter { it.end != null && it.end > System.currentTimeMillis() - 7 * 86_400_000L }
     return listOfNotNull(
         now.firstOrNull { it.kind == TrackKind.MOOD }?.let { "Mood today: ${moods[it.value.roundToInt().coerceIn(1, 5) - 1].lowercase()}" + if (it.note.isBlank()) "" else ". Note: ${it.note.replace(Regex("\\s+"), " ").take(200)}" }, felt.takeIf { it.isNotEmpty() }?.let { "Check-in today: ${it.joinToString()}" },
-        fast?.let { "Fasting since ${clockOf(it.start)}, goal ${hm(it.goal)}" }, past.takeIf { it.isNotEmpty() }?.let { l -> "Fasts over the last 7 days: ${l.size}, ${hm(l.mapNotNull { it.minutes }.average().roundToInt())} on average" },
-        c.meals.filter { it.date == "$today" && !it.logged }.takeIf { it.isNotEmpty() }?.let { l -> "Planned for today and not eaten yet: " + l.joinToString("; ") { "${it.meal}: ${it.name}, ${it.macros.short()}" } }).takeIf { it.isNotEmpty() }?.joinToString("\n", "HOW TODAY FEELS AND WHAT'S PLANNED\n")
+        fast?.let { "Fasting since ${clockOf(it.start)}, goal ${hm(it.goal)}" }, past.takeIf { it.isNotEmpty() }?.let { l -> "Fasts over the last 7 days: ${l.size}, ${hm(l.mapNotNull { it.minutes }.average().roundToInt())} on average" }).takeIf { it.isNotEmpty() }?.joinToString("\n", "HOW TODAY FEELS\n")
 }
 
 fun contextText(c: CoachData, today: LocalDate): String = listOfNotNull(today(c, today), drinks(c, today), nutrients(c, today), volume(c, today), plan(c, today), cardio(c, today), body(c)).joinToString("\n\n")

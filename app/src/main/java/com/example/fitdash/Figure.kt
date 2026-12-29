@@ -30,71 +30,54 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.hypot
 
 /*
- * The body on the Muscle Map, on the routines and in the workout log. It's a flat drawing made for FitDash: every line of the text below is one shape, as points on
- * the left half of the body that a curve runs through. The right half is its mirror image. A star makes a point a corner. Shapes next to each other share
- * their points, so there's one line between them, and a touch is answered by the same curves that are drawn. See docs/ANATOMY.md.
+ * The body on the Muscle Map, on the routines and in the workout log. It's a flat drawing made for FitDash: a few large plates with one clean line around each, and
+ * nothing inside them. Every line of the text below is one shape, as points on the left half of the body that a curve runs through. The right half is its mirror
+ * image. A star makes a point a corner. They're drawn from the top of the list down, so a later one lies over its neighbors, and a touch is answered by the same
+ * curves that are drawn. See docs/ANATOMY.md.
  */
 
-/** F is the front, K the back and B both. = is a shape that's whole already, and ~ a fine line inside a muscle. What isn't the name of a muscle isn't trained. */
+/**
+ * F is the front, K the back and B both. = is a shape that's whole already. What isn't the name of a muscle isn't trained. A plate can stand for two muscles, such as
+ * the one cap on each shoulder: it takes the color of the one that got more work.
+ */
 private const val SHAPES = """
-    B|=HEAD|120,11 110,13 102,22 99.5,37 102,51 110,63 120,68 130,63 138,51 140.5,37 138,22 130,13
-    F|=NECK|107.5,61* 108,73 105.5,83* 111,90 120,97.5* 129,90 134.5,83* 132,73 132.5,61* 126,67 120,69 114,67
-    F|TRAPS|108,73* 104,81 96,87 82,90.5* 94,93.5 106,95.5 120,97.5* 111,90 105.5,83*
-    F|CHEST|120,98* 106,95.5 94,93.5 86,94.5* 79.5,106 76,120* 78,133 87,144 101,149 112,147.5 120,142*
-    F|FRONT_DELTS|82,90.5* 86,94.5* 79.5,106 76,120* 71,128 62,134.5* 63.5,125 66.5,112 73,99
-    F|SIDE_DELTS|82,90.5* 70,89 59,96 53,108 52.5,122 57,135.5* 62,134.5* 63.5,125 66.5,112 73,99
-    F|BICEPS|62,134.5* 71,128 76,120* 77.5,133 75,148 69,164 62,180* 56,185 50.5,181* 53,166 57,150
-    F|ARM|57,135.5* 62,134.5* 57,150 53,166 50.5,181* 46.5,177* 46,164 49.5,149
-    F|FOREARMS|46.5,177* 50.5,181* 56,185 62,180* 62.5,194 57.5,209 47.5,227 39,242* 33.5,243 28,241* 29,226 32,209 38,193
-    B|HAND|28,241* 33.5,243 39,242* 42.5,249 46.5,258 46,267 42,267 38.5,261 37.5,270 33,280 26,284 20,277 18,264 21.5,251
-    F|ABS|120,142* 112,147.5 101,149* 100,158 99.8,166* 109,168 120,167*
-    F|ABS|120,167* 109,168 99.8,166* 99.4,176 100,185* 109,187 120,186*
-    F|ABS|120,186* 109,187 100,185* 100.6,195 102.2,204* 110,206 120,205*
-    F|ABS|120,205* 110,206 102.2,204* 105,217 110.5,230 120,242*
-    F|OBLIQUES|78,133* 87,144 101,149* 100,163 99.4,180 101,198 104.5,215 110.5,230* 98,221 82,212* 84,199 86,184 84.5,169 81,152
-    F|QUADS|82,212* 75,230 70,254 71,284 76,312 82.5,332* 88,336 95,329 102,336 107.5,331* 111,318 112,306* 112,286 108,266 100,248 92,230
-    F|ADDUCTORS|82,212* 98,221 110.5,230 120,242* 119.4,262 116,286 112,306* 112,286 108,266 100,248 92,230
-    F|KNEE|82.5,332* 88,336 95,329 102,336 107.5,331* 108,344 104.5,356* 95,361 85.5,356* 82,344
-    F|CALVES|85.5,356* 78.5,369 77,385 80.5,402 86.5,416* 88,398 87,381 89.5,359.5*
-    F|CALVES|104.5,356* 112,369 112.5,384 108,402 101.5,416* 103.5,398 104,381 101,359.5*
-    F|SHIN|89.5,359.5* 95,361 101,359.5* 104,381 103.5,398 101.5,416* 100.5,427* 94,429 88,427* 86.5,416* 88,398 87,381
-    F|FOOT|88,427* 94,429 100.5,427* 102,438 104,449 98,454.5 86,455 77,453 77,446 84,437
-    K|=NECK|107.5,61* 108,72 106.5,81* 120,78 133.5,81* 132,72 132.5,61* 126,67 120,69 114,67
-    K|TRAPS|120,78* 106.5,81* 102,86 92,90 82,90.5* 92,97 106,107 120,124*
-    K|UPPER_BACK|82,90.5* 92,97 106,107 120,124* 120,173* 112,160 103,151 90,145 78,137* 75,126* 77.5,115 79,103
-    K|LATS|78,137* 90,145 103,151 112,160 120,173* 112,188 104,204* 95,201 87.5,195* 82,180 78,160
-    K|LOWER_BACK|120,173* 112,188 104,204* 101.5,215 103,224* 111,230 120,238*
-    K|SIDE|87.5,195* 95,201 104,204* 101.5,215 103,224* 92,217 81,213* 85,205
-    K|SIDE_DELTS|82,90.5* 70,89 59,96 53,108 52.5,122 57,135.5* 60.5,124 62,111 69,99
-    K|REAR_DELTS|82,90.5* 79,103 77.5,115 75,126* 67,133 57,135.5* 60.5,124 62,111 69,99
-    K|TRICEPS|57,135.5* 67,133 75,126* 77.5,136 75.5,148 69.5,164 62,180* 55,186 46.5,178* 46,164 49.5,149
-    K|FOREARMS|46.5,178* 55,186 62,180* 62.5,194 57.5,209 47.5,227 39,242* 33.5,243 28,241* 29,226 32,209 38,193
-    K|GLUTES|120,238* 111,230 103,224* 92,217 81,213* 73.5,230 70,249 73,268* 85,274.5 101,276 115,270 120,258*
-    K|HAMSTRINGS|73,268* 85,274.5 101,276 115,270* 116.5,288 113.5,308 108.5,328 107.5,340* 102,332 95,329 88,332 83.5,340* 77.5,316 72.5,292
-    K|KNEEPIT|83.5,340* 88,332 95,329 102,332 107.5,340* 106.5,353* 101,348 95,347 89,348 84.5,353*
-    K|CALVES|84.5,353* 89,348 95,347* 95,372 95,398* 91,407* 82,400 77,384 78,368
-    K|CALVES|106.5,353* 101,348 95,347* 95,372 95,398* 99.5,407* 108,399 113,383 112.5,368
-    K|HEEL|91,407* 95,398* 99.5,407* 101,424 103.5,440 102.5,451 95,454.5 86,452.5 84,443 87.5,427
-    F|~|91,236* 97,262 98,292 95,322*
-    F|~|80,238* 78,268 81,300 85,322*
-    F|~|81.5,155* 90,161 99,160*
-    F|~|85,171* 92,176 99,175*
-    F|~|57,190* 47,208 37,232*
-    K|~|96,278* 96,302 95,326*
-    K|~|66,137* 60,152 57,166*
-    K|~|73,133* 69,150 60,166*
-    K|~|56,192* 46,210 37,232*
-    K|~|86,99* 94,112 95,130 84,139*
+    B|=EAR|101.5,34* 97.6,31.5 97,38 99.4,45 102.8,46.5*
+    B|=EAR|138.5,34* 142.4,31.5 143,38 140.6,45 137.2,46.5*
+    F|=PELVIS|87,196* 104,196 120,196 136,196 153,196* 149,214 137,236 120,250* 103,236 91,214
+    B|LEG|84,320* 95,316 107.5,318* 106.5,330 106.5,341 107,354 104.5,372 99.5,394 95,412 93.5,427* 96.5,437 97,447 92,452.5 82,455.5 70,455.5 63.5,452.5 62.5,446.5 68,440 75.5,434 79.5,426* 79.5,410 77.5,392 75.5,372 78,354 84.5,341 84,330
+    F|TRAPS|105.5,62* 102.5,72 94,80 79,85.5* 92,90 106,92*
+    B|=NECK|105.8,50* 105.8,64 105,90* 120,98 135,90* 134.2,64 134.2,50*
+    B|=HEAD|120,9 110,10.6 103.4,16.5 101.4,28 102,44 104.6,54 111.5,61.5 120,64.5 128.5,61.5 135.4,54 138,44 138.6,28 136.6,16.5 130,10.6
+    F|OBLIQUES|77,112* 88,126 102,132* 102,150 102.5,176 107,205* 98,203 87,197* 89,182 89,166 85,146 80,128
+    F|ABS|120,130* 112,131.5 103,134.5 101.6,143 101.8,152* 111,153.5 120,152.5*
+    F|ABS|120,152.5* 111,153.5 101.8,152* 101.9,164 102.8,176* 111,177.5 120,176.5*
+    F|ABS|120,176.5* 111,177.5 102.8,176* 104.4,197 111.5,216 120,226.5*
+    F|CHEST|120,99* 117.5,91.5 108,88.5 92,86.5* 82,97 76,111* 77.5,124 87,133.5 102,136 114.5,133.5 120,125*
+    F|QUADS+ADDUCTORS|87,197* 96.5,208 107,229 119.6,251* 116.5,275 111.5,301 107.5,320* 103.5,336 95,329 88.5,334.5 84,324* 76.5,303 71.5,277 71.5,248 77.5,220
+    F|CALVES|84.5,343* 89.5,350.5 96,353 102.5,349 106.5,341* 107,354 104.5,372 99.5,394 95,412 93.5,427* 86.5,430 79.5,426* 79.5,410 77.5,392 75.5,372 78,354
+    B|HAND|27,236* 34,239.5 41,239* 45.5,245 49.5,253 50,261.5 46.5,263 43,256* 42.5,266 39,276.5 33,282 27.5,278.5 24.5,267 24,251
+    B|FOREARMS|41,172* 51,176 60.5,173* 61.5,187 56.5,206 48,224 41,239* 34,239.5 27,236* 28.5,220 31,203 35,186
+    F|BICEPS|48,122* 60,112 76,108* 78.5,126 75.5,146 68,163 60.5,173* 51,178.5 41,172* 40,155 43,137
+    K|TRICEPS|48,122* 60,112 76,108* 78.5,126 75.5,146 68,163 60.5,173* 56,178.5 51,169* 45.5,178 41,172* 40,155 43,137
+    F|FRONT_DELTS+SIDE_DELTS|94,86* 80,82 65,84.5 53,95 47,110 47.5,126* 56,121.5 66,117.5 76.5,111* 82,98
+    K|OBLIQUES|83,166* 92,184 105,196* 105,209 92,212 80.5,208* 85.5,194
+    K|HAMSTRINGS|80.5,208* 75,227 71.5,248 71.5,277 76.5,303 84,324* 89.5,332 94,315* 100,333.5 107.5,320* 111.5,301 116.5,275 119.6,252* 116,236 100,222
+    K|=LOWER_BACK|116,140* 113.5,168 108.5,186 102.5,200* 104,210 112,216 120,222* 128,216 136,210 137.5,200* 131.5,186 126.5,168 124,140*
+    K|LATS|80,85* 93,102 108,128 116,147* 113.5,168 108.5,186 103.5,200* 92,185 83,165 78,140 76,110*
+    K|=TRAPS+UPPER_BACK|105.8,60* 112,67.5 120,70 128,67.5 134.2,60* 136,73 146,80.5 161,85.5* 147,103 131,131 123.5,151 120,154.5 116.5,151 109,131 93,103 79,85.5* 94,80.5 104,73
+    K|REAR_DELTS|94,86* 80,82 65,84.5 53,95 47,110 47.5,126* 56,121.5 66,117.5 76.5,111* 84,99
+    K|GLUTES|120,220* 115,211.5 104,207.5 92,210 82.5,218 78,233 80,249 89,258.5 104,261 116,258 120,250*
+    K|CALVES|84,346* 89.5,350.5 96,349 102,350.5 107.5,344* 110,358 108.5,376 102.5,393* 97,397 92.5,382* 88,395 81.5,391* 76,376 76.5,360
 """
 
 /** The part of the grid the body takes up. */
-const val FIGURE_LEFT = 14f
+const val FIGURE_LEFT = 5f
 const val FIGURE_TOP = 7f
-const val FIGURE_WIDTH = 212f
+const val FIGURE_WIDTH = 230f
 const val FIGURE_HEIGHT = 452f
 
 /** One shape. `curve` starts with a point, and every six numbers after it are a cubic curve to the next one. */
-class BodyPart(val muscle: Muscle?, val fine: Boolean, val curve: FloatArray) {
+class BodyPart(val muscles: List<Muscle>, val curve: FloatArray) {
     /** The curve as many short lines, for finding out what's under a finger: x, y, x, y. */
     val outline: FloatArray = FloatArray((curve.size - 2) / 6 * STEPS * 2).also { out ->
         var x = curve[0]; var y = curve[1]; var at = 0
@@ -136,7 +119,7 @@ class BodyPart(val muscle: Muscle?, val fine: Boolean, val curve: FloatArray) {
         return least
     }
 
-    val path: Path by lazy { Path().apply { moveTo(curve[0], curve[1]); for (i in 2 until curve.size step 6) cubicTo(curve[i], curve[i + 1], curve[i + 2], curve[i + 3], curve[i + 4], curve[i + 5]); if (!fine) close() } }
+    val path: Path by lazy { Path().apply { moveTo(curve[0], curve[1]); for (i in 2 until curve.size step 6) cubicTo(curve[i], curve[i + 1], curve[i + 2], curve[i + 3], curve[i + 4], curve[i + 5]); close() } }
 
     private companion object { const val STEPS = 8 }
 }
@@ -144,11 +127,11 @@ class BodyPart(val muscle: Muscle?, val fine: Boolean, val curve: FloatArray) {
 private class Dot(val x: Float, val y: Float, val corner: Boolean)
 
 /** A curve through these points that keeps its direction at each of them, except at the corners. */
-private fun through(p: List<Dot>, closed: Boolean): FloatArray {
+private fun through(p: List<Dot>): FloatArray {
     val n = p.size
     fun way(i: Int): Pair<Float, Float> { val a = p[(i + n - 1) % n]; val b = p[(i + 1) % n]; val l = hypot(b.x - a.x, b.y - a.y).coerceAtLeast(0.001f); return (b.x - a.x) / l to (b.y - a.y) / l }
     val out = ArrayList<Float>().apply { add(p[0].x); add(p[0].y) }
-    for (i in 0 until if (closed) n else n - 1) {
+    for (i in 0 until n) {
         val a = p[i]; val b = p[(i + 1) % n]
         val k = hypot(b.x - a.x, b.y - a.y) / 3
         var ax = a.x + (b.x - a.x) / 3; var ay = a.y + (b.y - a.y) / 3; var bx = b.x - (b.x - a.x) / 3; var by = b.y - (b.y - a.y) / 3
@@ -165,21 +148,26 @@ private fun through(p: List<Dot>, closed: Boolean): FloatArray {
 class BodySide(val back: Boolean) {
     val parts: List<BodyPart> = SHAPES.lines().map { it.trim().split("|") }.filter { it.size == 3 && it[0] in listOf("B", if (back) "K" else "F") }.flatMap { (_, name, text) ->
         val dots = text.split(" ").map { t -> t.removeSuffix("*").split(",").let { (x, y) -> Dot(x.toFloat(), y.toFloat(), t.endsWith("*")) } }
-        val muscle = Muscle.entries.firstOrNull { it.name == name }
-        val fine = name == "~"
-        listOfNotNull(dots, if (name.startsWith("=")) null else dots.map { Dot(2 * MIDDLE - it.x, it.y, it.corner) }).map { BodyPart(muscle, fine, through(it, !fine)) }
+        val muscles = name.removePrefix("=").split("+").mapNotNull { m -> Muscle.entries.firstOrNull { it.name == m } }
+        listOfNotNull(dots, if (name.startsWith("=")) null else dots.map { Dot(2 * MIDDLE - it.x, it.y, it.corner) }).map { BodyPart(muscles, through(it)) }
     }
-    private val trained = parts.filter { it.muscle != null }
-    val muscles: Set<Muscle> = trained.mapNotNull { it.muscle }.toSet()
+    private val trained = parts.filter { it.muscles.isNotEmpty() }
+    /** Which muscles share a shape. Most have one to themselves. */
+    val plates: List<List<Muscle>> = trained.map { it.muscles }.distinct()
+    val muscles: Set<Muscle> = plates.flatten().toSet()
 
-    /** The muscle under a finger, or the closest one within `reach`, because some are thinner than a finger. */
-    fun at(x: Float, y: Float, reach: Float): Muscle? = trained.firstOrNull { it.contains(x, y) }?.muscle ?: trained.map { it to it.away(x, y) }.filter { it.second <= reach }.minByOrNull { it.second }?.first?.muscle
+    /**
+     * The plate under a finger. The one on top wins, and next to all of them it's the closest one within `reach`, or with its box around the finger. So a narrow
+     * muscle is as easy to hit as a wide one.
+     */
+    fun at(x: Float, y: Float, reach: Float): List<Muscle>? = (trained.lastOrNull { it.contains(x, y) }
+        ?: trained.map { it to it.away(x, y) }.filter { (p, d) -> d <= reach || (x in p.left..p.right && y in p.top..p.bottom) }.minByOrNull { it.second }?.first)?.muscles
 
-    /** A place well inside a muscle, on the left half of the body. */
-    val where: Map<Muscle, Pair<Float, Float>> by lazy { muscles.associateWith { m ->
-        val p = trained.filter { it.muscle == m && it.left < MIDDLE - 1 }.maxBy { (it.right - it.left) * (it.bottom - it.top) }
+    /** A place well inside each plate, on the left half of the body and with nothing lying over it. */
+    val where: Map<List<Muscle>, Pair<Float, Float>> by lazy { plates.associateWith { m ->
+        val p = trained.filter { it.muscles == m && it.left < MIDDLE - 1 }.maxBy { (it.right - it.left) * (it.bottom - it.top) }
         val steps = (1..15).map { it / 16f }
-        steps.flatMap { a -> steps.map { b -> (p.left + (p.right - p.left) * a) to (p.top + (p.bottom - p.top) * b) } }.filter { (x, y) -> p.contains(x, y) }.maxBy { (x, y) -> p.away(x, y) }
+        steps.flatMap { a -> steps.map { b -> (p.left + (p.right - p.left) * a) to (p.top + (p.bottom - p.top) * b) } }.filter { (x, y) -> p.contains(x, y) && at(x, y, 0f) == m }.maxBy { (x, y) -> p.away(x, y) }
     } }
 
     companion object {
@@ -190,25 +178,34 @@ class BodySide(val back: Boolean) {
     }
 }
 
-/** What the body is drawn in: its lines, muscles without sets, and what nobody trains, such as hands and knees. */
-class FigureTones(val line: Color, val muscle: Color, val rest: Color)
-/** One color over another, a share of the way there, so it fits every look, light or dark. */
-val figureTones: FigureTones get() = Look.now.let { p -> FigureTones(lerp(p.card, p.ink, if (p.dark) 0.94f else 0.88f), lerp(p.card, p.ink, if (p.dark) 0.34f else 0.20f), lerp(p.card, p.ink, if (p.dark) 0.17f else 0.08f)) }
+/** What the body is drawn in: its lines, the lines of what stepped back, muscles without sets, and what nobody trains, such as hands and knees. */
+class FigureTones(val line: Color, val dim: Color, val muscle: Color, val rest: Color)
+/** Charcoal plates with light lines in the dark looks. In the light ones, the same steps between the card and the ink. */
+val figureTones: FigureTones get() = Look.now.let { p ->
+    if (p.dark) FigureTones(Color(0xFFE0E4EC).copy(alpha = 0.85f), Color(0xFF4A4F5A), Color(0xFF2C2F36), lerp(p.card.copy(alpha = 1f), Color.Black, 0.45f))
+    else FigureTones(lerp(p.card, p.ink, 0.85f), lerp(p.card, p.ink, 0.34f), lerp(p.card, p.ink, 0.17f), lerp(p.card, p.ink, 0.05f)) }
+
+/** The names of a plate's muscles together: "Front & Side Delts". */
+val List<Muscle>.label: String get() = if (size < 2) firstOrNull()?.label.orEmpty() else { val a = first().label; val b = last().label; if (a.substringAfterLast(' ') == b.substringAfterLast(' ')) "${a.substringBeforeLast(' ')} & $b" else "$a & $b" }
+
+/** What a tap on a plate means: the muscle that's chosen already, so it's let go again, or the one of them that got the most work. */
+fun List<Muscle>.toPick(chosen: Muscle?, colors: Map<Muscle, Color>): Muscle = chosen?.takeIf { it in this } ?: colors.keys.firstOrNull { it in this } ?: first()
 
 /** Puts the grid of the drawing onto the canvas. */
 private inline fun DrawScope.onGrid(crossinline draw: DrawScope.() -> Unit) { val k = size.height / FIGURE_HEIGHT; withTransform({ scale(k, k, androidx.compose.ui.geometry.Offset.Zero); translate(-FIGURE_LEFT, -FIGURE_TOP) }) { draw() } }
 
 /**
- * One side of the body, with every muscle on it to tap. `colors` are the ones that aren't gray. With one `chosen`, the others step back. `words` is what a screen
- * reader says for a muscle. It's as wide as its height asks for.
+ * One side of the body, with every muscle on it to tap. `colors` are the ones that aren't gray, the ones that got the most work first, because where two share a plate
+ * the first one colors it. The ones in `light` are only tinted, with a bright line around them. With one `chosen`, the others step back. `words` is what a screen reader
+ * says for a plate. It's as wide as its height asks for.
  */
 @Composable
-fun BodyFigure(back: Boolean, colors: Map<Muscle, Color>, chosen: Muscle?, words: (Muscle) -> String, modifier: Modifier = Modifier, pick: (Muscle) -> Unit) {
+fun BodyFigure(back: Boolean, colors: Map<Muscle, Color>, chosen: Muscle?, words: (List<Muscle>) -> String, modifier: Modifier = Modifier, light: Set<Muscle> = emptySet(), pick: (List<Muscle>) -> Unit) {
     val side = BodySide.of(back)
     val latest by rememberUpdatedState(pick)
     val tones = figureTones
-    val faded by animateFloatAsState(if (chosen != null && chosen in side.muscles) 0.62f else 0f, tween(200), label = "others")
-    val fills = Muscle.entries.associateWith { m -> animateColorAsState(colors[m] ?: tones.muscle, tween(260), label = m.label) }
+    val faded by animateFloatAsState(if (chosen != null && chosen in side.muscles) 1f else 0f, tween(200), label = "others")
+    val fills = side.plates.associateWith { p -> colors.keys.firstOrNull { it in p }.let { m -> animateColorAsState(if (m == null) tones.muscle else if (m in light) lerp(tones.muscle, colors.getValue(m), 0.25f) else colors.getValue(m), tween(260), label = p.label) } }
     val ground = CardBg; val ink = Ink
     BoxWithConstraints(modifier.aspectRatio(FIGURE_WIDTH / FIGURE_HEIGHT).testTag("body").pointerInput(side) {
         // Whatever size it's drawn in, a tap is turned back into a place on the grid
@@ -216,35 +213,35 @@ fun BodyFigure(back: Boolean, colors: Map<Muscle, Color>, chosen: Muscle?, words
     }) {
         Canvas(Modifier.matchParentSize()) {
             onGrid {
-                val pen = Stroke(2.3f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                val fine = Stroke(1.3f, cap = StrokeCap.Round)
-                fun quiet(c: Color) = lerp(c, ground, faded)
+                val pen = Stroke(2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
                 side.parts.forEach { p ->
-                    if (p.fine) drawPath(p.path, quiet(tones.line).copy(alpha = 0.32f), style = fine)
-                    else { drawPath(p.path, quiet(p.muscle?.let { fills.getValue(it).value } ?: tones.rest)); drawPath(p.path, quiet(tones.line), style = pen) }
+                    drawPath(p.path, if (p.muscles.isEmpty()) tones.rest else lerp(fills.getValue(p.muscles).value, ground.copy(alpha = 1f), faded * 0.5f)); drawPath(p.path, lerp(tones.line, tones.dim, faded), style = pen)
                 }
-                // On top of its neighbors, so its line is whole
-                if (chosen != null && faded > 0f) side.parts.filter { it.muscle == chosen }.let { mine -> mine.forEach { drawPath(it.path, fills.getValue(chosen).value) }; mine.forEach { drawPath(it.path, ink, style = Stroke(3.4f, cap = StrokeCap.Round, join = StrokeJoin.Round)) } }
+                // Lightly tinted ones get their line from their own color, on top, so it isn't cut by a neighbor's
+                side.parts.filter { p -> colors.keys.firstOrNull { it in p.muscles } in light }.forEach { p -> drawPath(p.path, lerp(colors.getValue(colors.keys.first { it in p.muscles }), tones.dim, faded * 0.6f), style = pen) }
+                if (chosen != null && faded > 0f) side.parts.filter { chosen in it.muscles }.let { mine -> mine.forEach { drawPath(it.path, fills.getValue(it.muscles).value) }; mine.forEach { drawPath(it.path, ink, style = Stroke(3.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)) } }
             }
         }
         // For screen readers, which go from one muscle to the next instead of tapping a place
         val unit = maxHeight / FIGURE_HEIGHT
         side.where.forEach { (m, at) ->
-            Box(Modifier.offset(unit * (at.first - FIGURE_LEFT) - 14.dp, unit * (at.second - FIGURE_TOP) - 14.dp).size(28.dp).semantics { contentDescription = words(m); role = Role.Button; selected = m == chosen; onClick("Show ${m.label}") { latest(m); true } })
+            Box(Modifier.offset(unit * (at.first - FIGURE_LEFT) - 14.dp, unit * (at.second - FIGURE_TOP) - 14.dp).size(28.dp).semantics { contentDescription = words(m); role = Role.Button; selected = chosen in m; onClick("Show ${m.label}") { latest(m); true } })
         }
     }
 }
 
-/** One side as a small picture, without the lines inside. The gaps between the shapes are the color behind it. */
+/** One side as a small picture. The gaps between the shapes are the color behind it. */
 @Composable
 fun MiniSide(back: Boolean, colors: Map<Muscle, Color>, height: Dp, modifier: Modifier = Modifier) {
     val side = BodySide.of(back)
     val tones = figureTones
-    val gap = CardBg
+    val gap = CardBg.copy(alpha = 1f)
+    // Without lines, charcoal would drown in a dark card, so the small one is a step brighter
+    val plain = lerp(tones.muscle, Ink, if (Look.now.dark) 0.22f else 0f); val rest = lerp(tones.muscle, Ink, if (Look.now.dark) 0.08f else 0f)
     Canvas(modifier.size(height * (FIGURE_WIDTH / FIGURE_HEIGHT), height)) {
         onGrid {
             val pen = Stroke((3.2f * 90.dp.toPx() / size.height).coerceIn(2.2f, 5f), join = StrokeJoin.Round)
-            side.parts.forEach { p -> if (!p.fine) { drawPath(p.path, p.muscle?.let { colors[it] } ?: if (p.muscle == null) tones.rest else tones.muscle); drawPath(p.path, gap, style = pen) } }
+            side.parts.forEach { p -> drawPath(p.path, if (p.muscles.isEmpty()) rest else colors.keys.firstOrNull { it in p.muscles }?.let { colors.getValue(it) } ?: plain); drawPath(p.path, gap, style = pen) }
         }
     }
 }
@@ -256,24 +253,29 @@ fun MiniBody(colors: Map<Muscle, Color>, height: Dp, modifier: Modifier = Modifi
     Row(modifier.semantics { contentDescription = said }, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) { MiniSide(false, colors, height); MiniSide(true, colors, height) }
 }
 
+/** The trained ones, the most trained first. */
+private fun ranked(sets: Map<Muscle, Double>): Map<Muscle, Double> = sets.toList().filter { it.second > 0 }.sortedByDescending { it.second }.toMap()
+
 /** What a workout is for in the accent, and what helps along in a softer one. `sets` counts for each muscle, a helping one with less. */
 fun workColors(sets: Map<Muscle, Double>): Map<Muscle, Color> {
     val most = sets.values.maxOrNull()?.takeIf { it > 0 } ?: return emptyMap()
     val quiet = figureTones.muscle; val full = fillOf(Accent)
-    return sets.filterValues { it > 0 }.mapValues { (_, n) -> if (n >= most * 0.5) full else lerp(quiet, full, 0.5f) }
+    return ranked(sets).mapValues { (_, n) -> if (n >= most * 0.5) full else lerp(quiet, full, 0.5f) }
 }
 
 /**
- * Gray without sets, soft blue under the target, teal on it and coral over it. They mean something, so like warnings they stay the same in every palette. The sign
+ * Gray without sets, blue under the target, green on it and coral over it. They mean something, so like warnings they stay the same in every palette. The sign
  * next to each word says the same without color. `fill` is for areas, which can be softer than text.
  */
 fun volumeColor(s: VolumeState, fill: Boolean = false): Color = Look.now.dark.let { dark -> when (s) {
     VolumeState.NONE -> Muted
-    VolumeState.UNDER -> if (dark) Color(0xFF86B6F2) else if (fill) Color(0xFF8DBAEE) else Color(0xFF2A66AB)
-    VolumeState.IN -> if (dark) Color(0xFF4FCFB0) else if (fill) Color(0xFF55C6A9) else Color(0xFF0B7A62)
-    VolumeState.OVER -> if (dark) Color(0xFFFF9670) else if (fill) Color(0xFFFFA07C) else Color(0xFFB4451F)
+    VolumeState.UNDER -> if (dark) (if (fill) Color(0xFF4D96FF) else Color(0xFF7FB3FF)) else if (fill) Color(0xFF4D96FF) else Color(0xFF1F5FB8)
+    VolumeState.IN -> if (dark || fill) Color(0xFF00C896) else Color(0xFF00775A)
+    VolumeState.OVER -> if (dark) (if (fill) Color(0xFFFF6B6B) else Color(0xFFFF8A8A)) else if (fill) Color(0xFFFF6B6B) else Color(0xFFB83232)
 } }
-fun volumeColors(sets: Map<Muscle, Double>, rules: VolumeRules): Map<Muscle, Color> = sets.mapValues { volumeState(it.value, rules) }.filterValues { it != VolumeState.NONE }.mapValues { volumeColor(it.value, fill = true) }
+fun volumeColors(sets: Map<Muscle, Double>, rules: VolumeRules): Map<Muscle, Color> = ranked(sets).mapValues { volumeColor(volumeState(it.value, rules), fill = true) }
+/** The ones under the target, which the map only tints. */
+fun lightVolume(sets: Map<Muscle, Double>, rules: VolumeRules): Set<Muscle> = sets.filterValues { volumeState(it, rules) == VolumeState.UNDER }.keys
 
 /** Which muscles are meant, by the names in an anatomy book. */
 val Muscle.anatomy: String get() = when (this) {

@@ -540,10 +540,15 @@ fun ToggleRow(label: String, detail: String, on: Boolean, enabled: Boolean = tru
             Text(label, color = if (enabled) Ink else Muted, fontSize = 16.sp)
             Text(detail, color = Muted, fontSize = 13.sp)
         }
-        Switch(checked = on, onCheckedChange = change, enabled = enabled, colors = SwitchDefaults.colors(checkedThumbColor = textOn(Toggle), checkedTrackColor = Toggle, checkedBorderColor = Toggle,
-            uncheckedThumbColor = Muted, uncheckedTrackColor = Well, uncheckedBorderColor = Track, disabledUncheckedThumbColor = Track, disabledUncheckedTrackColor = Well, disabledUncheckedBorderColor = Track))
+        Switcher(on, null, enabled, change)
     }
 }
+
+/** The switch alone, for a row that does something else when it's tapped. */
+@Composable
+fun Switcher(on: Boolean, said: String?, enabled: Boolean = true, change: (Boolean) -> Unit) =
+        Switch(checked = on, onCheckedChange = change, modifier = if (said != null) Modifier.semantics { contentDescription = said } else Modifier, enabled = enabled, colors = SwitchDefaults.colors(checkedThumbColor = textOn(Toggle), checkedTrackColor = Toggle, checkedBorderColor = Toggle,
+            uncheckedThumbColor = Muted, uncheckedTrackColor = Well, uncheckedBorderColor = Track, disabledUncheckedThumbColor = Track, disabledUncheckedTrackColor = Well, disabledUncheckedBorderColor = Track))
 
 @Composable
 fun Tick(on: Boolean, modifier: Modifier = Modifier) {
@@ -682,4 +687,4 @@ fun rememberCsvImport(dao: SetDao) = rememberOpen { "Imported ${importCsv(dao, i
 
 @Composable
 fun rememberCsvExport(sets: List<SetEntry>) =
-    rememberSaveFile("text/csv", "FitNotes_Export.csv", "Exported ${sets.count { it.done }} sets") { exportCsv(sets) }
+    rememberSaveFile("text/csv", "FitDash_Workouts.csv", "Exported ${sets.count { it.done }} sets") { exportCsv(sets) }

@@ -24,7 +24,7 @@ enum class Mode(val key: String, val label: String, val title: String) {
 }
 
 data class Insight(val status: String, val text: String, val date: String, val live: Boolean, val at: Long = 0) {
-    /** One bullet per line. "#" is the verdict, "+" marks what's on track, "!" something to do, ">" what comes next, and "=" the calorie call. Older insights are plain sentences. */
+    /** One bullet per line. "#" is the verdict, "+" marks what's on track, "!" something to do, ">" what comes next, "=" the calorie call and "?" a change it suggests. Older insights are plain sentences. */
     val head get() = text.lines().firstOrNull { it.startsWith("# ") }?.drop(2)
     val next get() = text.lines().filter { it.startsWith("> ") }.map { it.drop(2).trim() }
     val good get() = text.lines().filter { it.startsWith("+") }.map { it.drop(1).trim() }
@@ -79,7 +79,7 @@ private fun setsLine(day: List<SetEntry>) = sessions(day).joinToString("; ") { s
  */
 fun todaySummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, now: Int, body: BodyStats?, me: Me, log: CoachLog? = null, level: Strength? = null): String = buildString {
     val sets = all.filter { it.date == today.toString() }
-    val done = sets.filter { it.done && it.reps > 0 }
+    val done = sets.filter { it.counts }
     val planned = sets.filter { !it.done }
     fun left(value: Int, goal: Int, unit: String) = "$value$unit of $goal$unit " + if (value <= goal) "(${goal - value}$unit left)" else "(${value - goal}$unit over)"
     appendLine("today: $today (${today.dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }})")
@@ -121,26 +121,26 @@ private const val BACKGROUND = "BACKGROUND, TO JUDGE TODAY BY. Don't go over it.
 
 /** Records, how each lift's estimated max moves, and the strength level with every core lift. */
 private fun strengthText(all: List<SetEntry>, today: LocalDate, t: Targets, level: Strength?): String {
-    val sets = all.filter { it.done && it.reps > 0 && it.date <= today.toString() }
+    val sets = all.filter { it.counts && it.date <= today.toString() }
     val monday = startOfWeek(today)
     val days = workoutDays(sets)
     val last = days.lastOrNull()
     val week = sets.filter { it.date >= today.minusDays(6).toString() }
     val won = trophies(sets)
-    fun name(raw: String, role: SessionRole = SessionRole.PRIMARY) = plainName(raw) + if (role == SessionRole.SECONDARY) " (secondary)" else ""
+    fun name(raw: String, tired: Boolean = false) = plainName(raw) + if (tired) " (secondary)" else ""
     // One line per exercise: its heaviest record in the last 7 days
-    val prs = week.filter { it.id in won }.groupBy { it.exercise to it.sessionRole }.values.map { l -> l.maxByOrNull { it.weight }!! }
+    val prs = week.filter { it.id in won }.groupBy { it.exercise to it.sessionRole.tired }.values.map { l -> l.maxByOrNull { it.weight }!! }
     val monthAgo = today.minusDays(27).toString()
     val twoMonthsAgo = today.minusDays(55).toString()
-    val trends = sets.filter { it.date >= monthAgo && it.weight > 0 }.groupBy { it.exercise to it.sessionRole }
+    val trends = sets.filter { it.date >= monthAgo && it.weight > 0 }.groupBy { it.exercise to it.sessionRole.tired }
         .entries.sortedByDescending { e -> e.value.map { it.date }.distinct().size }.take(12).mapNotNull { (lift, recent) ->
-            val (exercise, role) = lift
-            val before = sets.filter { it.exercise == exercise && it.sessionRole == role && it.date >= twoMonthsAgo && it.date < monthAgo }
+            val (exercise, tired) = lift
+            val before = sets.filter { it.exercise == exercise && it.sessionRole.tired == tired && it.date >= twoMonthsAgo && it.date < monthAgo }
                 .maxOfOrNull { it.e1rm } ?: return@mapNotNull null
             val best = recent.maxOf { it.e1rm }
             val change = (best - before) / before.coerceAtLeast(1.0)
             val tag = if (change < -0.02) "down" else if (change < 0.01) "plateau" else "up"
-            "%s %.1f -> %.1f lbs (%s)".format(name(exercise, role), before, best, tag)
+            "%s %.1f -> %.1f lbs (%s)".format(name(exercise, tired), before, best, tag)
         }
     return buildString {
         appendLine("STRENGTH")
@@ -150,7 +150,7 @@ private fun strengthText(all: List<SetEntry>, today: LocalDate, t: Targets, leve
         appendLine("daysSinceLastWorkout: ${last?.let { daysBetween(it, today) } ?: "n/a"}")
         appendLine("workoutDatesLast14Days: " + days.filter { it > today.minusDays(14) }.joinToString().ifEmpty { "none" })
         appendLine("exercisesInLast7Days: " + week.map { name(it.exercise) }.distinct().joinToString().ifEmpty { "none" })
-        appendLine("newPRsInLast7Days: " + prs.joinToString { "${name(it.exercise, it.sessionRole)} ${fmt(it.weight)} lbs x ${it.reps} on ${it.date}" }.ifEmpty { "none" })
+        appendLine("newPRsInLast7Days: " + prs.joinToString { "${name(it.exercise, it.sessionRole.tired)} ${fmt(it.weight)} lbs x ${it.reps} on ${it.date}" }.ifEmpty { "none" })
         appendLine("bestEstimated1RM, previous 4 weeks -> latest 4 weeks: " + trends.joinToString("; ").ifEmpty { "not enough history" })
         if (level != null) {
             appendLine("strengthTier (computed by the app, final): " + if (!level.ranked) "none yet, no core lifts logged" else
@@ -169,7 +169,7 @@ private fun strengthText(all: List<SetEntry>, today: LocalDate, t: Targets, leve
 /** The week behind the Week insight and the copied prompt. This text, plus the rules below, is all that gets sent. */
 fun weekSummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, body: BodyStats? = null, now: Int? = null,
     me: Me? = null, level: Strength? = null, log: CoachLog? = null, workouts: Int = 6): String {
-    val sets = all.filter { it.done && it.reps > 0 && it.date <= today.toString() }
+    val sets = all.filter { it.counts && it.date <= today.toString() }
     val monday = startOfWeek(today)
     val from = today.minusDays(6)
     fun gap(label: String, average: Int?, goal: Int, today: Int) = "$label: " + (average?.let {
@@ -311,11 +311,11 @@ Where two problems feed each other, such as short sleep and a stalled lift, say 
 - Today isn't over at timeNow, so judge steps, calories and macros on the averages.
 - calorieCall is worked out by the app from the two-week trend. Add "calorie_call" to the JSON: one sentence under 30 words saying why, in plain cause and effect, such as muscle-loss risk, a two-week plateau or being on track. Put protein first, and if loggingCompleteness is LOW, say to log every day before cutting further. Don't restate or change the call or its numbers, and don't suggest any other calorie change in the bullets.
 - strengthTier and the tier of each lift are computed by the app. Quote them as they are. Never work out, change or dispute a level.
-- Exercises marked (secondary) are done tired, later in the session. Judge them by volume and their own records, and never call one a drop in strength against the primary lift.
+- Exercises marked (secondary) are ones I tagged as done tired, later in the session. Judge them by volume and their own records, and never call one a drop in strength. Sets marked warm-up are only warm-ups.
 - If exercisesNotMatchedToALift isn't "none", you may use one bullet to say which core lift one of them belongs to, to be set under Exercise Mapping."""
 
     private const val LIFTS = """- strengthTier and the tier of each lift are computed by the app. Quote them as they are.
-- Exercises marked (secondary) are done tired, later in the session. Judge them by volume and their own records, and never call one a drop against the primary lift.
+- Exercises marked (secondary) are ones I tagged as done tired, later in the session. Judge them by volume and their own records, and never call one a drop. Sets marked warm-up are only warm-ups.
 - "This week" means startOfWeek..today, and it isn't over yet. Only mention workouts on the dates listed."""
 
     private const val WORKOUT = """
@@ -339,7 +339,7 @@ next: 2 to 4 lines on what to eat next, from foods I already log where possible.
 - A nutrient that only some foods list is higher in truth, so call it a hint and never a deficiency.
 - calorieCall is worked out by the app from the two-week trend. Add "calorie_call" to the JSON: one sentence under 30 words saying why. Don't restate or change the call or its numbers, and don't suggest any other calorie change."""
 
-    fun prompt(mode: Mode, summary: String): String = ROLE + (if (mode.general) STATUS else DEEP) + VOICE + "\n" + when (mode) { Mode.Today -> TODAY; Mode.Week -> WEEK; Mode.Workout -> WORKOUT; Mode.Food -> FOOD } + "\n\nSummary:\n$summary"
+    fun prompt(mode: Mode, summary: String): String = ROLE + (if (mode.general) STATUS else DEEP) + VOICE + (if (mode == Mode.Today) "" else CHANGES_RULE) + "\n" + when (mode) { Mode.Today -> TODAY; Mode.Week -> WEEK; Mode.Workout -> WORKOUT; Mode.Food -> FOOD } + "\n\nSummary:\n$summary"
 
     /** Returns the status label and the insight. Asks the same AI as everything else. Throws IOException with a message that can be shown. */
     suspend fun analyze(c: Context, mode: Mode, summary: String): Pair<String, String> =
@@ -370,7 +370,8 @@ role: SECONDARY if the name itself says back-off, light, volume or accessory, PR
             .first { it.equals(json.getString("status").trim(), ignoreCase = true) }
         fun list(name: String, most: Int = 3): List<String> = json.optJSONArray(name)?.let { a -> (0 until a.length()).map { a.getString(it).trim() } }.orEmpty().filter { it.isNotEmpty() }.take(most)
         val advice = (if (mode.general) bullets(list("on_track"), list("fixes")) else bullets(list("on_track"), list("fixes"), list("next", 6), json.optString("verdict").trim())).ifEmpty { json.getString("insight").trim() }
-        status to withCall(advice, call, json.optString("calorie_call").trim())
+        val changes = if (mode == Mode.Today) emptyList() else readChanges(json.optJSONArray("changes"))
+        status to withCall((listOf(advice) + changes.map { it.line() }).joinToString("\n"), call, json.optString("calorie_call").trim())
     } catch (e: Exception) {
         throw IOException("The AI sent an answer the app couldn't read. Try again.")
     }

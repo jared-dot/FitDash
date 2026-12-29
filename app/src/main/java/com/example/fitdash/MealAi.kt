@@ -115,6 +115,7 @@ object MealPromptBuilder {
         }
         // Counted first and multiplied after, because a single dumpling is easier to know than a plate of them
         val all = if (left.grams > 0) "what I ate" else "the whole portion"
+        appendLine("- $AI_NUTRIENT_RULE")
         appendLine("- unitLabel is what I'd count this food in, for one of them: \"pc\" for things that come in pieces, such as dumplings, nuggets, cookies or spring rolls, or their own word if they have one, such as \"slice\", \"wing\", \"egg\" or \"taco\". For what's poured, spooned or scooped it's \"tbsp\", \"cup\", \"scoop\" or \"bowl\". Never grams or ml, and \"\" if nothing fits.")
         appendLine("- estimatedCount is how many of those there are in $all, and gramsPerUnit what one weighs on average. Together they make up grams. caloriesPerUnit, proteinPerUnit, carbsPerUnit and fatPerUnit are for one, to one decimal. Work out one first, and then $all.")
         appendLine("- countToLog is how many to write down. That's estimatedCount, unless my note says something else: \"per 1 pc\" or \"per slice\" means 1, and \"3 pcs\" or \"I ate 3 pcs\" means 3. If my note names a unit, use that one. Every other number stays for $all.")
@@ -124,7 +125,7 @@ object MealPromptBuilder {
         appendLine("- If ${if (photo) "the photo is missing or shows" else "my note names"} no food, return an empty items list and say why in assumptions.")
     }
 
-    fun item(eachAssumes: Boolean) = """{"name":"","category":"meat|veg|sauce|other","unitLabel":"","estimatedCount":0,"gramsPerUnit":0,"caloriesPerUnit":0,"proteinPerUnit":0,"carbsPerUnit":0,"fatPerUnit":0,"grams":0,"inedible":0,"calories":0,"protein":0,"carbs":0,"fat":0,"countToLog":0,"otherUnits":[],"confidence":"high|medium|low"""" + (if (eachAssumes) ""","assumptions":""""" else "") + "}"
+    fun item(eachAssumes: Boolean) = """{"name":"","category":"meat|veg|sauce|other","unitLabel":"","estimatedCount":0,"gramsPerUnit":0,"caloriesPerUnit":0,"proteinPerUnit":0,"carbsPerUnit":0,"fatPerUnit":0,"grams":0,"inedible":0,"calories":0,"protein":0,"carbs":0,"fat":0,$AI_NUTRIENT_FORM,"countToLog":0,"otherUnits":[],"confidence":"high|medium|low"""" + (if (eachAssumes) ""","assumptions":""""" else "") + "}"
 
     /** For an answer that couldn't be read. It goes in the same chat, so the photo isn't needed again. */
     fun repair(problem: String): String = "Your last answer couldn't be used: $problem\n" +
@@ -140,6 +141,8 @@ fun mealSchema(): JSONObject {
     listOf("estimatedCount", "gramsPerUnit", "caloriesPerUnit", "proteinPerUnit", "carbsPerUnit", "fatPerUnit", "grams", "inedible", "calories", "protein", "carbs", "fat", "countToLog").forEach { item.put(it, type("number").put("minimum", 0)) }
     // As text, because a list with objects in it looks like a finished food when an answer stops partway
     item.put("otherUnits", type("array").put("items", type("string")))
+    val more = JSONObject().also { o -> AI_NUTRIENTS.forEach { o.put(it.key, type("number")) } }
+    item.put("nutrients", type("object").put("properties", more).put("required", JSONArray(AI_NUTRIENTS.map { it.key })))
     item.put("confidence", oneOf("high", "medium", "low")).put("assumptions", type("string"))
     return type("object").put("properties", JSONObject().put("assumptions", type("string"))
         .put("items", type("array").put("items", type("object").put("properties", item).put("required", JSONArray(item.keys().asSequence().toList()))))).put("required", JSONArray(listOf("assumptions", "items")))
@@ -156,7 +159,11 @@ data class MealItem(val key: Int, val name: String, val part: MealPart, val gram
     /** What it can be counted in, and which of those it is. Without one it's in grams. */
     val servings: List<Serving> = emptyList(), val unit: FoodUnit = FoodUnit.GRAM, val counted: String? = null,
     /** What everything in the photo weighs, when only some of it is logged. That's what a weight from the scale is for. */
-    val whole: Double? = null) {
+    val whole: Double? = null,
+    /** The AI's estimate of other nutrients for one gram that can be eaten, so they follow the weight like everything else. */
+    val each: Nutrition = emptyMap()) {
+    /** For the whole portion, bones left out. */
+    val nutrition: Nutrition get() = each.scaledBy((grams - (inedible ?: 0.0)).coerceAtLeast(0.0))
     val serving get() = if (unit == FoodUnit.SERVING) servings.firstOrNull { it.label == counted } else null
     val size get() = Size(if (serving == null && unit == FoodUnit.SERVING) FoodUnit.GRAM else unit, serving)
     val amount get() = grams / size.grams
@@ -220,7 +227,9 @@ fun readMealObject(o: JSONObject): MealReading {
             waste = x.optDouble("waste", 0.0).takeIf { it in 0.0..20_000.0 } ?: 0.0, wasteNote = if (x.isNull("wasteNote")) null else x.optString("wasteNote").trim().take(60).ifEmpty { null },
             wasteKind = WasteKind.entries.firstOrNull { it.name == x.optString("wasteKind") },
             // Answers to older prompts don't have it. That isn't the same as no bones.
-            inedible = if (!x.has("inedible") || x.isNull("inedible")) null else try { number("inedible") } catch (e: MealProblem) { null }).counting(x)
+            inedible = if (!x.has("inedible") || x.isNull("inedible")) null else try { number("inedible") } catch (e: MealProblem) { null }).let { item ->
+            val eatable = (grams - (item.inedible ?: 0.0)).let { if (it > 0) it else grams }
+            item.copy(each = saidNutrients(x.optJSONObject("nutrients"), eatable).scaledBy(1 / eatable)) }.counting(x)
     }
     val notice = if (o.isNull("appNotice")) null else o.optString("appNotice").trim().take(300).ifEmpty { null }
     return MealReading(items, Meal.entries.firstOrNull { it.name.equals(o.optString("meal").trim(), ignoreCase = true) || it.name.dropLast(1).equals(o.optString("meal").trim(), ignoreCase = true) }, said,
@@ -267,6 +276,7 @@ fun mealJson(items: List<MealItem>, assumptions: String, cutOff: Boolean = false
     JSONObject().put("name", x.name).put("category", x.part.key).put("grams", x.grams).put("calories", x.macros.kcal).put("protein", x.macros.protein).put("carbs", x.macros.carbs).put("fat", x.macros.fat)
         .put("confidence", x.confidence.name.lowercase()).put("assumptions", x.assumptions).put("basis", x.basis?.name).put("typed", x.typed).put("waste", x.waste).put("wasteNote", x.wasteNote)
         .put("wasteKind", x.wasteKind?.name).put("inedible", x.inedible)
+        .put("nutrients", x.nutrition.json()?.let { JSONObject(it) })
         .put("servings", JSONArray(servingsJson(x.servings) ?: "[]")).put("unit", x.unit.name).put("counted", x.counted).put("whole", x.whole) })).toString()
 
 /** What was eaten, without bones and leftovers. */
@@ -276,13 +286,13 @@ fun mealTotal(items: List<MealItem>): Macros = items.map { it.eaten }.total()
 fun mealEntries(items: List<MealItem>, source: FoodSource, date: String, meal: Meal, now: Long, photo: String? = null, said: String = ""): List<FoodLogEntry> = items.map { x ->
     FoodLogEntry(date = date, meal = meal, name = x.name, source = source, amount = if (x.size.unit == FoodUnit.GRAM) tenth(x.grams) else x.amount, unit = x.size.unit, amountText = x.amountText, grams = x.grams,
         kcal = x.macros.kcal, protein = x.macros.protein, carbs = x.macros.carbs, fat = x.macros.fat, note = x.assumptions, at = now,
-        basis = x.basis, confidence = x.confidence.takeIf { !x.typed }, localImageUri = photo, mealNote = said.trim().take(300).ifEmpty { null }, servings = servingsJson(x.servings), counted = x.serving?.label).withWaste(x.left) }
+        basis = x.basis, confidence = x.confidence.takeIf { !x.typed }, localImageUri = photo, mealNote = said.trim().take(300).ifEmpty { null }, servings = servingsJson(x.servings), counted = x.serving?.label, nutrients = x.nutrition.json()).withWaste(x.left) }
 
 /** "5 pcs (90 g)", or just "90 g". */
 val MealItem.amountText: String get() = serving?.let { countText(amount, it) } ?: "${fmt(tenth(grams))} g"
 
 fun mealIngredients(items: List<MealItem>): List<RecipeIngredient> = items.mapIndexed { i, x ->
-    RecipeIngredient(recipeId = 0, position = i, name = x.name, amountText = if (x.left.uneaten > 0) "${fmt(tenth(x.net))} g" else x.amountText, grams = x.net, kcal = x.eaten.kcal, protein = x.eaten.protein, carbs = x.eaten.carbs, fat = x.eaten.fat) }
+    RecipeIngredient(recipeId = 0, position = i, name = x.name, amountText = if (x.left.uneaten > 0) "${fmt(tenth(x.net))} g" else x.amountText, grams = x.net, kcal = x.eaten.kcal, protein = x.eaten.protein, carbs = x.eaten.carbs, fat = x.eaten.fat, nutrients = x.nutrition.scaledBy(eatenShare(x.grams, x.left)).json(), guessed = !x.typed) }
 
 /** "Pork Adobo and Bok Choy" */
 fun mealName(items: List<MealItem>): String = items.sortedByDescending { it.eaten.kcal }.take(3).map { it.name }.let { n -> if (n.size < 2) n.joinToString() else n.dropLast(1).joinToString(", ") + " and " + n.last() }.take(80)

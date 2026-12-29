@@ -47,21 +47,21 @@ fun TrainingScreen(dao: SetDao, all: List<SetEntry>, lift: Lift, details: Exerci
         Segments(listOf("Track", "History", "Graph"), tab) { tab = it }
     }, rest = true) {
         when (tab) {
-            0 -> TrackTab(dao, all, mine, lift, date.toString(), movements, won, saved.increment ?: t.increment, rest, slots, saved, open)
+            0 -> TrackTab(dao, all, mine, lift, date.toString(), won, saved.increment ?: t.increment, rest, slots, saved, open)
             1 -> HistoryTab(dao, all, mine, won, saved.increment ?: t.increment)
-            else -> GraphTab(all, won, mine, movements, { scope.launch { flipRole(dao, it) } }, Metric.entries.firstOrNull { it.name == saved.graph } ?: Metric.E1rm)
+            else -> GraphTab(all, won, mine, movements, { s, role -> keep { tag(dao, s, role) } }, Metric.entries.firstOrNull { it.name == saved.graph } ?: Metric.E1rm)
         }
     }
     when (panel) {
         Open.Rest -> RestPanel(rest, plainName(lift.name), { scope.launch { dao.saveExercise(saved.copy(rest = it)) } }) { panel = Open.None }
         Open.Records -> RecordsPanel(mine) { panel = Open.None }
-        Open.Info -> InfoPanel(saved, t, { scope.launch { dao.saveExercise(it) } }) { panel = Open.None }
+        Open.Info -> InfoPanel(dao, all, saved, { panel = Open.None }, back)
         Open.None -> {}
     }
 }
 
 @Composable
-private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lift: Lift, date: String, movements: Movements, won: Set<Long>,
+private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lift: Lift, date: String, won: Set<Long>,
     increment: Double, rest: Int, slots: List<Slot>, saved: Exercise, open: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val p = prefs(LocalContext.current)
@@ -69,12 +69,13 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
     val effort = p.getString("effort", "off") ?: "off"
     var plates by remember { mutableStateOf(false) }
     val today = mine.filter { it.date == date }.sortedBy { it.id }
-    // A tired set is compared with other tired ones
-    val role = remember(all, date, movements) { roleOn(date, lift.name, all, movements) }
+    // With a tag, a tired set is compared with other tired ones
+    val role = remember(all, date) { roleOn(date, lift.name, all) }
     val last = remember(mine, date, role) { previousSets(mine, lift.name, date, role) }
+    var tagging by remember { mutableStateOf(false) }
     val tip = remember(last, saved, increment, mine) { if (!p.getBoolean("next_target", true)) null else usualRange(mine).let { (low, high) -> nextTarget(last, saved.repLow ?: low, maxOf(saved.repHigh ?: high, saved.repLow ?: low), increment) } }
     // Start from the next planned set, then the last one logged today, then the previous workout
-    val start = today.firstOrNull { !it.done && it.reps > 0 } ?: today.lastOrNull { it.reps > 0 } ?: last.firstOrNull()
+    val start = today.firstOrNull { !it.done && it.reps > 0 } ?: today.lastOrNull { it.reps > 0 } ?: last.firstOrNull { !it.warmup } ?: last.firstOrNull()
     var weight by rememberSaveable(lift.name, date) { mutableStateOf(start?.let { fmt(it.weight) }.orEmpty()) }
     var reps by rememberSaveable(lift.name, date) { mutableStateOf(start?.reps?.toString().orEmpty()) }
     var selectedId by rememberSaveable(lift.name, date) { mutableStateOf<Long?>(null) }
@@ -138,7 +139,8 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
                             val slot = today.firstOrNull()
                             val position = slot?.position ?: ((all.filter { it.date == date }.maxOfOrNull { it.position } ?: 0) + 1)
                             dao.insert(listOf(SetEntry(date = date, exercise = lift.name, category = lift.category, weight = newWeight,
-                                reps = newReps, position = position, superset = slot?.superset ?: 0, at = setTime(date), rpe = rated.takeIf { effort != "off" }, warmup = warming)))
+                                reps = newReps, position = position, superset = slot?.superset ?: 0, at = setTime(date), rpe = rated.takeIf { effort != "off" }, warmup = warming,
+                                sessionRole = slot?.sessionRole ?: SessionRole.NONE, roleFrom = slot?.roleFrom ?: RoleFrom.AUTO)))
                             finished(saved = true)
                         }
                     }
@@ -157,8 +159,9 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
             // Only fills in the fields. Saving is still up to you.
             QuietButton("Use") { weight = fmt(tip.weight); reps = "${tip.reps}"; warm = false }
         }
-        if (last.isNotEmpty()) Text("Last time (${dayTitle(LocalDate.parse(last.first().date))}): " +
-            last.joinToString { "${fmt(it.weight)} × ${it.reps}" + (it.rpe?.let { x -> " @ ${effortText(x, effort == "rir")}" } ?: "") + if (it.warmup) " (warm-up)" else "" }, color = Muted, fontSize = 14.sp)
+        last.filter { !it.warmup }.let { l -> if (l.isNotEmpty()) Text("Last time (${dayTitle(LocalDate.parse(l.first().date))}): " +
+            l.joinToString { "${fmt(it.weight)} × ${it.reps}" + (it.rpe?.let { x -> " @ ${effortText(x, effort == "rir")}" } ?: "") }, color = Muted, fontSize = 14.sp) }
+        if (role != SessionRole.NONE && today.any { it.roleFrom != RoleFrom.AUTO || it.sessionRole.tired }) TagChip(role, today.any { it.sessionRole != role }) { tagging = true }
         if (today.isEmpty()) Text("No sets yet. Enter weight and reps, then tap Save.", color = Muted, fontSize = 14.sp)
         else Column(Modifier.card()) {
             today.forEachIndexed { i, set ->
@@ -177,9 +180,11 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
                 }
             }
         }
+        if (today.any { it.warmup }) Text("Warm-ups are kept here, but never count toward records, your strength level or volume.", color = Muted, fontSize = 13.sp)
         if (today.any { !it.done }) Text("Tick each set when you finish it. Unticked sets don't count toward records, streaks or the coach.",
             color = Muted, fontSize = 13.sp)
     }
+    if (tagging && today.isNotEmpty()) TagPanel(lift.name, role, { tagging = false }) { r -> keep { tag(dao, Session(today.first().exercise, today), r) } }
     if (plates) Panel("Plate Calculator", { plates = false }) { PlatesPlace(w ?: 45.0) }
     commenting?.let { set ->
         NamePanel("Set comment", "Comment", set.notes, allowBlank = true, close = { commenting = null }) { text ->
@@ -224,9 +229,10 @@ private fun HistoryTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, w
             Column(Modifier.fillMaxWidth().card().padding(horizontal = 14.dp, vertical = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(dayTitle(LocalDate.parse(date)), Modifier.weight(1f), color = Pink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                    if (sets.any { it.sessionRole == SessionRole.SECONDARY }) Text(if (sets.all { it.sessionRole == SessionRole.SECONDARY }) "Secondary" else "Primary + Secondary", color = Teal, fontSize = 13.sp)
+                    if (sets.any { it.sessionRole.tired }) TagChip(SessionRole.SECONDARY, sets.any { !it.sessionRole.tired })
                 }
-                Text("%,d lbs volume, %d reps".format(volume(sets).toLong(), sets.sumOf { it.reps }), color = Muted, fontSize = 13.sp)
+                val work = sets.filter { !it.warmup }
+                Text(if (work.isEmpty()) "Only warm-ups" else "%,d lbs volume, %d reps".format(volume(work).toLong(), work.sumOf { it.reps }) + if (work.size < sets.size) ", plus ${plural(sets.size - work.size, "warm-up")}" else "", color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(4.dp))
                 sets.sortedBy { it.id }.forEachIndexed { i, set ->
                     Box(Modifier.clip(SmallShape).clickable(onClickLabel = "Set details") { chosen = set }.heightIn(min = 44.dp), contentAlignment = Alignment.CenterStart) {
@@ -250,7 +256,7 @@ private fun HistoryTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, w
 fun copyToToday(set: SetEntry, all: List<SetEntry>, today: LocalDate): SetEntry {
     val day = all.filter { it.date == today.toString() }
     val same = day.firstOrNull { it.exercise == set.exercise }
-    return set.copy(id = 0, date = today.toString(), notes = "", done = false, rpe = null, rawName = null, at = null, sessionRole = (same ?: set).sessionRole, roleFrom = (same ?: set).roleFrom,
+    return set.copy(id = 0, date = today.toString(), notes = "", done = false, rpe = null, rawName = null, at = null, sessionRole = (same ?: set.keptTag()).sessionRole, roleFrom = (same ?: set).roleFrom,
         position = same?.position ?: ((day.maxOfOrNull { it.position } ?: 0) + 1), superset = same?.superset ?: 0)
 }
 
@@ -301,13 +307,14 @@ private fun EffortPick(rpe: Double?, inReserve: Boolean, pick: (Double?) -> Unit
 
 private val fullDate = java.time.format.DateTimeFormatter.ofPattern("EEEE, MMM d yyyy")
 
-/** Everything done on one day, opened from the graph. The exercise the graph is about stands out, and roles can be switched here too. */
+/** Everything done on one day, opened from the graph. The exercise the graph is about stands out, and its tag can be changed here too. */
 @Composable
-fun DayPanel(date: LocalDate, all: List<SetEntry>, won: Set<Long>, viewing: String?, movements: Movements, flip: (Session) -> Unit, close: () -> Unit) {
+fun DayPanel(date: LocalDate, all: List<SetEntry>, won: Set<Long>, viewing: String?, movements: Movements, retag: (Session, SessionRole) -> Unit, close: () -> Unit) {
+    var tagging by remember { mutableStateOf<Session?>(null) }
     val day = all.filter { it.date == date.toString() && it.done }
     Panel(date.format(fullDate), close) {
         val exercises = sessions(day)
-        Text("${exercises.size} ${if (exercises.size == 1) "exercise" else "exercises"}, ${day.size} sets, %,.0f lbs volume".format(volume(day)), color = Muted, fontSize = 14.sp)
+        Text("${exercises.size} ${if (exercises.size == 1) "exercise" else "exercises"}, ${plural(day.count { !it.warmup }, "set")}, %,.0f lbs volume".format(volume(day)), color = Muted, fontSize = 14.sp)
         exercises.forEach { s ->
             val here = s.name == viewing
             Column(if (!here) Modifier else Modifier.clip(SmallShape).background(Pink.copy(alpha = 0.12f)).border(1.5.dp, Pink, SmallShape).padding(horizontal = 10.dp, vertical = 9.dp)) {
@@ -315,25 +322,27 @@ fun DayPanel(date: LocalDate, all: List<SetEntry>, won: Set<Long>, viewing: Stri
                     Text(s.name, Modifier.weight(1f), color = Ink, fontSize = 16.sp, fontWeight = if (here) FontWeight.SemiBold else FontWeight.Medium)
                     if (here) Text("Viewing", Modifier.background(Pink, SmallShape).padding(horizontal = 8.dp, vertical = 2.dp), color = textOn(Pink), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
-                if (showsRole(s, movements)) RoleChip(s) { flip(s) }
+                if (showsRole(s, movements)) TagChip(s.role, s.mixed) { tagging = s }
                 Box(Modifier.padding(top = 5.dp, bottom = 2.dp).fillMaxWidth().height(2.dp).background(groupColor(categoryOf(s.sets.first().category, s.name))))
                 s.sets.forEachIndexed { i, set -> SetLine(set, set.id in won, i + 1) }
             }
         }
     }
+    tagging?.let { s -> TagPanel(s.name, if (s.mixed) null else s.role, { tagging = null }) { retag(s, it) } }
 }
 
 @Composable
 private fun RecordsPanel(mine: List<SetEntry>, close: () -> Unit) {
-    val roles = SessionRole.entries.filter { r -> mine.any { it.done && it.sessionRole == r } }
-    var role by remember { mutableStateOf(roles.firstOrNull() ?: SessionRole.PRIMARY) }
-    val shown = remember(mine, role) { mine.filter { it.sessionRole == role } }
+    // Two kinds of records only for an exercise that was done both ways
+    val both = mine.any { it.counts && it.sessionRole.tired } && mine.any { it.counts && !it.sessionRole.tired }
+    var tired by remember { mutableStateOf(false) }
+    val shown = remember(mine, tired) { if (both) mine.filter { it.sessionRole.tired == tired } else mine }
     val records = remember(shown) { repMaxes(shown) }
     Panel("Personal records", close) {
-        if (roles.size > 1) Segments(roles.map { it.label }, roles.indexOf(role).coerceAtLeast(0), compact = true) { role = roles[it] }
+        if (both) { Segments(listOf("Fresh", "Done tired"), if (tired) 1 else 0, compact = true) { tired = it == 1 }; Caption(if (tired) "From sets tagged Secondary" else "From every set that isn't tagged Secondary") }
         if (records.isEmpty()) Text("Finish a set to start your records.", color = Muted)
         else {
-            val best = shown.filter { it.done && it.reps > 0 }.maxByOrNull { it.e1rm }
+            val best = shown.filter { it.counts }.maxByOrNull { it.e1rm }
             if (best != null) Fact("Estimated 1RM", "${e1rmText(best)}, from ${fmt(best.weight)} × ${best.reps}")
             Rule()
             records.forEach { r ->
@@ -344,29 +353,49 @@ private fun RecordsPanel(mine: List<SetEntry>, close: () -> Unit) {
                     Text(dayTitle(LocalDate.parse(r.date)), color = if (r.own) Muted else Dim, fontSize = 13.sp)
                 }
             }
-            if (records.any { !it.own }) Text("Dimmed records come from a set with more reps.", color = Muted, fontSize = 13.sp)
+            Text((if (records.any { !it.own }) "Dimmed records come from a set with more reps. " else "") + "Warm-ups don't count.", color = Muted, fontSize = 13.sp)
         }
     }
 }
 
-/** Notes and defaults for one exercise, read first and editable in place, as in FitNotes. */
+/** Everything that's kept about one exercise: notes, defaults, the muscles it works, its tags, and deleting it. Read first, and editable in place. */
 @Composable
-fun InfoPanel(saved: Exercise, t: Targets, save: (Exercise) -> Unit, close: () -> Unit) {
+fun InfoPanel(dao: SetDao, all: List<SetEntry>, saved: Exercise, close: () -> Unit, gone: () -> Unit = {}) {
+    val t = prefs(LocalContext.current).let { p -> targets(p, null) }
+    val category = categoryOf(saved.category, saved.name)
     var editing by remember { mutableStateOf(false) }
+    var mapping by remember { mutableStateOf(false) }; var deleting by remember { mutableStateOf(false) }; var clearing by remember { mutableStateOf(false) }
     var notes by remember { mutableStateOf(saved.notes) }
     var step by remember { mutableStateOf(saved.increment?.let { fmt(it) }.orEmpty()) }
     var rest by remember { mutableStateOf(saved.rest?.toString().orEmpty()) }
     var graph by remember { mutableIntStateOf(Metric.entries.indexOfFirst { it.name == saved.graph }.coerceAtLeast(0)) }
     var low by remember { mutableStateOf(saved.repLow?.toString().orEmpty()) }; var high by remember { mutableStateOf(saved.repHigh?.toString().orEmpty()) }
+    if (mapping) { MusclesPanel(dao, saved.name, category) { mapping = false }; return }
+    if (deleting) { DeleteExercisePanel(dao, all, saved.name, category, { deleting = false }) { close(); gone() }; return }
+    val tagged = remember(all, saved.name) { taggedSets(all, saved.name) }
+    if (clearing) { ConfirmPanel("Clear its tags?", "${plural(tagged.size, "set")} of ${saved.name} will have no tag. The sets themselves stay.", "Clear", { clearing = false }) { keep { clearTags(dao, tagged) } }; return }
     if (!editing) Panel(saved.name, close, listOf("Edit" to { editing = true }, "Close" to close)) {
         Text(saved.notes.ifBlank { "No notes yet." }, color = if (saved.notes.isBlank()) Muted else Ink, fontSize = 17.sp)
+        val works = musclesOf(saved.name, category)
+        Rule()
+        Row(Modifier.fillMaxWidth().clip(SmallShape).clickable(role = Role.Button, onClickLabel = "Change the muscles") { mapping = true }, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Muscles worked", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(works.primary.joinToString { it.label }.ifEmpty { "Not known" } + if (works.secondary.isEmpty()) "" else ", with ${works.secondary.joinToString { it.label.lowercase() }}", color = Muted, fontSize = 15.sp, lineHeight = 20.sp)
+            }
+            MiniBody(workedColors(works), 56.dp)
+        }
         Info("Weight increment", saved.increment?.let { "${fmt(it)} lbs" } ?: "${fmt(t.increment)} lbs (app default)")
         Info("Rest time", saved.rest?.let { "$it seconds" } ?: "${t.restSec} seconds (app default)")
         Info("Rep range", if (saved.repLow != null && saved.repHigh != null) "${saved.repLow} to ${saved.repHigh}, then more weight" else "Follows what you usually do")
         Info("Default graph", Metric.entries[graph].label)
-    } else Panel(saved.name, close, listOf("Cancel" to close, "Save" to {
-        save(saved.copy(notes = notes.trim(), increment = step.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 },
-            rest = rest.toIntOrNull()?.takeIf { it > 0 }, graph = Metric.entries[graph].name, repLow = low.trim().toIntOrNull()?.takeIf { it in 1..50 }, repHigh = high.trim().toIntOrNull()?.takeIf { it in 1..100 && it >= (low.trim().toIntOrNull() ?: 1) }))
+        tagCount(all, saved.name)?.let { n -> Info("Main lift or done tired", n); QuietButton("Clear Its Tags", Modifier.fillMaxWidth()) { clearing = true } }
+        Rule()
+        ActionRow(Ico.Trash, "Delete Exercise", Red) { deleting = true }
+    } else Panel(saved.name, close, listOf("Cancel" to { editing = false }, "Save" to {
+        val new = saved.copy(notes = notes.trim(), increment = step.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 },
+            rest = rest.toIntOrNull()?.takeIf { it > 0 }, graph = Metric.entries[graph].name, repLow = low.trim().toIntOrNull()?.takeIf { it in 1..50 }, repHigh = high.trim().toIntOrNull()?.takeIf { it in 1..100 && it >= (low.trim().toIntOrNull() ?: 1) })
+        keep { dao.saveExercise(new) }
         close()
     })) {
         Entry(notes, { notes = it }, "Notes", singleLine = false)

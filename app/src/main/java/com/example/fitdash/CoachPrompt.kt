@@ -146,7 +146,7 @@ private fun daysAgo(date: LocalDate, today: LocalDate) = when (val n = daysBetwe
 
 /** How the training week is going, and what says whether it's time to push or to ease off. */
 fun trainingText(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, now: Int?, log: CoachLog): String = buildString {
-    val done = all.filter { it.done && it.reps > 0 && it.date <= "$today" }
+    val done = all.filter { it.counts && it.date <= "$today" }
     val week = weekStrip(done, t.gym, today).gauge
     appendLine("WORKOUT WEEK AND RECOVERY")
     appendLine("Workouts this week, from Monday: ${workoutsThisWeek(done, today)} of ${t.gym}. Days left in the week, today included: ${7 - daysBetween(startOfWeek(today), today)}. ${week.value}: ${week.note}")
@@ -170,7 +170,7 @@ fun workoutsText(all: List<SetEntry>, today: LocalDate, log: CoachLog, count: In
     val sets = all.filter { it.date <= "$today" && !(it.done && it.reps <= 0) }
     val done = sets.filter { it.done }
     val records = trophies(done)
-    val best = done.filter { it.weight > 0 }.groupBy { it.exercise to it.sessionRole }.mapValues { (_, l) -> l.groupBy { it.date }.mapValues { (_, day) -> day.maxOf { it.e1rm } } }
+    val best = done.filter { it.weight > 0 && !it.warmup }.groupBy { it.exercise to it.sessionRole.tired }.mapValues { (_, l) -> l.groupBy { it.date }.mapValues { (_, day) -> day.maxOf { it.e1rm } } }
     val told = mutableSetOf<String>()
     return "$WORKOUTS, newest first. Sets are weight in lbs x reps.\n" + sets.groupBy { it.date }.toList().sortedByDescending { it.first }.take(count).joinToString("\n") { (date, day) ->
         val detail = log.details[date]
@@ -182,11 +182,11 @@ fun workoutsText(all: List<SetEntry>, today: LocalDate, log: CoachLog, count: In
             listOfNotNull(state, log.minutes[date]?.let { duration(it) }, detail?.rpe?.let { "RPE ${fmt(it)} of 10" } ?: "no RPE logged").joinToString(", ")
         val note = detail?.notes?.takeIf { it.isNotBlank() }?.let { "\n  Workout note: ${oneLine(it)}" }.orEmpty()
         head + note + sessions(day).joinToString("") { s ->
-            val lift = best[s.name to s.role]
+            val lift = best[s.name to s.role.tired]
             val now = lift?.get(date)
             val before = lift?.keys?.filter { it < date }?.maxOrNull()
-            "\n- ${plainName(s.name).ifEmpty { s.name }} (${listOfNotNull(categoryOf(s.sets.first().category, s.name), "secondary".takeIf { s.role == SessionRole.SECONDARY }, "superset".takeIf { s.superset > 0 }).joinToString()}): " +
-                s.sets.joinToString(", ") { x -> (if (x.weight > 0) "${fmt(x.weight)}x${x.reps}" else "bodyweight x ${x.reps}") + (if (x.id in records) " PR" else "") + (if (x.done) "" else " not done") + (if (x.notes.isBlank()) "" else " [note: ${oneLine(x.notes)}]") } +
+            "\n- ${plainName(s.name).ifEmpty { s.name }} (${listOfNotNull(categoryOf(s.sets.first().category, s.name), "secondary".takeIf { s.role.tired }, "superset".takeIf { s.superset > 0 }).joinToString()}): " +
+                s.sets.joinToString(", ") { x -> (if (x.weight > 0) "${fmt(x.weight)}x${x.reps}" else "bodyweight x ${x.reps}") + (if (x.warmup) " warm-up" else "") + (if (x.id in records) " PR" else "") + (if (x.done) "" else " not done") + (if (x.notes.isBlank()) "" else " [note: ${oneLine(x.notes)}]") } +
                 (if (now == null) "" else ". Best e1RM %.1f lbs, ".format(now) + (before?.let { "${signed(now - lift.getValue(it), "lbs")} since $it" } ?: "the first time it's logged")) +
                 (log.exerciseNotes[s.name]?.takeIf { it.isNotBlank() && told.add(s.name) }?.let { ". My note on this exercise: ${oneLine(it)}" } ?: "")
         }

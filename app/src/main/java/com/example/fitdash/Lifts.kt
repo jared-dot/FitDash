@@ -124,10 +124,10 @@ private fun bestSets(sets: List<SetEntry>, matches: Map<String, Match?>): Map<Co
         core to mine.filter { it.date >= from }.maxBy { it.e1rm * (matches[it.exercise]?.variant ?: core.variants.first()).factor }
     }.toMap()
 
-/** The best primary set of each core lift, rated against bodyweight. Secondary sets are left out, so a lift done tired can't pull a tier down. */
+/** The best set of each core lift, rated against bodyweight. Warm-ups never count, and sets you marked secondary are left out, so a lift done tired can't pull a tier down. */
 fun liftLevels(done: List<SetEntry>, bodyweight: Double, female: Boolean, saved: Map<String, ExerciseMapping>): List<LiftLevel> {
     val matches = done.map { it.exercise }.distinct().associateWith { resolve(it, saved) }
-    val best = bestSets(done.filter { it.sessionRole == SessionRole.PRIMARY }, matches)
+    val best = bestSets(done.filter { !it.sessionRole.tired && !it.warmup }, matches)
     return Core.entries.mapNotNull { core ->
         val set = best[core] ?: return@mapNotNull null
         val variant = matches[set.exercise]?.variant ?: core.variants.first()
@@ -139,21 +139,21 @@ fun liftLevels(done: List<SetEntry>, bodyweight: Double, female: Boolean, saved:
 }
 
 fun strength(all: List<SetEntry>, bodyweight: Double, today: LocalDate = LocalDate.now(), saved: Map<String, ExerciseMapping> = emptyMap(), female: Boolean = false): Strength {
-    val sets = all.filter { it.done && it.reps > 0 && it.date <= today.toString() }
+    val sets = all.filter { it.counts && it.date <= today.toString() }
     val weekAgo = today.minusDays(6).toString()
-    // The biggest gain on a primary lift. A secondary lift's record is only the headline when there's no other.
-    val gains = sets.groupBy { it.exercise.lowercase() to it.sessionRole }.values.mapNotNull { lift ->
+    // The biggest gain on a lift done fresh. One done tired is only the headline when there's no other.
+    val gains = sets.groupBy { it.exercise.lowercase() to it.sessionRole.tired }.values.mapNotNull { lift ->
         val (recent, older) = lift.partition { it.date >= weekAgo }
         val best = recent.maxByOrNull { it.e1rm } ?: return@mapNotNull null
         val gain = best.e1rm - (older.maxOfOrNull { it.e1rm } ?: return@mapNotNull null)
-        if (gain > 0) Triple(gain, best, best.sessionRole == SessionRole.SECONDARY) else null
+        if (gain > 0) Triple(gain, best, best.sessionRole.tired) else null
     }
     val top = gains.filter { !it.third }.maxByOrNull { it.first } ?: gains.maxByOrNull { it.first }
     val pr = if (top == null) "No new e1RM PR in the last 7 days"
-        else (if (top.third) "Secondary PR: " else "") + "+%.1f lbs e1RM on %s in the last 7 days".format(top.first, plainName(top.second.exercise))
+        else (if (top.third) "PR while tired: " else "") + "+%.1f lbs e1RM on %s in the last 7 days".format(top.first, plainName(top.second.exercise))
     val lifts = liftLevels(sets, bodyweight, female, saved)
     val matches = sets.map { it.exercise }.distinct().associateWith { resolve(it, saved) }
-    val secondary = bestSets(sets.filter { it.sessionRole == SessionRole.SECONDARY }, matches)
+    val secondary = bestSets(sets.filter { it.sessionRole.tired }, matches)
     val p = if (lifts.isEmpty()) 0.0 else lifts.map { it.score }.average()
     val unknown = matches.filterValues { it == null }.keys.map { plainName(it) }.distinctBy { it.lowercase() }
     return Strength(if (lifts.isEmpty()) "No level yet" else tiers[p.toInt()], p.toFloat(), p.toInt(), workoutsThisWeek(all, today), pr, lifts, unknown, bodyweight, female, secondary)

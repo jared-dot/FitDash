@@ -56,7 +56,7 @@ fun stepUp(last: List<SetEntry>, low: Int, high: Int, step: Double): StepUp? {
 fun SessionCard(name: String, sessions: List<Session>, open: () -> Unit) {
     val sets = sessions.flatMap { it.sets }
     val progress = workoutProgress(sessions)
-    val muscles = remember(sets) { dayMuscles(sets) }
+    val muscles = remember(sets, OwnMuscles.all) { dayMuscles(sets) }
     Row(Modifier.fillMaxWidth().card().clickable(role = Role.Button, onClickLabel = "Muscles and volume", onClick = open).padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(name, color = Ink, fontSize = 20.sp, lineHeight = 26.sp, fontFamily = TitleFont, fontWeight = Heavy, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -72,7 +72,7 @@ fun SessionCard(name: String, sessions: List<Session>, open: () -> Unit) {
 fun SessionPanel(name: String, date: LocalDate, sessions: List<Session>, close: () -> Unit) {
     val sets = sessions.flatMap { it.sets }.filter { !it.warmup }
     val done = sets.filter { it.done }
-    val muscles = remember(sets) { dayMuscles(sets) }; val now = remember(sets) { dayMuscles(sets, doneOnly = true) }
+    val muscles = remember(sets, OwnMuscles.all) { dayMuscles(sets) }; val now = remember(sets, OwnMuscles.all) { dayMuscles(sets, doneOnly = true) }
     val open = done.size < sets.size
     Panel(name, close, sheet = true) {
         Row(verticalAlignment = Alignment.CenterVertically) {

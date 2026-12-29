@@ -146,7 +146,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             when (card) { DashCard.WATER -> Blue; DashCard.MACROS -> Pink; DashCard.HABITS -> Teal; DashCard.RECOVERY -> Violet; else -> Gold }, when (card) { DashCard.WATER -> Glyph.Drop; DashCard.MACROS -> Glyph.Bolt; DashCard.RECOVERY -> Glyph.Heart; DashCard.FASTING -> Glyph.Clock; else -> Glyph.Leaf }, null) } }) { i -> scope.launch { show(cards[i].id) } }
         SyncBanner(sync)
         UpdateBanner()
-        CoachCard(desk, whole = go.coach)
+        CoachCard(desk, Mode.entries.filter { it.general }, whole = go.coach)
 
         cards.forEachIndexed { at, card ->
         // A heading wherever the next cards are about something else
@@ -158,7 +158,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             WeekWindow(remember(sets, t, today) { weekStrip(sets, t.gym, today) })
             Text(s.pr, color = Ink, fontSize = 14.sp)
             Text(if (s.ranked) s.basis + if (s.unmapped.isEmpty()) "." else ". ${s.unmapped.size} exercise${if (s.unmapped.size == 1) " isn't" else "s aren't"} matched to a lift yet."
-                else if (s.secondary.isNotEmpty()) "Only secondary sets so far. Your level comes from primary ones. To change a role, tap it in the workout log."
+                else if (s.secondary.isNotEmpty()) "Only sets tagged Secondary, done while tired, so far. They stay out of your level. To change a tag, open the exercise's menu in the workout log."
                 else "Your level comes from bench, incline bench, squat, deadlift or RDL, pulldown or row, and overhead press. Log one to get it.", color = Muted, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 QuietButton("Analysis", Modifier.weight(1f), icon = Ico.Person) { w.open(Section.ANALYSIS) }
@@ -309,7 +309,8 @@ fun days(n: Int) = if (n == 1) "1 day" else "$n days"
 
 /** Everything the coach needs, for its card and its page alike. */
 class CoachDesk(val insights: Map<Mode, Insight>, val hasKey: Boolean, private val d: Day, private val t: Targets, private val sets: List<SetEntry>, private val body: List<BodyEntry>, private val me: Me, private val log: CoachLog,
-    private val live: Boolean, val analyze: (Mode) -> String?, val openSettings: () -> Unit) {
+    private val live: Boolean, val analyze: (Mode) -> String?, val changed: () -> Unit, val openSettings: () -> Unit) {
+    val targets get() = t
     fun facts(mode: Mode, today: LocalDate) = if (mode == Mode.Today || mode == Mode.Food) todayFacts(d, t) else trainingFacts(sets, t.gym, today)
     /** The question with the current data, for any AI chat. */
     fun prompt(question: String, withBody: Boolean): String {
@@ -346,6 +347,7 @@ private fun ColumnScope.CoachAnswer(desk: CoachDesk, mode: Mode, problem: String
         Bullets("On track", insight.good, Ico.Check, Green)
         if (mode == Mode.Today) Bullets("Next wins", insight.fixes, Ico.Star, Teal) else Bullets("Adjust", insight.fixes, Ico.Alert, Orange)
         Bullets(if (mode == Mode.Food) "What to eat next" else "Next workout", insight.next, if (mode == Mode.Food) Ico.Fork else Ico.Dumbbell, Teal)
+        remember(insight, desk.targets) { (listOfNotNull(insight.call?.goalChange(desk.targets)) + insight.changes(desk.targets)).distinctBy { it.goal } }.let { if (it.isNotEmpty() && insight.date >= "${today.minusDays(7)}") ChangeCard(it, desk.targets, desk.changed) }
         if (!insight.live) Text("Steps, sleep and food were mock data.", color = Muted, fontSize = 13.sp)
     } else if (!busy) Text(if (desk.hasKey) when (mode) { Mode.Today -> "Tap Analyze for what you can still hit today."; Mode.Week -> "Tap Analyze for your trends and what to adjust next week."
             Mode.Workout -> "Tap Analyze for what's moving, what's stuck, and your next workout with weights and reps."; Mode.Food -> "Tap Analyze for what works in your diary, what to change, and what to eat next." }
@@ -359,15 +361,15 @@ private fun ColumnScope.CoachAnswer(desk: CoachDesk, mode: Mode, problem: String
 }
 
 /**
- * One line until it's opened: an Analyze button and a chevron. On the dashboard it has all four kinds of analysis. In Workouts and Food it's the one that belongs there, with its answer kept
+ * One line until it's opened: an Analyze button and a chevron. On the dashboard it's about the day and the week as a whole. In Workouts and Food it's the one that belongs there, with its answer kept
  * open once there is one from today. `whole` opens the coach's own page.
  */
 @Composable
-fun CoachCard(desk: CoachDesk, modes: List<Mode> = Mode.entries, whole: ((Mode) -> Unit)? = null) {
+fun CoachCard(desk: CoachDesk, modes: List<Mode> = Mode.entries, whole: ((Mode) -> Unit)? = null, start: Boolean = false) {
     val busy = CoachJob.running != null
     val title = if (modes.size == 1) modes[0].title else "AI Coach"
     val short = if (modes.size == 1) title else "coach"
-    var open by rememberSaveable { mutableStateOf(modes.size == 1 && desk.insights[modes[0]]?.date == "${LocalDate.now()}") }
+    var open by rememberSaveable { mutableStateOf(start || modes.size == 1 && desk.insights[modes[0]]?.date == "${LocalDate.now()}") }
     var mode by rememberSaveable { mutableStateOf(modes[0]) }
     var problem by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxWidth().card(open && modes.size > 1)) {
@@ -401,8 +403,10 @@ fun CoachScreen(desk: CoachDesk, mode: Mode, pick: (Mode) -> Unit, back: () -> U
     val busy = CoachJob.running != null
     var problem by remember(mode) { mutableStateOf<String?>(null) }
     Page({
-        TopBar("AI Coach", back, "Back to dashboard")
-        Segments(Mode.entries.map { it.label }, mode.ordinal, Modifier.padding(bottom = 10.dp), compact = true) { pick(Mode.entries[it]) }
+        TopBar(if (mode.general) "AI Coach" else mode.title, back, "Back to dashboard")
+        // Workouts and food have their own analysis on their own pages. This one only shows them when a notification leads here.
+        val general = Mode.entries.filter { it.general }
+        if (mode.general) Segments(general.map { it.label }, general.indexOf(mode), Modifier.padding(bottom = 10.dp), compact = true) { pick(general[it]) }
     }, Tab.HOME, keyboard = false) {
         Column(Modifier.weight(1f).pageScroll().padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (desk.hasKey) MainButton(if (busy) "Analyzing…" else when (mode) { Mode.Today -> "Analyze Today"; Mode.Week -> "Analyze the Week"; Mode.Workout -> "Analyze My Workouts"; Mode.Food -> "Analyze My Food" }, Modifier.fillMaxWidth(), enabled = !busy) { problem = desk.analyze(mode) }

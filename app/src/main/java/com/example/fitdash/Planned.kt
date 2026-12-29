@@ -24,9 +24,9 @@ fun plannedWorkouts(programs: List<Program>, days: List<ProgramDay>): Map<LocalD
 fun Book.nameOf(d: ProgramDay): String = days.firstOrNull { it.id == d.routineDayId }?.let { day -> listOfNotNull(routines.firstOrNull { it.id == day.routineId }?.name, day.name).joinToString(", ") } ?: "Deleted routine day"
 
 /** Its exercises go into the day's workout unticked, as when a routine is started from the log. */
-suspend fun startPlanned(c: Context, dao: SetDao, book: Book, d: ProgramDay, sets: List<SetEntry>, movements: Movements, date: LocalDate = LocalDate.now()) {
+suspend fun startPlanned(c: Context, dao: SetDao, book: Book, d: ProgramDay, sets: List<SetEntry>, date: LocalDate = LocalDate.now()) {
     val routine = book.days.firstOrNull { it.id == d.routineDayId } ?: return
-    dao.insert(setsForPhase(planSets(book.plansOf(routine), sets, "$date", movements), d.phase)); database(c).track().updateProgramDay(d.copy(done = "$date"))
+    dao.insert(setsForPhase(planSets(book.plansOf(routine), sets, "$date"), d.phase)); database(c).track().updateProgramDay(d.copy(done = "$date"))
 }
 
 /** The running program next to the routines it's made of, for the log, the calendar and the dashboard. */

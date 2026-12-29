@@ -41,6 +41,10 @@
     <!-- The rest timer and the bedtime reminder have to fire on time with the phone locked -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <!-- For the wake-up alarm you can set: over the lock screen, for as long as it rings, and with the screen off -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
         <package android:name="com.myfitnesspal.android" />
@@ -146,6 +150,11 @@
         <service android:name=".RestService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Counts down the rest between two sets of a workout, started by the user, with the time left and its controls in the notification" />
         </service>
+        <receiver android:name=".WakeReceiver" android:exported="false" />
+        <!-- Rings an alarm that was set for an exact time. Android has this kind of service for alarms. -->
+        <service android:name=".WakeService" android:exported="false" android:foregroundServiceType="systemExempted" />
+        <activity android:name=".WakeActivity" android:exported="false" android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleInstance" android:taskAffinity="" android:excludeFromRecents="true" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".WindDownActivity" android:exported="false" android:showWhenLocked="true" android:launchMode="singleInstance" android:taskAffinity="" android:excludeFromRecents="true" />
         <receiver android:name=".BedReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

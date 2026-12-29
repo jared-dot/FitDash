@@ -327,6 +327,7 @@ fun SleepPlace(w: World, night: LocalDate, turn: (LocalDate) -> Unit) {
     }
     Group { CardHead("Over Time", Violet); TrendChart(nights.toSortedMap().map { Point(it.key, it.value / 60) }, Violet, "Sleep", goal / 60) { hm((it * 60).roundToInt()) } }
     fun evening(m: Double) = (m - 720 + 1440) % 1440
+    rememberNextAlarm().let { a -> Rows({ SettingRow("Wake-Up Alarm", a?.let { clock(it.first.minute) } ?: "Off", detail = a?.let { "Rings ${ringsIn(it.second, System.currentTimeMillis())}" } ?: "Rings until a small task is done") { w.settings(SettingsPage.ALARM) } }) }
     of(TrackKind.BED).takeIf { it.size > 1 }?.let { l -> Group { CardHead("Bedtime", Violet); TrendChart(l.toSortedMap().map { Point(it.key, evening(it.value)) }, Violet, "Bedtime") { clock(((it.roundToInt() + 720) % 1440)) } } }
 }
 

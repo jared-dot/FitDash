@@ -173,41 +173,29 @@ class StatsTest {
     }
 
     private val noMappings = Movements()
-    private fun roles(sets: List<SetEntry>) = assignRoles(sets, noMappings).map { it.sessionRole.name.take(1) }.joinToString("")
-
-    @Test fun `the first lift of a movement is primary and later ones are secondary`() {
-        val day = "2026-12-16"
-        // Incline takes the horizontal push slot. Other movements keep their own, and curls never compete.
-        val names = listOf("Incline Barbell Bench Press", "Lat Pulldown", "Flat Barbell Bench Press", "Hack Squat", "Romanian Deadlift", "Seated Cable Row", "Overhead Press", "Barbell Curl", "Dumbbell Curl", "Barbell Squat")
-        assertEquals("PPSPPPPPPS", roles(names.mapIndexed { i, n -> set(day, 100.0, 8, n, position = i) }))
-        // Order comes from the workout, not from when sets were saved
-        assertEquals("SP", roles(listOf(set(day, 100.0, 8, "Flat Barbell Bench Press", position = 5), set(day, 100.0, 8, "Incline Barbell Bench Press", position = 2))))
-        // Push-ups to warm up aren't a rated lift, so they don't take the slot
-        assertEquals("PP", roles(listOf(set(day, 0.0, 20, "Push Up", position = 0), set(day, 135.0, 5, position = 1))))
-    }
-
-    @Test fun `supersets and split blocks count each exercise once`() {
-        val day = "2026-12-16"
-        val names = listOf("Flat Barbell Bench Press", "Lat Pulldown", "Flat Barbell Bench Press", "Lat Pulldown", "Incline Barbell Bench Press", "Flat Barbell Bench Press")
-        assertEquals("PPPPSP", roles(names.mapIndexed { i, n -> set(day, 100.0, 8, n, position = i, superset = if (i < 4) 1 else 0) }))
-        // A planned exercise that was skipped doesn't hold the slot
-        assertEquals("SP", roles(listOf(set(day, 100.0, 8, "Incline Barbell Bench Press", done = false, position = 1), set(day, 100.0, 8, position = 2))))
-    }
-
-    @Test fun `order never changes a role that was imported or set by hand`() {
+    @Test fun `the order of a workout never tags anything`() {
+        val day = "2026-12-22"
+        val plans = listOf(RoutineExercise(1, 1, "Incline Barbell Bench Press", "Chest", 1), RoutineExercise(2, 1, "Flat Barbell Bench Press", "Chest", 2), RoutineExercise(3, 1, "Hack Squat", "Legs", 3).copy(role = SessionRole.SECONDARY))
+        assertEquals("only the one you tagged in the routine", listOf(SessionRole.NONE, SessionRole.NONE, SessionRole.SECONDARY), planSets(plans, emptyList(), day).map { it.sessionRole })
+        // A set added to an exercise follows it, and a new day starts without a tag
         val light = set("2026-12-10", 100.0, 10, "Lat Pulldown").copy(sessionRole = SessionRole.SECONDARY, roleFrom = RoleFrom.IMPORT)
-        val heavy = set("2026-12-16", 130.0, 8, "Lat Pulldown")
-        // Alone on its day, a light pulldown would be first in line, and still stays secondary
-        assertEquals("SP", roles(listOf(light, heavy)))
-        assertEquals("SP", roles(listOf(light.copy(roleFrom = RoleFrom.YOU), heavy)))
-        // A set added to that exercise follows it
-        assertEquals("SSP", roles(listOf(light, set("2026-12-10", 105.0, 8, "Lat Pulldown"), heavy)))
-        // With the first bench marked secondary, the slot is free for the next one
-        assertEquals("SP", roles(listOf(set("2026-12-11", 95.0, 10, position = 1).copy(sessionRole = SessionRole.SECONDARY, roleFrom = RoleFrom.YOU), set("2026-12-11", 135.0, 5, "Incline Barbell Bench Press", position = 2))))
-        // Copying it to today keeps the choice, and an automatic one is worked out again
-        assertEquals(SessionRole.SECONDARY to RoleFrom.IMPORT, copyToToday(light, listOf(light), tuesday).let { it.sessionRole to it.roleFrom })
-        assertEquals(SessionRole.SECONDARY, roleOn("2026-12-10", "lat pulldown", listOf(light, heavy), noMappings))
-        assertEquals(SessionRole.PRIMARY, roleOn("2026-12-22", "Lat Pulldown", listOf(light, heavy), noMappings))
+        assertEquals(SessionRole.SECONDARY, roleOn("2026-12-10", "lat pulldown", listOf(light))); assertEquals(SessionRole.NONE, roleOn(day, "Lat Pulldown", listOf(light)))
+        // A copy keeps a tag you gave, but not one that an older version worked out
+        assertEquals(SessionRole.SECONDARY, light.keptTag().sessionRole); assertEquals(SessionRole.NONE, light.copy(roleFrom = RoleFrom.AUTO).keptTag().sessionRole)
+    }
+
+    @Test fun `tags can be cleared one by one, by their origin or all at once`() {
+        val auto = set("2026-12-10", 100.0, 10).copy(id = 1, sessionRole = SessionRole.SECONDARY, roleFrom = RoleFrom.AUTO); val yours = set("2026-12-11", 100.0, 10, "Hack Squat").copy(id = 2, sessionRole = SessionRole.PRIMARY, roleFrom = RoleFrom.YOU); val none = set("2026-12-12", 90.0, 8).copy(id = 3, sessionRole = SessionRole.NONE)
+        val all = listOf(auto, yours, none)
+        assertEquals(listOf(1L, 2L), taggedSets(all).map { it.id }); assertEquals(listOf(1L), taggedSets(all, byOrder = true).map { it.id }); assertEquals(listOf(2L), taggedSets(all, "hack squat").map { it.id })
+        for (r in listOf(SessionRole.PRIMARY, SessionRole.SECONDARY)) { assertTrue(r.plain.isNotBlank()); assertTrue(r.effect, "strength level" in r.effect) }
+    }
+
+    @Test fun `warm-ups count for nothing but themselves`() {
+        val warm = set("2026-12-16", 200.0, 5).copy(warmup = true); val work = set("2026-12-16", 145.0, 5)
+        assertEquals("a heavy warm-up doesn't set the level", 145.0, strength(listOf(warm, work), 170.0, tuesday).lifts.single().set.weight, 0.0)
+        assertEquals(listOf(145.0), series(listOf(warm, work), Metric.MaxWeight).map { it.value }); assertEquals(listOf(725.0), series(listOf(warm, work), Metric.WorkoutVolume).map { it.value })
+        assertTrue("nor is it a record", trophies(listOf(set("2026-12-01", 100.0, 5), warm)).none { it == warm.id }); assertFalse(warm.counts); assertTrue(work.counts)
     }
 
     @Test fun `secondary sets never touch the tier but earn their own records`() {
@@ -260,7 +248,7 @@ class StatsTest {
         assertTrue(newSets(normalizeSets(readCsv(csv), listOf("Lat Pulldown"), aliases.associateBy { it.rawName }, emptyMap()).first, sets).isEmpty())
         // The app's own export carries roles that were set
         assertEquals(sets.map { it.sessionRole to it.roleFrom }, readCsv(exportCsv(sets)).map { it.sessionRole to it.roleFrom })
-        assertEquals(RoleFrom.AUTO, readCsv(exportCsv(listOf(set("2026-12-16", 100.0, 5)))).single().roleFrom)
+        assertEquals(SessionRole.NONE to RoleFrom.AUTO, readCsv(exportCsv(listOf(set("2026-12-16", 100.0, 5)))).single().let { it.sessionRole to it.roleFrom })
     }
 
     @Test fun `duplicates are suggested, and different exercises aren't`() {

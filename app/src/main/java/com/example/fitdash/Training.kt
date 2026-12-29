@@ -1,5 +1,8 @@
 package com.example.fitdash
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -12,8 +15,8 @@ import kotlin.math.roundToInt
 // ---- Muscles ----
 
 enum class Muscle(val label: String, val front: Boolean, val back: Boolean) {
-    CHEST("Chest", true, false), FRONT_DELTS("Front Delts", true, false), SIDE_DELTS("Side Delts", true, true), REAR_DELTS("Rear Delts", false, true), BICEPS("Biceps", true, false), TRICEPS("Triceps", false, true),
-    FOREARMS("Forearms", true, true), ABS("Abs", true, false), OBLIQUES("Obliques", true, false), TRAPS("Traps", true, true), UPPER_BACK("Upper Back", false, true), LATS("Lats", false, true), LOWER_BACK("Lower Back", false, true),
+    CHEST("Chest", true, false), FRONT_DELTS("Front Delts", true, false), SIDE_DELTS("Side Delts", true, false), REAR_DELTS("Rear Delts", false, true), BICEPS("Biceps", true, false), TRICEPS("Triceps", false, true),
+    FOREARMS("Forearms", true, true), ABS("Abs", true, false), OBLIQUES("Obliques", true, true), TRAPS("Traps", true, true), UPPER_BACK("Upper Back", false, true), LATS("Lats", false, true), LOWER_BACK("Lower Back", false, true),
     GLUTES("Glutes", false, true), QUADS("Quads", true, false), HAMSTRINGS("Hamstrings", false, true), ADDUCTORS("Adductors", true, false), CALVES("Calves", true, true)
 }
 
@@ -73,8 +76,22 @@ fun balanceWords(b: Map<Work, Int>): String? {
     }
 }
 
-/** What an exercise trains, by its name, and by its category when the name says nothing. */
-fun musclesOf(name: String, category: String): Worked {
+/** The muscles you set yourself, by mappingKey. It's a state, so every page that shows them follows a change right away. */
+object OwnMuscles {
+    var all by mutableStateOf<Map<String, Worked>>(emptyMap())
+    fun load(rows: List<MuscleMap>) { rows.associate { it.name to it.worked }.let { if (it != all) all = it } }
+}
+val MuscleMap.worked: Worked get() {
+    fun read(text: String) = text.split(",").mapNotNull { n -> Muscle.entries.firstOrNull { it.name == n } }.toSet()
+    return read(main).let { Worked(it, read(helps) - it) }
+}
+fun Worked.map(name: String, source: String) = MuscleMap(mappingKey(name), primary.joinToString(",") { it.name }, secondary.joinToString(",") { it.name }, source)
+
+/** What an exercise trains: what you set, or else what its name says, or else its category. */
+fun musclesOf(name: String, category: String): Worked = OwnMuscles.all.let { own -> if (own.isEmpty()) null else own[mappingKey(name)] } ?: usualMuscles(name, category)
+
+/** By its name, and by its category when the name says nothing. */
+fun usualMuscles(name: String, category: String): Worked {
     val n = plainName(name).ifEmpty { name }.lowercase()
     rules.firstOrNull { it.find.containsMatchIn(n) }?.let { return it.worked }
     return Worked(when (categoryOf(category, name)) {

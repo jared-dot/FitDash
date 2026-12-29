@@ -61,6 +61,7 @@ fun OnboardingScreen(dao: SetDao, profile: BodyProfile, lastWeight: Double?, t: 
         key(step) {
             Column(Modifier.weight(1f).pageScroll().padding(vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 when (at) {
+                    SetupStep.BACKUP -> BackupStep(resumes, changed, { move(step + 1) }, finish)
                     SetupStep.PROFILE -> ProfileStep(dao, profile, lastWeight, t, changed)
                     SetupStep.LOOK -> LookStep()
                     SetupStep.HEALTH -> HealthStep(granted, Health.available(context)) { connect.launch(Health.permissions(context) + Health.recoveryPermissions + HealthSync.permissions.values) }
@@ -74,6 +75,8 @@ fun OnboardingScreen(dao: SetDao, profile: BodyProfile, lastWeight: Double?, t: 
             if (step > 0) QuietButton("Back", Modifier.weight(0.7f)) { move(step - 1) }
             when {
                 at == SetupStep.SUMMARY -> MainButton("Start Using FitDash", Modifier.weight(1.6f)) { finish() }
+                // Both of its cards lead on by themselves
+                at == SetupStep.BACKUP -> MainButton("Stay Local for Now", Modifier.weight(1.6f), Ink) { move(step + 1) }
                 at == SetupStep.HEALTH && !connected -> MainButton("Skip for Now", Modifier.weight(1.6f), Ink) { move(step + 1) }
                 at == SetupStep.WEARABLE && !cardio -> MainButton("Skip", Modifier.weight(1.6f), Ink) { move(step + 1) }
                 else -> MainButton("Continue", Modifier.weight(1.6f)) { move(step + 1) }
@@ -131,7 +134,7 @@ private fun ProfileStep(dao: SetDao, profile: BodyProfile, lastWeight: Double?, 
     LaunchedEffect(goal) { if ((goal.isBlank() || goalPounds != null) && goal.trim() != p.getString("goal_weight", null).orEmpty()) { p.edit().putString("goal_weight", goal.trim()).apply(); changed() } }
     LaunchedEffect(result, own) { if (result != null && !own && savedTargets(p).joinToString("/") { it.orEmpty() } != result.saved) { saveTargets(p, result); changed() } }
 
-    Heading("Welcome to FitDash", "A few answers set your daily calories and macros. Everything stays on this phone, and you can change it later in Settings.")
+    Heading("About You", "A few answers set your daily calories and macros. Everything stays on this phone, and you can change it later in Settings.")
     Glass {
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             // The label sits above, so what to type, and that it's optional, shows right away

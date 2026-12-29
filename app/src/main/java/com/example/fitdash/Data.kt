@@ -11,7 +11,7 @@ import java.time.LocalDate
 /**
  * One set. `position` orders exercises within a day, `superset` links exercises that share a number (0 is none),
  * and `done` is false for sets a routine planned that haven't been ticked off. Only done sets count in stats.
- * `sessionRole` says whether the exercise was done fresh or tired that day, and `roleFrom` who decided that.
+ * `sessionRole` says whether the exercise was done fresh or tired that day, and `roleFrom` who decided that. New sets have no tag until you give them one.
  * `rawName` is what an imported set was called in its file. It never changes, whatever the exercise is called now.
  */
 @Entity
@@ -20,7 +20,7 @@ data class SetEntry(
     val date: String, val exercise: String, val category: String,
     val weight: Double, val reps: Int, val notes: String = "",
     val position: Int = 0, val superset: Int = 0, val done: Boolean = true,
-    @ColumnInfo(defaultValue = "PRIMARY") val sessionRole: SessionRole = SessionRole.PRIMARY,
+    @ColumnInfo(defaultValue = "PRIMARY") val sessionRole: SessionRole = SessionRole.NONE,
     @ColumnInfo(defaultValue = "AUTO") val roleFrom: RoleFrom = RoleFrom.AUTO,
     val rawName: String? = null,
     /** When it was ticked off, in milliseconds. Null for imported sets and ones filled in for another day. */
@@ -40,8 +40,14 @@ data class Exercise(
     @PrimaryKey val name: String, val category: String, val favorite: Boolean = false,
     val notes: String = "", val increment: Double? = null, val rest: Int? = null, val graph: String? = null,
     /** The rep range to progress in. The weight goes up once every set reaches the top of it. */
-    val repLow: Int? = null, val repHigh: Int? = null
+    val repLow: Int? = null, val repHigh: Int? = null,
+    /** Deleted from the library, while its workouts stay. It's never offered again unless you bring it back or create it anew. */
+    @ColumnInfo(defaultValue = "0") val hidden: Boolean = false
 )
+
+/** The muscles an exercise works, where you don't leave that to its name. `name` is its mappingKey, and the muscles are names of Muscle with commas between them. */
+@Entity
+data class MuscleMap(@PrimaryKey val name: String, val main: String, val helps: String, val source: String)
 
 @Entity
 data class Routine(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String, val position: Int = 0)
@@ -51,7 +57,7 @@ data class RoutineDay(
     @PrimaryKey(autoGenerate = true) val id: Long = 0, val routineId: Long, val name: String, val position: Int = 0
 )
 
-/** `sets` is blank to copy the previous workout, or fixed sets written as "135x5;135x5". `role` is null to follow the order. */
+/** `sets` is blank to copy the previous workout, or fixed sets written as "135x5;135x5". `role` is null for no tag. */
 @Entity
 data class RoutineExercise(
     @PrimaryKey(autoGenerate = true) val id: Long = 0, val dayId: Long, val exercise: String, val category: String,
@@ -85,6 +91,9 @@ data class ExerciseAlias(@PrimaryKey val rawName: String, val canonicalName: Str
 @Entity
 data class MergeChoice(@PrimaryKey(autoGenerate = true) val id: Long = 0, val source: String, val target: String, val merged: Boolean, val at: Long, val undo: String = "")
 
+/** Everything that went with a deleted exercise. */
+class GoneExercise(val name: String, val saved: List<Exercise>, val sets: List<SetEntry>, val plans: List<RoutineExercise>)
+
 @Dao
 interface SetDao {
     @Query("SELECT * FROM SetEntry ORDER BY date, position, id") fun all(): Flow<List<SetEntry>>
@@ -112,12 +121,37 @@ interface SetDao {
         updateSets(replaced(day(date), old, name, category, keep, last) ?: return false)
         return true
     }
-    @Query("UPDATE SetEntry SET sessionRole = :role WHERE id IN (:ids) AND roleFrom = 'AUTO'") suspend fun saveAutoRoles(ids: List<Long>, role: SessionRole)
+    @Query("UPDATE SetEntry SET sessionRole = :role, roleFrom = :from WHERE id IN (:ids)") suspend fun tagSome(ids: List<Long>, role: SessionRole, from: RoleFrom)
+    @Transaction suspend fun tagAll(sets: List<SetEntry>, role: SessionRole, from: RoleFrom) = sets.map { it.id }.chunked(500).forEach { tagSome(it, role, from) }
     @Query("UPDATE SetEntry SET sessionRole = :role, roleFrom = :from WHERE date = :date AND exercise = :exercise")
     suspend fun setRole(date: String, exercise: String, role: SessionRole, from: RoleFrom)
 
     @Query("SELECT * FROM Exercise") fun exercises(): Flow<List<Exercise>>
     @Upsert suspend fun saveExercise(exercise: Exercise)
+    @Query("SELECT * FROM Exercise WHERE name = :name COLLATE NOCASE") suspend fun exercisesCalled(name: String): List<Exercise>
+    @Query("DELETE FROM Exercise WHERE name = :name COLLATE NOCASE") suspend fun forgetExercise(name: String)
+    @Query("SELECT * FROM SetEntry WHERE exercise = :name COLLATE NOCASE") suspend fun setsOf(name: String): List<SetEntry>
+    @Query("SELECT * FROM RoutineExercise WHERE exercise = :name COLLATE NOCASE") suspend fun plansWith(name: String): List<RoutineExercise>
+    @Query("DELETE FROM RoutineExercise WHERE exercise = :name COLLATE NOCASE") suspend fun clearPlansWith(name: String)
+    /** Takes an exercise out of the library and out of every routine, and with `sets` out of the log as well. Returns all of it, to put it back. */
+    @Transaction
+    suspend fun deleteExercise(name: String, category: String, sets: Boolean): GoneExercise {
+        val gone = GoneExercise(name, exercisesCalled(name), if (sets) setsOf(name) else emptyList(), plansWith(name))
+        forgetExercise(name)
+        saveExercise((gone.saved.firstOrNull() ?: Exercise(name, category)).copy(hidden = true, favorite = false))
+        delete(gone.sets)
+        clearPlansWith(name)
+        return gone
+    }
+    @Transaction
+    suspend fun restoreExercise(gone: GoneExercise) { forgetExercise(gone.name); gone.saved.forEach { saveExercise(it) }; insert(gone.sets); addPlans(gone.plans) }
+    /** One you create is there again, even if you deleted it before. */
+    @Transaction
+    suspend fun createExercise(exercise: Exercise) { val old = exercisesCalled(exercise.name).firstOrNull(); forgetExercise(exercise.name); saveExercise(old?.copy(name = exercise.name, category = exercise.category, hidden = false) ?: exercise) }
+
+    @Query("SELECT * FROM MuscleMap") fun muscles(): Flow<List<MuscleMap>>
+    @Upsert suspend fun saveMuscles(maps: List<MuscleMap>)
+    @Query("DELETE FROM MuscleMap WHERE name = :name") suspend fun forgetMuscles(name: String)
 
     @Query("SELECT * FROM Routine ORDER BY position, id") fun routines(): Flow<List<Routine>>
     @Query("SELECT * FROM RoutineDay ORDER BY position, id") fun days(): Flow<List<RoutineDay>>
@@ -242,8 +276,9 @@ suspend fun latestWeight(dao: SetDao): Double? = timeline(dao.bodySnapshot(), da
         BodyScan::class, BodyProfile::class, ExerciseMapping::class, ExerciseAlias::class, MergeChoice::class,
         FoodItem::class, FoodLogEntry::class, SavedRecipe::class, RecipeIngredient::class, MealDraft::class,
         WorkoutDetail::class, PastActivity::class, HealthWrite::class, ImportedRecord::class, ImportRun::class,
-        Tracked::class, DailyMetric::class, Med::class, Fast::class, ProgressPhoto::class, Program::class, ProgramDay::class, PlannedMeal::class, ShoppingItem::class],
-    version = 13, exportSchema = false
+        Tracked::class, DailyMetric::class, Med::class, Fast::class, ProgressPhoto::class, Program::class, ProgramDay::class, PlannedMeal::class, ShoppingItem::class,
+        MuscleMap::class, WakeAlarm::class],
+    version = 14, exportSchema = false
 )
 @TypeConverters(MealText::class)
 abstract class Db : RoomDatabase() {
@@ -251,6 +286,7 @@ abstract class Db : RoomDatabase() {
     abstract fun food(): FoodDao
     abstract fun sync(): SyncDao
     abstract fun track(): TrackDao
+    abstract fun wake(): WakeDao
 }
 
 /** Version 7 adds the food diary and what Health Connect sync and imports need. Version 6 is only in the DEXA build, so there is a way up from both. */
@@ -293,8 +329,12 @@ private val addServings = object : Migration(11, 12) {
 private val addTracking = object : Migration(12, 13) {
     override fun migrate(db: SupportSQLiteDatabase) { db.addMissing(versionThirteenColumns); versionThirteen.forEach { db.execSQL(it) } }
 }
+/** Version 14 adds deleted exercises, muscles you set yourself, alarms, reusable meals, and what's known about where a food's numbers come from. Every row stays as it is, tags included. */
+private val addMuscles = object : Migration(13, 14) {
+    override fun migrate(db: SupportSQLiteDatabase) { db.addMissing(versionFourteenColumns); versionFourteen.forEach { db.execSQL(it) } }
+}
 /** This version's own format. Anything above it is from a later one. */
-private const val READS_UP_TO = 13
+private const val READS_UP_TO = 14
 
 private const val FILE = "workouts.db"
 /** Whether the data was saved by a later FitDash in a format this one doesn't know. It's left alone then. */
@@ -307,7 +347,7 @@ private val opening = Any()
 fun database(context: Context): Db = instance ?: synchronized(opening) { instance ?: openDatabase(context, FILE).also { Meals.load(context); instance = it } }
 /** Any version from 1 on is brought up to date without losing anything. */
 fun openDatabase(context: Context, name: String): Db = Room.databaseBuilder(context, Db::class.java, name)
-    .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste, addPhotoIfMissing, addBonesLeftOut, addBonesAfterDexa, addServings, addTracking).build()
+    .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste, addPhotoIfMissing, addBonesLeftOut, addBonesAfterDexa, addServings, addTracking, addMuscles).build()
 
 fun parseCsv(text: String, by: Char = ','): List<List<String>> {
     val rows = mutableListOf<List<String>>()
@@ -341,7 +381,7 @@ fun readCsv(text: String): List<SetEntry> {
     val date = col("date"); val ex = col("exercise"); val cat = col("category"); val reps = col("reps")
     val lbs = col("weight (lbs)"); val kg = col("weight (kg)", "weight (kgs)")
     val plain = col("weight"); val unit = col("weight unit"); val note = col("notes", "comment"); val role = col("session role")
-    require(date >= 0 && ex >= 0 && reps >= 0 && maxOf(lbs, kg, plain) >= 0) { "Not a FitNotes export" }
+    require(date >= 0 && ex >= 0 && reps >= 0 && maxOf(lbs, kg, plain) >= 0) { "it has no columns for date, exercise, weight and reps" }
     val weightCol = if (lbs >= 0) lbs else if (kg >= 0) kg else plain
     return rows.drop(1).mapNotNull { r ->
         fun at(i: Int) = r.getOrNull(i)?.trim().orEmpty()
@@ -352,7 +392,7 @@ fun readCsv(text: String): List<SetEntry> {
         val w = if (isKg) Math.round(raw * 2.20462 * 10) / 10.0 else raw
         val saved = SessionRole.entries.firstOrNull { it.label.equals(at(role), ignoreCase = true) }
         SetEntry(date = day, exercise = at(ex), category = at(cat), weight = w, reps = n, notes = at(note),
-            sessionRole = saved ?: SessionRole.PRIMARY, roleFrom = if (saved == null) RoleFrom.AUTO else RoleFrom.IMPORT)
+            sessionRole = saved ?: SessionRole.NONE, roleFrom = if (saved == null) RoleFrom.AUTO else RoleFrom.IMPORT)
     }
 }
 
@@ -370,7 +410,7 @@ fun setsToAdd(parsed: List<SetEntry>, existing: List<SetEntry>, saved: Map<Strin
     return fresh to aliases.filter { a -> saved[a.rawName]?.canonicalName != a.canonicalName && a.rawName in names }
 }
 
-/** On a day that already has a workout, imported exercises go after it. The first exercise of a movement is primary, so putting them first would demote yours. */
+/** On a day that already has a workout, imported exercises go after it. */
 private fun afterLogged(fresh: List<SetEntry>, existing: List<SetEntry>): List<SetEntry> {
     val days = existing.groupBy { it.date }
     val order = fresh.groupBy { it.date }.mapValues { (_, sets) -> sets.map { it.exercise }.distinct() }
@@ -392,11 +432,11 @@ suspend fun importCsv(dao: SetDao, text: String): Int {
     return addSets(dao, fresh, cleaned).size
 }
 
-/** The last column holds roles you set or imported. Automatic ones are left blank, because the order gives them again. */
+/** The columns are the ones FitNotes uses, plus the tag of each set. */
 fun exportCsv(sets: List<SetEntry>) = buildString {
     fun q(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
     append("Date,Exercise,Category,Weight (lbs),Reps,Comment,Session Role\n")
     sets.filter { it.done }.forEach {
-        append("${it.date},${q(it.exercise)},${q(it.category)},${it.weight},${it.reps},${q(it.notes)},${if (it.roleFrom == RoleFrom.AUTO) "" else it.sessionRole.label}\n")
+        append("${it.date},${q(it.exercise)},${q(it.category)},${it.weight},${it.reps},${q(it.notes)},${if (it.sessionRole == SessionRole.NONE) "" else it.sessionRole.label}\n")
     }
 }

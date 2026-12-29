@@ -16,6 +16,9 @@ android {
         versionCode = 27
         versionName = "1.1.0"
         // Phones have been ARM for years, and x86_64 is for the emulator. Leaving out 32-bit Intel keeps the scanner from adding more than it has to.
+        // The web client ID for Google Drive backups, if this build comes with one. It isn't a secret. Without it, the button stays off until one is typed in the app.
+        val googleClient = (providers.gradleProperty("googleWebClientId").orNull ?: System.getenv("GOOGLE_WEB_CLIENT_ID")).orEmpty().filter { it.isLetterOrDigit() || it in ".-" }
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleClient\"")
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     System.getenv("KEYSTORE_FILE")?.let { path ->
@@ -63,6 +66,11 @@ dependencies {
     implementation("dev.chrisbanes.haze:haze:2.2.0")
     implementation("dev.chrisbanes.haze:haze-glass:2.2.0")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+    // Google Drive backups: the account sheet, and the permission for FitDash's own hidden folder. Only used once you sign in.
+    implementation("androidx.credentials:credentials:1.6.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
     implementation("androidx.datastore:datastore-preferences:1.2.1")
     // The barcode scanner. ML Kit's model is part of the app, so scanning works offline and right after installing.
     implementation("androidx.camera:camera-camera2:1.4.2")

@@ -82,6 +82,8 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.SIGNING_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'fitdash' }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYSTORE_PASSWORD || secrets.SIGNING_PASSWORD }}
+          # Optional: turns on Continue with Google in this build. See GOOGLE_DRIVE_SETUP.md.
+          GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
 
       - name: Show which key signed it
         run: $(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -E "DN|SHA-256"

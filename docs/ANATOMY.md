@@ -9,27 +9,28 @@ It's all in one file, [`Figure.kt`](../app/src/main/java/com/example/fitdash/Fig
 Every line of the text at the top is one shape:
 
 ```
-F|CHEST|120,98* 106,95.5 94,93.5 86,94.5* 79.5,106 76,120* 78,133 87,144 101,149 112,147.5 120,142*
+F|CHEST|120,99* 117.5,91.5 108,88.5 92,86.5* 82,97 76,111* 77.5,124 87,133.5 102,136 114.5,133.5 120,125*
 ```
 
 - `F` is the front, `K` the back, and `B` both.
-- Then comes the muscle. `~` is a fine line inside one, and any other name is a part that isn't trained, such as a hand or a knee.
+- Then comes the muscle. Any other name is a part that isn't trained, such as a hand or a knee.
+- `FRONT_DELTS+SIDE_DELTS` is one plate for two muscles. The shoulders have a single cap on each side, so the drawing stays clean. The cap takes the color of the one that got more sets, and both can be looked at below the map.
 - The points are on a grid of 240 by 460, on the left half of the body. The right half is the mirror image. A name that starts with `=` is whole already.
 - A curve runs through the points. A star makes a point a corner.
 
-Shapes that touch share their points, so there's a single line between them.
+The shapes are drawn from the top of the list down, so a later one lies over its neighbors and there's a single line between them. There are no lines inside a plate, and none on the hands and feet.
 
 ## Colors and Touch
 
 | | |
 |---|---|
 | Gray | No sets |
-| Soft blue | Under the target |
-| Teal | On target |
+| Blue, only tinted, with a bright line | Under the target |
+| Green | On target |
 | Coral | Over the target |
 
 Each state also has a sign and a word, so it doesn't take color to tell them apart.
 
-A touch is turned back into a place on the grid and checked against the same curves that are drawn. That works the same at any size. Some muscles are thinner than a finger, so a touch that lands just beside one still counts.
+A touch is turned back into a place on the grid and checked against the same curves that are drawn. That works the same at any size. A touch that lands beside a plate, or anywhere in the box around it, goes to the closest one. Tapping the same plate again lets it go.
 
-The head has no face, ears or hair on purpose.
+The head has no face or hair on purpose.

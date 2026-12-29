@@ -63,7 +63,7 @@ fun groupColor(category: String) = Look.now.hues.let { h -> when (category) {
 data class Session(val name: String, val sets: List<SetEntry>) {
     val superset get() = sets.first().superset
     /** Primary if any set was, which is also what counts for the level. */
-    val role get() = if (sets.any { it.sessionRole == SessionRole.PRIMARY }) SessionRole.PRIMARY else SessionRole.SECONDARY
+    val role get() = sets.map { it.sessionRole }.let { all -> if (SessionRole.PRIMARY in all) SessionRole.PRIMARY else if (all.all { it.tired }) SessionRole.SECONDARY else SessionRole.NONE }
     val mixed get() = sets.any { it.sessionRole != sets.first().sessionRole }
     val fixed get() = sets.any { it.roleFrom != RoleFrom.AUTO }
 }
@@ -104,6 +104,8 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
     // The next step of the selection: tapping the exercises that go into a superset
     var joining by rememberSaveable { mutableStateOf(false) }
     var replacing by rememberSaveable { mutableStateOf<String?>(null) }
+    var tagging by remember { mutableStateOf<Session?>(null) }
+    var mapping by remember { mutableStateOf<Session?>(null) }
     var swap by remember { mutableStateOf<Pair<Session, Lift>?>(null) }
     val exerciseFlow = remember { dao.exercises() }
     val saved by exerciseFlow.collectAsState(emptyList())
@@ -137,7 +139,7 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
     val exercise = training
     if (exercise != null) {
         BackHandler { training = null }
-        val lift = lifts.firstOrNull { it.name.equals(exercise, ignoreCase = true) } ?: Lift(exercise, "Other", false)
+        val lift = lifts.firstOrNull { it.name.equals(exercise, ignoreCase = true) } ?: Lift(exercise, sets.lastOrNull { it.exercise.equals(exercise, ignoreCase = true) }?.category ?: "Other", false)
         key(exercise) {
             TrainingScreen(dao, sets, lift, saved.firstOrNull { it.name == lift.name }, date, won, t, slots, movements, { training = it }) { training = null }
         }
@@ -194,8 +196,8 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
                         MenuItem("Copy previous workout") { menu = false; sheet = Sheet.Copy }
                         if (now.isNotEmpty()) MenuItem("Save day as routine") { menu = false; sheet = Sheet.SaveRoutine }
                         MenuItem("Rest timer") { menu = false; sheet = Sheet.Rest }
-                        MenuItem("Import FitNotes CSV") { menu = false; importCsv() }
-                        MenuItem("Export FitNotes CSV") { menu = false; exportCsv() }
+                        MenuItem("Import CSV") { menu = false; importCsv() }
+                        MenuItem("Export CSV") { menu = false; exportCsv() }
                     }
                 }
             }
@@ -213,9 +215,9 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
             LazyColumn(Modifier.fillMaxSize(), list, contentPadding = pagePad.let { PaddingValues(top = it.top + 2.dp, bottom = it.bottom + 16.dp) }) {
                 val that = LocalDate.ofEpochDay(page.toLong())
                 val due = planned[that]?.takeIf { !it.done }
-                fun fill(plans: List<RoutineExercise>) = save { planSets(plans, sets, pageDate, movements).let { if (it.isNotEmpty()) dao.insert(it) } }
+                fun fill(plans: List<RoutineExercise>) = save { planSets(plans, sets, pageDate).let { if (it.isNotEmpty()) dao.insert(it) } }
                 if (!compact && day.isNotEmpty()) item(key = "session") { Box(Modifier.padding(bottom = 10.dp)) { SessionCard(titleOf(day, planned[that], book), day) { sheet = Sheet.Session } } }
-                if (!compact && due != null) item(key = "planned") { PlannedWorkoutCard(due, book, shapes, page <= today) { save { startPlanned(context, dao, book, due.day, sets, movements, that) } } }
+                if (!compact && due != null) item(key = "planned") { PlannedWorkoutCard(due, book, shapes, page <= today) { save { startPlanned(context, dao, book, due.day, sets, that) } } }
                 if (day.isEmpty()) item(key = "empty") { EmptyDay(if (due != null) emptyList() else upNext, shapes, page == today, { picking = true }, { sheet = Sheet.Copy }, { w.open(Section.PROGRAMS) }) { fill(book.plansOf(it)) } }
                 // An exercise is in a day once, so its name stands for the row wherever it moves
                 itemsIndexed(shown, key = { _, s -> s.name }, contentType = { _, _ -> compact }) { i, session ->
@@ -225,7 +227,7 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
                         .bracket(session.superset, first, last).padding(start = if (session.superset == 0) 0.dp else 14.dp, bottom = if (compact) 6.dp else 10.dp)) {
                         val role = showsRole(session, movements)
                         if (compact) CompactExercise(session, session.name in selected.orEmpty(), mover.held == session.name, role, Modifier.dragHandle(mover, session.name)) { toggle(session.name) }
-                        else ExerciseCard(session, won, role, if (page < today) null else hints[session.name], { training = session.name }, { picked = listOf(session.name) }) { options = session }
+                        else ExerciseCard(session, won, role, if (page < today) null else hints[session.name], { training = session.name }, { picked = listOf(session.name) }, { tagging = session }) { options = session }
                     }
                 }
                 if (!compact) {
@@ -250,7 +252,7 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
             val groupBase = slots.maxOfOrNull { it.superset } ?: 0
             scope.launch {
                 dao.insert(copied.map {
-                    it.copy(id = 0, date = iso, notes = "", done = false, rpe = null, rawName = null, at = null, position = last + 1 + order.indexOf(it.exercise),
+                    it.keptTag().copy(id = 0, date = iso, notes = "", done = false, rpe = null, rawName = null, at = null, position = last + 1 + order.indexOf(it.exercise),
                         superset = if (it.superset == 0) 0 else groupBase + it.superset)
                 })
             }
@@ -262,13 +264,13 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
                 val position = (target?.let { r -> book.daysOf(r).maxOfOrNull { it.position } } ?: 0) + 1
                 val day = dao.addDay(RoutineDay(routineId = id, name = dayName, position = position))
                 dao.addPlans(now.mapIndexed { i, s ->
-                    RoutineExercise(dayId = day, exercise = s.name, category = s.sets.first().category, position = i + 1, superset = s.superset, role = s.role.takeIf { s.fixed && !s.mixed })
+                    RoutineExercise(dayId = day, exercise = s.name, category = s.sets.first().category, position = i + 1, superset = s.superset, role = s.role.takeIf { it != SessionRole.NONE && s.fixed && !s.mixed })
                 })
             }
         }
         Sheet.FromRoutine -> Panel("Add from a routine", close, sheet = true) {
             book.routines.forEach { r -> val days = book.daysOf(r).filter { book.plansOf(it).isNotEmpty() }
-                if (days.isNotEmpty()) { Text(r.name, color = Muted, fontSize = 14.sp); days.forEach { d -> ActionRow(Ico.Plus, d.name) { close(); save { planSets(book.plansOf(d), sets, iso, movements).let { if (it.isEmpty()) toast(context, "Already in this workout") else dao.insert(it) } } } } } }
+                if (days.isNotEmpty()) { Text(r.name, color = Muted, fontSize = 14.sp); days.forEach { d -> ActionRow(Ico.Plus, d.name) { close(); save { planSets(book.plansOf(d), sets, iso).let { if (it.isEmpty()) toast(context, "Already in this workout") else dao.insert(it) } } } } } }
         }
         Sheet.Session -> SessionPanel(titleOf(now, planned[date], book), date, now, close)
         Sheet.Rest -> RestPanel(t.restSec, "", {}, close)
@@ -283,12 +285,10 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
     options?.let { s ->
         Panel(s.name, { options = null }) {
             ActionRow(Ico.Link, if (s.superset == 0) "Add to superset" else "Edit superset") { options = null; linking = s }
-            val secondary = s.role == SessionRole.SECONDARY
-            ActionRow(if (secondary) Ico.Up else Ico.Down, if (secondary) "Mark as primary" else "Mark as secondary") { options = null; scope.launch { flipRole(dao, s) } }
-            if (s.fixed) ActionRow(Ico.Refresh, "Set role by order") { options = null; scope.launch { dao.setRole(iso, s.name, s.role, RoleFrom.AUTO) } }
+            ActionRow(Ico.Label, "Main lift or done tired?") { options = null; tagging = s }
+            ActionRow(Ico.Person, "Muscles worked") { options = null; mapping = s }
             ActionRow(Ico.Info, "Exercise details") { options = null; details = s }
             ActionRow(Ico.Trash, "Remove from this workout", Red) { options = null; removing = setOf(s.name) }
-            Text("Primary sets decide your strength level. The first exercise of a movement is primary, and later ones, such as flat bench after incline, are secondary because you're already tired.", color = Muted, fontSize = 13.sp)
         }
     }
     linking?.let { s ->
@@ -298,8 +298,10 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
         }
     }
     details?.let { s ->
-        InfoPanel(saved.firstOrNull { it.name == s.name } ?: Exercise(s.name, s.sets.first().category), t, { scope.launch { dao.saveExercise(it) } }) { details = null }
+        InfoPanel(dao, sets, saved.firstOrNull { it.name == s.name } ?: Exercise(s.name, s.sets.first().category), { details = null })
     }
+    tagging?.let { s -> TagPanel(s.name, if (s.mixed) null else s.role, { tagging = null }) { role -> save { tag(dao, s, role) } } }
+    mapping?.let { s -> MusclesPanel(dao, s.name, categoryOf(s.sets.first().category, s.name)) { mapping = null } }
     removing?.let { names ->
         val count = now.filter { it.name in names }.sumOf { it.sets.size }
         ConfirmPanel(if (names.size == 1) "Remove ${names.first()}?" else "Remove ${names.size} exercises?", "This deletes $count ${if (count == 1) "set" else "sets"} from ${dayTitle(date)}.", "Remove", { removing = null }) {
@@ -346,17 +348,15 @@ private fun EmptyDay(next: List<RoutineDay>, shapes: Map<Long, DayShape>, today:
     }
 }
 
-/** One exercise with its sets. The line down the side is its muscle group, and the dot by the name its role. */
+/** One exercise with its sets. The line down the side is its muscle group, and under the name is its tag, if it has one. */
 @Composable
-private fun ExerciseCard(s: Session, won: Set<Long>, role: Boolean, hint: StepUp?, open: () -> Unit, select: () -> Unit, options: () -> Unit) {
+private fun ExerciseCard(s: Session, won: Set<Long>, role: Boolean, hint: StepUp?, open: () -> Unit, select: () -> Unit, tag: () -> Unit, options: () -> Unit) {
     val line = groupColor(categoryOf(s.sets.first().category, s.name))
     Column(Modifier.fillMaxWidth().card().drawBehind { drawRect(line, size = Size(4.dp.toPx(), size.height)) }.combinedClickable(onClickLabel = "Open ${s.name}", onLongClickLabel = "Select ${s.name}", onLongClick = select, onClick = open).padding(bottom = 6.dp)) {
         Row(Modifier.padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(top = 10.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(s.name, Modifier.weight(1f, fill = false), color = Ink, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (role) RoleDot(s.role, s.mixed)
-                }
+                Text(s.name, color = Ink, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (role) TagChip(s.role, s.mixed, tag)
                 if (s.superset != 0) SupersetBadge(s.superset)
             }
             DoneBadge(s.sets)
@@ -375,19 +375,8 @@ private fun ExerciseCard(s: Session, won: Set<Long>, role: Boolean, hint: StepUp
     }
 }
 
-/** Only lifts that can be rated show a role, and any other exercise once it's a secondary one. */
-fun showsRole(s: Session, movements: Movements) = movements[s.name] != null || s.mixed || s.role == SessionRole.SECONDARY
-
-/** The role of an exercise in one workout. A tap switches it. */
-@Composable
-fun RoleChip(s: Session, flip: () -> Unit) {
-    val color = if (s.mixed) Gold else if (s.role == SessionRole.PRIMARY) Pink else Teal
-    val other = if (s.role == SessionRole.PRIMARY) SessionRole.SECONDARY else SessionRole.PRIMARY
-    Box(Modifier.clip(SmallShape).clickable(onClickLabel = "Mark as ${other.label.lowercase()}", onClick = flip).heightIn(min = 40.dp), contentAlignment = Alignment.Center) {
-        Text(if (s.mixed) "Primary + Secondary" else s.role.label, Modifier.clip(SmallShape).background(color.copy(alpha = 0.16f)).border(1.dp, color.copy(alpha = 0.45f), SmallShape)
-            .padding(horizontal = 10.dp, vertical = 5.dp), color = onTint(color), fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-    }
-}
+/** A tag shows wherever you gave one. The ones an older version gave show where they did before: on lifts that can be rated, and on anything secondary. */
+fun showsRole(s: Session, movements: Movements) = s.mixed || s.role.tired || s.role == SessionRole.PRIMARY && (s.fixed || movements[s.name] != null)
 
 @Composable
 private fun SaveRoutinePanel(book: Book, close: () -> Unit, save: (Routine?, String, String) -> Unit) {
@@ -400,6 +389,6 @@ private fun SaveRoutinePanel(book: Book, close: () -> Unit, save: (Routine?, Str
         Picker(listOf("New routine") + book.routines.map { it.name }, target) { target = it }
         if (existing == null) Entry(routineName, { routineName = it }, "Routine name")
         Entry(dayName, { dayName = it }, "Day name", placeholder = "Upper 1")
-        Text("Exercises, order, supersets and roles you set are saved. Sets copy from your previous workout each time.", color = Muted, fontSize = 14.sp)
+        Text("Exercises, order, supersets and tags you gave are saved. Sets copy from your previous workout each time.", color = Muted, fontSize = 14.sp)
     }
 }

@@ -62,6 +62,8 @@ class MainActivity : ComponentActivity() {
         Widgets.schedule(this)
         Reminders.schedule(this)
         if (madeByNewer(this)) { setContent { AppTheme { NewerData() } }; return }
+        HealthSync.scope.launch { attempt { Wake.restore(applicationContext) } }
+        DriveSync.watch(this)
         val dao = database(applicationContext).sets()
         val allSets = dao.all()
         val allBody = dao.body()
@@ -92,10 +94,10 @@ class MainActivity : ComponentActivity() {
                 // Null until it has loaded
                 val mappings by myMappings.collectAsState(null)
                 val me = remember(profile, scans, mappings) { Me(profile ?: BodyProfile(), scans, mappings.orEmpty().associateBy { it.name }) }
-                // Primary or secondary follows from each workout's order, so any change to a workout or a mapping settles it again
                 val movements = remember(mappings) { Movements(me.mapping) }
-                val sets = remember(stored, movements) { assignRoles(stored, movements) }
-                LaunchedEffect(stored, mappings) { if (mappings != null) attempt { saveRoles(dao, stored, sets) } }
+                val sets = stored
+                val muscles by remember { dao.muscles() }.collectAsState(null)
+                LaunchedEffect(muscles) { muscles?.let { OwnMuscles.load(it) } }
                 val body = remember(raw, scans) { timeline(raw, scans) }
                 val t = remember(edits, body) { targets(p, body.lastOrNull { it.weight != null }?.weight) }
                 val live = remember(edits) { p.getBoolean("live", false) }
@@ -147,15 +149,14 @@ class MainActivity : ComponentActivity() {
                 val programDays by remember { tracks.programDays() }.collectAsState(emptyList())
                 val measures by remember { tracks.measures() }.collectAsState(emptyList())
                 val fasts by remember { tracks.fasts() }.collectAsState(emptyList())
-                val mealPlan by remember(iso) { tracks.planned(iso, iso) }.collectAsState(emptyList())
                 val ownCardio by remember { database(applicationContext).sync().activities() }.collectAsState(emptyList())
-                val log = remember(eaten, reported, pending, sets, details, exercises, cardio, daily, water, caffeine, routines, programs, programDays, measures, fasts, mealPlan, ownCardio) {
+                val log = remember(eaten, reported, pending, sets, details, exercises, cardio, daily, water, caffeine, routines, programs, programDays, measures, fasts, ownCardio) {
                     val items = foodItems(eaten, reported.sharedFoods)
                     val byDate = details.associateBy { it.date }
                     CoachLog(items.filter { it.date == iso }, pending, workoutMinutes(workoutParts(sets, byDate, java.time.Instant.now(), java.time.ZoneId.systemDefault())), cardio,
                         items.filter { it.date < iso }, byDate, exercises.associate { it.name to it.notes },
                         trackedText(sets, daily, water, waterGoal(applicationContext), caffeine, eaten, nutrientGoals(applicationContext), volumeRules(applicationContext), t, LocalDate.now()),
-                        contextText(CoachData(sets, eaten, water, waterGoal(applicationContext), caffeine, caffeineMost(applicationContext), nutrientGoals(applicationContext), volumeRules(applicationContext), routines, programs, programDays, ownCardio, measures, daily, fasts, mealPlan), LocalDate.now()))
+                        contextText(CoachData(sets, eaten, water, waterGoal(applicationContext), caffeine, caffeineMost(applicationContext), nutrientGoals(applicationContext), volumeRules(applicationContext), routines, programs, programDays, ownCardio, measures, daily, fasts), LocalDate.now()))
                 }
                 // The food diary comes before Health Connect on every date it has something for
                 val food by myFood.collectAsState(emptyList())
@@ -198,6 +199,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(lead) {
                     if (lead == null) return@LaunchedEffect
                     if (lead.startsWith("food:")) { foodStart = lead.removePrefix("food:"); open(Section.DIARY) } else if (lead == "log") open(Section.LOG)
+                    else if (lead.startsWith("settings:")) SettingsPage.entries.firstOrNull { it.name == lead.removePrefix("settings:") }?.let { settingsPage = it; screen = "settings" }
                     else Place.entries.firstOrNull { it.name == lead.removePrefix("place:") }?.let { screen = "home"; goTo(it) }
                     wantedPlace = null
                 }
@@ -216,6 +218,7 @@ class MainActivity : ComponentActivity() {
                     return@AppTheme
                 }
                 UpdatePanel()
+                UndoBar()
                 AwakeWhileTraining(sets)
                 val settings = { page: SettingsPage -> settingsPage = page; screen = "settings" }
                 val analyze: (Mode) -> String? = { mode ->
@@ -228,7 +231,7 @@ class MainActivity : ComponentActivity() {
                         null
                     }
                 }
-                val desk = CoachDesk(insights, aiReady, day, t, sets, body, me, log, live, analyze) { settings(SettingsPage.AI) }
+                val desk = CoachDesk(insights, aiReady, day, t, sets, body, me, log, live, analyze, changed) { settings(SettingsPage.AI) }
                 val world = World(dao, sets, raw, body, food, me, t, day, movements, live, changed, { open(Section.LOG) }, { foodStart = it ?: "diary"; open(Section.DIARY) }, settings, { goTo(it) }, { open(it) }, desk)
                 asksToLog?.let { q -> ConfirmPanel("Add ${q.text}?", "A link asked FitDash to log this for today.", "Add", { asksToLog = null }) { keep { logQuick(applicationContext, q) } } }
                 if (screen != "home") BackHandler { screen = "home" }
