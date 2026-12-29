@@ -52,7 +52,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Where the dashboard can take you. */
-class Go(val log: () -> Unit, val body: () -> Unit, val settings: (SettingsPage) -> Unit, val food: () -> Unit, val coach: () -> Unit)
+class Go(val log: () -> Unit, val body: () -> Unit, val settings: (SettingsPage) -> Unit, val food: () -> Unit, val coach: (Mode) -> Unit)
 
 /** `at` is the time of the last successful read, or 0. `trouble` says why the latest one failed, or is null. */
 class Sync(val live: Boolean, val busy: Boolean, val at: Long, val trouble: String?, val now: () -> Unit)
@@ -146,7 +146,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             when (card) { DashCard.WATER -> Blue; DashCard.MACROS -> Pink; DashCard.HABITS -> Teal; DashCard.RECOVERY -> Violet; else -> Gold }, when (card) { DashCard.WATER -> Glyph.Drop; DashCard.MACROS -> Glyph.Bolt; DashCard.RECOVERY -> Glyph.Heart; DashCard.FASTING -> Glyph.Clock; else -> Glyph.Leaf }, null) } }) { i -> scope.launch { show(cards[i].id) } }
         SyncBanner(sync)
         UpdateBanner()
-        CoachCard(desk, go.coach)
+        CoachCard(desk, whole = go.coach)
 
         cards.forEachIndexed { at, card ->
         // A heading wherever the next cards are about something else
@@ -166,7 +166,8 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MainButton("Open Workout Log", Modifier.weight(1f), onClick = go.log)
-                if (!resting) QuietButton("Rest", icon = Ico.Hourglass) { if (RestTimer.recent) RestTimer.resume() else RestTimer.start(t.restSec, "") }
+                if (RestTimer.tucked) QuietButton(mmss(RestTimer.left), Modifier.semantics { contentDescription = "Show the rest timer" }, icon = Ico.Hourglass) { RestTimer.reveal() }
+                else if (!resting) QuietButton("Rest", icon = Ico.Hourglass) { if (RestTimer.recent) RestTimer.resume() else RestTimer.start(t.restSec, "") }
             }
         }
         DashCard.STEPS -> {
@@ -309,7 +310,7 @@ fun days(n: Int) = if (n == 1) "1 day" else "$n days"
 /** Everything the coach needs, for its card and its page alike. */
 class CoachDesk(val insights: Map<Mode, Insight>, val hasKey: Boolean, private val d: Day, private val t: Targets, private val sets: List<SetEntry>, private val body: List<BodyEntry>, private val me: Me, private val log: CoachLog,
     private val live: Boolean, val analyze: (Mode) -> String?, val openSettings: () -> Unit) {
-    fun facts(mode: Mode, today: LocalDate) = if (mode == Mode.Today) todayFacts(d, t) else trainingFacts(sets, t.gym, today)
+    fun facts(mode: Mode, today: LocalDate) = if (mode == Mode.Today || mode == Mode.Food) todayFacts(d, t) else trainingFacts(sets, t.gym, today)
     /** The question with the current data, for any AI chat. */
     fun prompt(question: String, withBody: Boolean): String {
         val today = LocalDate.now()
@@ -327,10 +328,11 @@ private fun ColumnScope.CoachAnswer(desk: CoachDesk, mode: Mode, problem: String
     val error = problem ?: CoachJob.error?.takeIf { it.first == mode }?.second
     var copying by remember { mutableStateOf(false) }
     error?.let { Text(it, color = Orange, fontSize = 14.sp) }
-    CoachJob.running?.let { Text("Reading your ${it.name.lowercase().replace("today", "day")}. You can leave this screen, and it keeps going.", color = Muted, fontSize = 14.sp) }
+    CoachJob.running?.let { Text("Reading your ${when (it) { Mode.Today -> "day"; Mode.Week -> "week"; Mode.Workout -> "workouts"; Mode.Food -> "food" }}. You can leave this screen, and it keeps going.", color = Muted, fontSize = 14.sp) }
     if (insight != null) {
         Text(if (insight.date == today.toString()) "From " + (if (insight.at == 0L) "today" else clock(java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(insight.at), java.time.ZoneId.systemDefault()).let { it.hour * 60 + it.minute }))
             else "From ${runCatching { dayTitle(LocalDate.parse(insight.date)).replace("Yesterday", "yesterday") }.getOrDefault(insight.date)}", color = Muted, fontSize = 13.sp)
+        insight.head?.let { Text(it, color = Ink, fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold) }
         insight.call?.let { c ->
             val tone = when (c.call) { INCREASE -> Teal; DECREASE -> Orange; else -> Green }
             Column(Modifier.fillMaxWidth().clip(SmallShape).background(tone.copy(alpha = 0.12f)).border(1.dp, tone.copy(alpha = 0.5f), SmallShape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -343,61 +345,67 @@ private fun ColumnScope.CoachAnswer(desk: CoachDesk, mode: Mode, problem: String
         insight.plain?.let { Text(it, color = Ink, fontSize = 15.sp, lineHeight = 22.sp) }
         Bullets("On track", insight.good, Ico.Check, Green)
         if (mode == Mode.Today) Bullets("Next wins", insight.fixes, Ico.Star, Teal) else Bullets("Adjust", insight.fixes, Ico.Alert, Orange)
+        Bullets(if (mode == Mode.Food) "What to eat next" else "Next workout", insight.next, if (mode == Mode.Food) Ico.Fork else Ico.Dumbbell, Teal)
         if (!insight.live) Text("Steps, sleep and food were mock data.", color = Muted, fontSize = 13.sp)
-    } else if (!busy) Text(if (desk.hasKey) if (mode == Mode.Today) "Tap Analyze for what you can still hit today." else "Tap Analyze for your trends and what to adjust next week."
+    } else if (!busy) Text(if (desk.hasKey) when (mode) { Mode.Today -> "Tap Analyze for what you can still hit today."; Mode.Week -> "Tap Analyze for your trends and what to adjust next week."
+            Mode.Workout -> "Tap Analyze for what's moving, what's stuck, and your next workout with weights and reps."; Mode.Food -> "Tap Analyze for what works in your diary, what to change, and what to eat next." }
         else "Set up a free AI in Settings, and the coach, meals and food estimates all use it. Copy prompt works without one.", color = Muted, fontSize = 14.sp)
     Text(desk.facts(mode, today), color = Muted, fontSize = 13.sp)
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (!desk.hasKey) MainButton("Set Up AI", Modifier.weight(1f), onClick = desk.openSettings)
         QuietButton("Copy prompt", Modifier.weight(1f), icon = Ico.Copy) { copying = true }
     }
-    if (copying) CopyPromptPanel(desk::prompt) { copying = false }
+    if (copying) CopyPromptPanel(usualQuestion(mode), desk::prompt) { copying = false }
 }
 
-/** On the dashboard of the signature look. One line until it's opened: an Analyze button and a chevron. The status is already under the name above. */
+/**
+ * One line until it's opened: an Analyze button and a chevron. On the dashboard it has all four kinds of analysis. In Workouts and Food it's the one that belongs there, with its answer kept
+ * open once there is one from today. `whole` opens the coach's own page.
+ */
 @Composable
-private fun CoachCard(desk: CoachDesk, whole: () -> Unit) {
+fun CoachCard(desk: CoachDesk, modes: List<Mode> = Mode.entries, whole: ((Mode) -> Unit)? = null) {
     val busy = CoachJob.running != null
-    var open by rememberSaveable { mutableStateOf(false) }
-    var mode by rememberSaveable { mutableStateOf(Mode.Today) }
+    val title = if (modes.size == 1) modes[0].title else "AI Coach"
+    val short = if (modes.size == 1) title else "coach"
+    var open by rememberSaveable { mutableStateOf(modes.size == 1 && desk.insights[modes[0]]?.date == "${LocalDate.now()}") }
+    var mode by rememberSaveable { mutableStateOf(modes[0]) }
     var problem by remember { mutableStateOf<String?>(null) }
-    Column(Modifier.fillMaxWidth().card(open)) {
+    Column(Modifier.fillMaxWidth().card(open && modes.size > 1)) {
         Row(Modifier.fillMaxWidth().clip(CardShape).clickable(onClickLabel = if (open) "Collapse" else "Expand") { open = !open }.heightIn(min = 58.dp).padding(start = 16.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text("AI Coach", Modifier.weight(1f), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(title, Modifier.weight(1f), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             OnLight {
-                Text(if (busy) "Analyzing…" else "Analyze", Modifier.clip(SmallShape).background(if (busy) Track else Accent).clickable(enabled = !busy) {
+                Text(if (busy) "Analyzing…" else "Analyze", Modifier.clip(ButtonShape).background(if (busy) Track else Accent).clickable(enabled = !busy) {
                     open = true
                     problem = null
                     if (desk.hasKey) problem = desk.analyze(mode)
                 }.padding(horizontal = 13.dp, vertical = 8.dp), color = if (busy) Muted else textOn(Accent), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.width(8.dp))
-            Icon24(if (open) Ico.Up else Ico.Down, if (open) "Collapse coach" else "Expand coach", Muted, 22.dp)
+            Icon24(if (open) Ico.Up else Ico.Down, if (open) "Collapse $short" else "Expand $short", Muted, 22.dp)
         }
         AnimatedVisibility(open) {
             Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                 Rule()
-                Segments(Mode.entries.map { it.name }, mode.ordinal, Modifier.width(196.dp), compact = true) { mode = Mode.entries[it]; problem = null }
+                if (modes.size > 1) Segments(modes.map { it.label }, modes.indexOf(mode), compact = true) { mode = modes[it]; problem = null }
                 CoachAnswer(desk, mode, problem)
-                QuietButton("Open Full Page", Modifier.fillMaxWidth(), onClick = whole)
+                if (whole != null) MoreRow("Open Full Page" to { whole(mode) })
             }
         }
     }
 }
 
-/** The coach's own page, behind its card on the dashboard. */
+/** The coach's own page, behind its card on the dashboard and behind its notifications. */
 @Composable
-fun CoachScreen(desk: CoachDesk, back: () -> Unit) {
+fun CoachScreen(desk: CoachDesk, mode: Mode, pick: (Mode) -> Unit, back: () -> Unit) {
     val busy = CoachJob.running != null
-    var mode by rememberSaveable { mutableStateOf(Mode.Today) }
-    var problem by remember { mutableStateOf<String?>(null) }
+    var problem by remember(mode) { mutableStateOf<String?>(null) }
     Page({
         TopBar("AI Coach", back, "Back to dashboard")
-        Segments(Mode.entries.map { it.name }, mode.ordinal, Modifier.padding(bottom = 10.dp), compact = true) { mode = Mode.entries[it]; problem = null }
+        Segments(Mode.entries.map { it.label }, mode.ordinal, Modifier.padding(bottom = 10.dp), compact = true) { pick(Mode.entries[it]) }
     }, Tab.HOME, keyboard = false) {
         Column(Modifier.weight(1f).pageScroll().padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (desk.hasKey) MainButton(if (busy) "Analyzing…" else if (mode == Mode.Today) "Analyze Today" else "Analyze the Week", Modifier.fillMaxWidth(), enabled = !busy) { problem = desk.analyze(mode) }
+            if (desk.hasKey) MainButton(if (busy) "Analyzing…" else when (mode) { Mode.Today -> "Analyze Today"; Mode.Week -> "Analyze the Week"; Mode.Workout -> "Analyze My Workouts"; Mode.Food -> "Analyze My Food" }, Modifier.fillMaxWidth(), enabled = !busy) { problem = desk.analyze(mode) }
             Column(Modifier.fillMaxWidth().card().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { CoachAnswer(desk, mode, problem) }
         }
     }
@@ -419,9 +427,9 @@ private fun Bullets(title: String, lines: List<String>, icon: Ico, color: Color)
 
 /** Packs a question and the current data into text for any AI chat. */
 @Composable
-private fun CopyPromptPanel(prompt: (String, Boolean) -> String, close: () -> Unit) {
+private fun CopyPromptPanel(usual: String, prompt: (String, Boolean) -> String, close: () -> Unit) {
     val context = LocalContext.current
-    var question by rememberSaveable { mutableStateOf("") }
+    var question by rememberSaveable { mutableStateOf(usual) }
     var withBody by rememberSaveable { mutableStateOf(true) }
     Panel("Ask any AI", close, listOf("Cancel" to close, "Copy" to {
         context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("FitDash prompt", prompt(question.trim(), withBody)))
@@ -431,7 +439,7 @@ private fun CopyPromptPanel(prompt: (String, Boolean) -> String, close: () -> Un
     })) {
         Entry(question, { question = it }, "Your question (optional)", singleLine = false)
         CheckRow("Include weight and body fat", withBody) { withBody = it }
-        Text("Copies your question with every food of today and the last 7 days, your workouts with effort and notes, walks, sleep and goals. It works without an API key, and nothing is sent until you paste it somewhere.",
+        Text("Copies your question with everything the coach sees: the foods and drinks of today and the last 7 days, your workouts with effort and notes, your routine, walks, sleep, how you feel and your goals. It works without an API key, and nothing is sent until you paste it somewhere.",
             color = Muted, fontSize = 13.sp)
     }
 }

@@ -27,7 +27,6 @@ import androidx.compose.ui.unit.sp
 import androidx.health.connect.client.PermissionController
 import kotlinx.coroutines.launch
 
-private const val KO_FI = "https://ko-fi.com/jarednazarethalasaas"
 
 /** The main list, and what its rows open. */
 enum class SettingsPage(val title: String) {
@@ -116,8 +115,8 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                         Text("One setup for the coach, meals, food estimates and exercise names.", Modifier.padding(horizontal = 4.dp), color = Muted, fontSize = 14.sp)
                         Group { AiProviderSettings(secretEdits, secretsChanged) }
                         Group {
-                            Help("What gets sent", "Analyze sends your workouts with their effort and notes, activities, steps, sleep, the foods logged today and in the week before, nutrition, body profile and DEXA results. A meal estimate sends its photo without the location, its weights and your note. " +
-                                "When an exercise isn't recognized, its name is sent once with your other exercise names.\n\nYour name, your profile photo and your keys never go along. Keys are encrypted and stay on this phone.")
+                            Help("What gets sent", "Every analysis sends the same things: your workouts with their effort and notes, your routine and program, cardio, steps, sleep and recovery, the foods and drinks of today and the week before, nutrients, goals, weight, measurements, body profile and DEXA results, and your mood and check-ins. A meal estimate sends its photo without the location, its weights and your note. " +
+                                "When an exercise isn't recognized, its name is sent once with your other exercise names.\n\nYour name, your photos, your keys, medication, blood pressure and glucose never go along. Keys are encrypted and stay on this phone.")
                         }
                     }
                     SettingsPage.NO_KEY -> { NoKeyCard("1. Copy", "Coach: open AI Coach on the dashboard and tap Copy prompt.\nMeals: in the Food Diary, tap Paste AI Log, then Copy Prompt."); NoKeyCard("2. Ask", "Paste it into any AI app, such as Gemini or ChatGPT. For a meal, add the photo."); NoKeyCard("3. Paste", "Copy the whole answer and paste it into Paste AI Log. FitDash reads the numbers out of it, and you check them before anything is saved.") }
@@ -241,10 +240,13 @@ private fun MainSettings(sets: List<SetEntry>, me: Me, t: Targets, resumes: Int,
     )
 
     GroupTitle("Credits & Support")
+    var thanks by remember { mutableStateOf(false) }
     Rows(
-        { SettingRow("Built by Jared Alasa-as") },
+        { SettingRow("Built by $MAKER") },
+        { SettingRow("Open Source & Inspirations") { thanks = true } },
         { SettingRow("Support on Ko-fi", detail = KO_FI.removePrefix("https://")) { openLink(context, KO_FI) } }
     )
+    if (thanks) Panel("Open Source & Inspirations", { thanks = false }) { THANKS.forEach { (what, who) -> Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { CardHead(what); Text(who, color = Muted, fontSize = 14.sp, lineHeight = 20.sp) } } }
 }
 
 // ---- What the list is made of ----

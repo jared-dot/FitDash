@@ -103,4 +103,12 @@ class RestTimerTest {
         assertTrue(on(true)); assertTrue(on(false, set(true, 60_000), set(false, 0))); assertFalse("everything is done", on(false, set(true, 60_000))); assertFalse("not started yet", on(false, set(false, 0)))
         assertFalse("long over", on(false, set(true, 3_600_000), set(false, 0))); assertFalse("another day", on(false, set(true, 60_000, "2026-12-27"), set(false, 0, "2026-12-27")))
     }
+
+    @Test @Config(sdk = [34]) fun `putting the pill away leaves the rest alone, and the next one brings it back`() {
+        RestTimer.start(60, "Row"); val end = RestTimer.endsAt
+        RestTimer.hide(); assertFalse(RestTimer.showing); assertTrue(RestTimer.tucked && RestTimer.running); assertEquals(end, RestTimer.endsAt)
+        RestTimer.pause(); assertTrue("also when it's paused from the shade", RestTimer.tucked); RestTimer.resume(); RestTimer.reveal(); assertTrue(RestTimer.showing); assertFalse(RestTimer.tucked)
+        RestTimer.hide(); RestTimer.visible = true; RestTimer.ring(app, RestTimer.endsAt); assertTrue("its end still shows", RestTimer.showing); assertFalse(RestTimer.tucked)
+        RestTimer.start(60, "Row"); assertTrue(RestTimer.showing)
+    }
 }

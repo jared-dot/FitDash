@@ -93,7 +93,7 @@ fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t
                     Text(if (goal != null) (if (Look.now.dark) "White" else "Black") + " dashes: your goal. Red dashes: trend." else "Red dashes: trend.", Modifier.fillMaxWidth().padding(bottom = 10.dp), color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
                 }
             }
-            Segments(rangeLabels, range, compact = true) { range = it }
+            if (every.isNotEmpty()) Segments(rangeLabels, range, compact = true) { range = it }
             Column(Modifier.card().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 bodySync?.let { BodySyncLines(it, today); Rule() }
                 Fact("7-day average", stats.average?.let { "%.1f lbs".format(it) } ?: "No data")

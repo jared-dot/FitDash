@@ -22,7 +22,9 @@ class CoachLog(
     val foods: List<FoodLogEntry> = emptyList(), val pending: Int = 0, val minutes: Map<String, Int> = emptyMap(), val cardio: Boolean = false,
     val earlier: List<FoodLogEntry> = emptyList(), val details: Map<String, WorkoutDetail> = emptyMap(), val exerciseNotes: Map<String, String> = emptyMap(),
     /** What the trackers know, ready to go along. Empty when none of them is used. */
-    val tracked: String = ""
+    val tracked: String = "",
+    /** Drinks, nutrients, volume by week, the routine and the rest of it, from contextText. */
+    val more: String = ""
 )
 
 /** Every food by day, chosen the way the day's totals are: from the food diary where it has something, and otherwise from what other apps shared. */
@@ -55,6 +57,9 @@ fun foodLine(e: FoodLogEntry): String {
     val from = listOfNotNull("AI estimate".takeIf { e.source.byAi }, when (e.basis) { WeightBasis.SCALE_GRAMS -> "weighed on a scale"; WeightBasis.REFERENCE_ESTIMATE -> "weight judged from a photo"; null -> null })
     return "- ${e.name}" + (if (e.brand.isBlank() || e.name.contains(e.brand, ignoreCase = true)) "" else " (${e.brand})") + ", $size: ${e.macros.exact()}" + if (from.isEmpty()) "" else " [${from.joinToString(", ")}]"
 }
+
+/** How the grams in the food log are meant. */
+const val GRAMS_RULE = "Grams in the food log are what was on the plate, so they're cooked weights unless a name says raw or dry. When you suggest an amount, give it cooked too and say so."
 
 fun foodLogText(log: CoachLog, d: Day, t: Targets): String = buildString {
     appendLine("TODAY'S FOOD LOG")
@@ -97,8 +102,8 @@ fun earlierFoodsText(foods: List<FoodLogEntry>, today: LocalDate): String = buil
     }
 }
 
-private const val EARLIER_FOODS = "WHAT I ATE ON THOSE DAYS"
-private const val WORKOUTS = "WORKOUTS IN DETAIL"
+const val EARLIER_FOODS = "WHAT I ATE ON THOSE DAYS"
+const val WORKOUTS = "WORKOUTS IN DETAIL"
 
 /** The seven full days before today, and where the weight is heading. Without `body`, weight stays out of it. */
 fun weekByDayText(d: Day, t: Targets, body: BodyStats?, today: LocalDate): String = buildString {
@@ -134,6 +139,7 @@ fun movementText(d: Day, t: Targets, today: LocalDate, now: Int?, log: CoachLog)
     recoveryFacts(d).takeIf { it.isNotEmpty() }?.let { facts -> append("\nRecovery readings today: " + facts.joinToString("; ") { "${it.first.lowercase()} ${it.second}" } + ".") }
     d.sleepDays.takeLast(7).let { l -> if (l.any { it > 0 }) append("\nNights, by the day I woke up: " + l.mapIndexed { i, n -> "${today.minusDays((l.lastIndex - i).toLong()).format(weekday)} ${if (n > 0) hm(n) else "no data"}" }.joinToString(", ")) }
     if (log.tracked.isNotEmpty()) append("\n\nWHAT I TRACK MYSELF\n" + log.tracked)
+    if (log.more.isNotEmpty()) append("\n\n" + log.more)
 }
 
 private fun daysAgo(date: LocalDate, today: LocalDate) = when (val n = daysBetween(date, today)) { 0 -> "today"; 1 -> "yesterday"; else -> "$n days ago" }
@@ -185,12 +191,6 @@ fun workoutsText(all: List<SetEntry>, today: LocalDate, log: CoachLog, count: In
                 (log.exerciseNotes[s.name]?.takeIf { it.isNotBlank() && told.add(s.name) }?.let { ". My note on this exercise: ${oneLine(it)}" } ?: "")
         }
     }.ifEmpty { "none" }
-}
-
-/** For an AI that takes less text at once: without the foods of earlier days, and only the two latest workouts. Today stays complete. */
-fun shorter(summary: String): String = summary.split("\n\n").filterNot { it.startsWith(EARLIER_FOODS) }.joinToString("\n\n") { block ->
-    if (!block.startsWith(WORKOUTS)) block
-    else { var seen = 0; block.lines().takeWhile { line -> if (Regex("""^\d{4}-\d\d-\d\d \(""") in line) seen++; seen <= 2 }.joinToString("\n") }
 }
 
 /** How long each day's strength workout took, from its first set to its last. Days without times are left out. */

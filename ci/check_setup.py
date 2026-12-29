@@ -85,6 +85,8 @@ def guide():
     tap('Continue', scroll=False)
     expect(shows('2,080 kcal') and find('Copy & Paste') and find('Allowed') and find('GTA 6'), 'the summary lists it all')
     shot('48_guide_summary')
+    expect(shows('Built by', False) and shows('Support on Ko-fi'), 'and ends with the credits')
+    shot('48a_guide_credits', log=True)
     tap('Start Using FitDash', scroll=False)
     time.sleep(2)
     shot('48b_dashboard')

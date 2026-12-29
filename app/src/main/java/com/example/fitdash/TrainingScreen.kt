@@ -40,7 +40,7 @@ fun TrainingScreen(dao: SetDao, all: List<SetEntry>, lift: Lift, details: Exerci
         // Changes the moment the last set is ticked off
         val done = remember(mine, date) { exerciseDone(mine.filter { it.date == date.toString() }) }
         TopBar(lift.name, back, "Back to workout", if (done) "${dayTitle(date)} • Complete" else dayTitle(date)) {
-            IconBtn(Ico.Clock, "Rest timer") { panel = Open.Rest }
+            if (RestTimer.tucked) IconBtn(Ico.Hourglass, "Show the rest timer", Accent) { RestTimer.reveal() } else IconBtn(Ico.Clock, "Rest timer") { panel = Open.Rest }
             IconBtn(Ico.Trophy, "Personal records") { panel = Open.Records }
             IconBtn(Ico.Info, "Exercise details") { panel = Open.Info }
         }

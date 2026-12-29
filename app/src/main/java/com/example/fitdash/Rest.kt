@@ -20,6 +20,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -34,14 +37,17 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.HazeState
@@ -50,18 +56,33 @@ import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /* What a rest looks like on every screen, and how its end is noticed: a buzz, a chime and a flash. RestTimer does the counting. */
 
 private const val FLASH_MS = 8_000L
 
-/** The time that's left, right above the bar at the bottom on every tab and in every look. When it's up, the whole pill lights up for a few seconds. */
+/** How far down the pill has to be pulled before letting go dismisses it. Less than that is a slip, and it springs back. */
+val dismissAt = 26.dp
+
+/**
+ * The time that's left, right above the bar at the bottom on every tab and in every look. When it's up, the whole pill lights up for a few seconds. Swiping it down puts
+ * it away, while the rest goes on: the time then shows on the Workouts tab, and the log, the exercise and the Strength card bring the pill back.
+ */
 @Composable
 fun RestPill(modifier: Modifier = Modifier, page: HazeState? = null, open: () -> Unit) {
     val p = Look.now
     val over = RestTimer.overAt
     LaunchedEffect(over) { if (over != 0L) { delay((over + FLASH_MS - System.currentTimeMillis()).coerceIn(0L, FLASH_MS)); RestTimer.seen() } }
-    val base = modifier.fillMaxWidth().height(capsuleHeight)
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val drop = remember { Animatable(0f) }
+    val far = with(density) { 96.dp.toPx() }
+    fun away() { scope.launch { drop.animateTo(far, tween(150)); if (RestTimer.overAt != 0L) RestTimer.seen() else RestTimer.hide(); drop.snapTo(0f) } }
+    val base = modifier.fillMaxWidth().height(capsuleHeight).offset { IntOffset(0, drop.value.roundToInt()) }
+        .draggable(rememberDraggableState { by -> scope.launch { drop.snapTo((drop.value + by).coerceIn(0f, far)) } }, Orientation.Vertical, onDragStopped = { speed ->
+            if (drop.value > with(density) { dismissAt.toPx() } || drop.value > 0f && speed > with(density) { 700.dp.toPx() }) away() else drop.animateTo(0f, spring(0.7f, 500f))
+        }).semantics { dismiss("Hide the rest timer") { away(); true } }
     if (over != 0L) {
         // Three beats, like the buzz
         val beat = rememberInfiniteTransition(label = "over").animateFloat(0f, 1f, infiniteRepeatable(tween(420), RepeatMode.Reverse), label = "beat")

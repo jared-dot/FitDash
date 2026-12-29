@@ -102,7 +102,7 @@ fun SearchBar(query: String, hint: String, modifier: Modifier = Modifier, change
 
 /** Leads to a page with more about a card. It's a line of text, so the buttons that do something stand out from the ways that lead on. */
 @Composable
-fun More(text: String, modifier: Modifier = Modifier, color: Color = Accent, open: () -> Unit) = Row(modifier.clip(SmallShape).clickable(role = Role.Button, onClick = open).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+fun More(text: String, modifier: Modifier = Modifier, color: Color = Accent, open: () -> Unit) = Row(modifier.clip(SmallShape).clickable(role = Role.Button, onClick = open).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
     Text(text, color = color, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis); Icon24(Ico.Right, null, color, 14.dp)
 }
 
@@ -112,7 +112,7 @@ fun MoreRow(vararg links: Pair<String, () -> Unit>) = Row(Modifier.fillMaxWidth(
 
 /** The heading over some cards, with what adds another one at its end. */
 @Composable
-fun Heading(text: String, add: String? = null, act: () -> Unit = {}) = Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+fun AreaTitle(text: String, add: String? = null, act: () -> Unit = {}) = Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
     Text(text, Modifier.weight(1f), color = Ink, fontSize = 20.sp, lineHeight = 26.sp, fontFamily = TitleFont, fontWeight = Heavy)
     if (add != null) Row(Modifier.clip(ButtonShape).clickable(role = Role.Button, onClick = act).heightIn(min = 44.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Icon24(Ico.Plus, null, Accent, 17.dp); Text(add, color = Accent, fontSize = 15.sp, fontWeight = FontWeight.Medium) }
 }

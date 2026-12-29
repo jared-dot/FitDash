@@ -302,4 +302,5 @@ private fun SummaryStep(t: Targets, connected: Boolean, resumes: Int) {
         Fact("AI", ai?.preset?.short ?: "Copy & Paste", if (ai != null) Green else Ink)
     }
     if (!connected) Text("Steps and sleep show sample numbers until you connect Health Connect in Settings.", color = Muted, fontSize = 13.sp)
+    CreditsNote()
 }

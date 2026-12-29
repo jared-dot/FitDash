@@ -185,6 +185,7 @@ fun LogScreen(dao: SetDao, sets: List<SetEntry>, t: Targets, movements: Movement
             SectionTop(Section.LOG, w.open, back, {
                 PeriodBar(dayTitle(date), "day", reset = if (pager.currentPage != today) ({ scope.launch { pager.scrollToPage(today) } }) else null, tap = { sheet = Sheet.Calendar }) { step -> scope.launch { pager.animateScrollToPage(pager.currentPage + step) } }
             }) {
+                if (RestTimer.tucked) IconBtn(Ico.Hourglass, "Show the rest timer", Accent) { RestTimer.reveal() }
                 IconBtn(Ico.Plus, "Add exercise") { picking = true }
                 Box {
                     IconBtn(Ico.More, "More options") { menu = true }

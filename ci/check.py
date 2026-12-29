@@ -38,7 +38,7 @@ def dashboard():
     expect(shows('Workout Overdue', False), 'a missed workout is called out')
     tap('Expand coach')
     expect(shows('Copy prompt', False), 'the coach opens')
-    expect(shows('Today', False) and shows('Week', False), 'the coach has Today and Week')
+    expect(find('Today') and find('Week') and find('Workouts') and find('Food'), 'the coach has the day, the week, workouts and food')
     shot('02_coach_open')
     tap('Collapse coach')
     up()
@@ -550,7 +550,7 @@ def looks():
     tap_last('Health')
     time.sleep(1)
     shot('55_health', log=True)
-    tap('Wellness', scroll=False)
+    tab('Wellness')
     time.sleep(1)
     expect(find('How Are You Today?'), 'Health has its parts')
     tap_last('Progress')
@@ -687,7 +687,7 @@ def glass_pages():
         tap_last(tab)
         time.sleep(1.5)
         for name in names:
-            tap(name, scroll=False)
+            tab(name)
             time.sleep(2)
             expect(lit(name), f'{name} opens on glass')
             shot(f'58_{tab.lower()}_{name.lower()}', log=True)
@@ -964,7 +964,7 @@ def food_parts():
     expect(find('Yesterday'), 'the bar steps through the days')
     tap('Go to today', scroll=False)
     expect(find('Today'), 'and leads back')
-    for name, inside in (('Nutrition', 'Allergies & Diet'), ('Plan', 'What Fits Today'), ('Recipes', 'New Recipe')):
+    for name, inside in (('Nutrition', 'AI Food Analysis'), ('Plan', 'What Fits Today'), ('Recipes', 'New Recipe')):
         part('Food', name)
         expect(shows(inside) or shows('Open Food Diary', False), f'{name} is a part of Food')
         shot('82_' + name.lower(), log=True)
@@ -983,12 +983,12 @@ def health_parts():
     expect(shows('Training Load') and shows('without a made-up score', False), 'recovery puts the signs together')
     up()
     shot('83_recovery', log=True)
-    tap('Sleep', scroll=False)
+    tab('Sleep')
     time.sleep(1)
     expect(find('Last Night') and shows('Balance & Rhythm'), 'sleep has its details')
     up()
     shot('83_sleep', log=True)
-    tap('Vitals', scroll=False)
+    tab('Vitals')
     time.sleep(1)
     tap('Add Reading')
     for label, value in (('Systolic', '121'), ('Diastolic', '79'), ('Pulse', '61')):
@@ -998,7 +998,7 @@ def health_parts():
     expect(count("Tracked WHERE kind='pressure' AND value=121 AND second=79 AND third=61") == 1 and find('121/79') and shows('Typed in', False), 'a reading is saved and says that it was typed in')
     shot('83_vitals', log=True)
     up()
-    tap('Wellness', scroll=False)
+    tab('Wellness')
     time.sleep(1)
     expect(find('How Are You Today?') and shows('Fasting') and shows('Medication & Supplements'), 'wellness is one page')
     up()
@@ -1060,6 +1060,11 @@ def workout_parts():
     time.sleep(1)
     shot('84c_back', log=True)
     tap('All muscles', scroll=False)
+    expect(shows('AI Workout Analysis'), 'workouts have an analysis of their own')
+    tap('Expand AI Workout Analysis', scroll=False)
+    expect(shows('Copy prompt'), 'which works without a key as well')
+    shot('84e_ai', log=True)
+    tap('Collapse AI Workout Analysis')
     expect(shows('Sets per Muscle') and shows('Balance') and shows('Load & Recovery'), 'volume, balance and load are on one page')
     shot('84d_balance', log=True)
     expect(shows('Consistency') and shows('Latest Records'), 'and so are consistency and records')
@@ -1115,6 +1120,7 @@ def routine(monday, weekday):
 
 def rest(on):
     """Starts or stops a rest from outside. While the seconds tick, the screen can't be read as text, so then there are only pictures."""
+    sh(f'pm grant {PKG} android.permission.POST_NOTIFICATIONS')
     sh(f'am broadcast -n {PKG}/.RestReceiver -a com.example.fitdash.REST_' + ('RESUME' if on else 'STOP'))
     time.sleep(2)
 
@@ -1142,8 +1148,8 @@ def program():
     tap('Close', scroll=False)
     tap_last('Add Exercises')
     time.sleep(1)
-    tap('Legs', scroll=False)
-    time.sleep(1)
+    fill(0, 'leg press')
+    hide_keyboard()
     tap('Leg Press')
     shot('86_pick', log=True)
     tap('Add 1 to Lower', scroll=False)
@@ -1173,8 +1179,16 @@ def program():
     tap('Save', scroll=False)
     time.sleep(2)
     shot('86_rest_exercise', log=True)
+    # Swiped down by its place, because nothing can be read while the seconds tick
+    sh(f'input swipe 400 {bars_top() - 100} 400 2390 250')
+    time.sleep(1.5)
+    counting = lambda: int((re.search(r'rest_ends" value="(\d+)', sh(f'cat {DATA}/shared_prefs/settings.xml')) or [0, 0])[1])
+    expect(find('Show the rest timer') and counting() > 0, 'a swipe puts the rest away, and it goes on')
+    shot('86_rest_away', log=True)
+    tap('Show the rest timer', scroll=False)
+    shot('86_rest_back')
     rest(False)
-    expect(not find('Skip the rest') and find('Track'), 'a rest starts with the set and goes away when it is over')
+    expect(not find('Skip the rest') and not find('Show the rest timer') and find('Track'), 'and it goes away when it is over')
     back()
     rest(True)
     shot('86_rest_log', log=True)
@@ -1226,7 +1240,7 @@ def sideways():
     for tab, names in PARTS:
         part(tab)
         for name in names:
-            tap(name, scroll=False)
+            tab(name)
             time.sleep(1)
             turned(True)
             alive(f'{tab}, {name}, turned')
@@ -1314,7 +1328,15 @@ def upgraded():
     if not old:
         return fail('no earlier version to start from')
     adb('uninstall', PKG)
-    expect('Success' in adb('install', old), 'the last release installs')
+    # Android's own Health Connect service can fall over when an app it knows is taken away, and takes the phone with it for a moment
+    time.sleep(25)
+    adb('wait-for-device')
+    answer = adb('install', old)
+    if 'Success' not in answer:
+        print('note: the first try to install the last release said:', answer.strip()[-200:])
+        time.sleep(40)
+        answer = adb('install', old)
+    expect('Success' in answer, f'the last release installs: {answer.strip()[-80:]}')
     launch()
     skip_setup()
     seed()
@@ -1361,7 +1383,10 @@ if __name__ == '__main__':
             traceback.print_exc()
             fail(f'{step.__name__} stopped early')
     crashes = adb('logcat', '-d', '-s', 'AndroidRuntime:E')
-    if PKG in crashes:
+    if 'IN SYSTEM PROCESS' in crashes:
+        print('note: Android itself crashed on this emulator:\n' + '\n'.join(crashes.splitlines()[:16]))
+    # Every crash names its process right under its first line. The system's own ones can mention the app as well.
+    if f'Process: {PKG}' in crashes:
         # What went wrong, and which of the app's own lines it went through
         lines = [x.split('E AndroidRuntime: ')[-1] for x in crashes.splitlines()]
         fail('crash:\n' + '\n'.join([x for i, x in enumerate(lines) if i < 14 or PKG in x or 'Caused by' in x][:60]))

@@ -42,7 +42,7 @@ Tap a set, get your rest timer, move on. FitDash knows what you lifted last time
 
 Bench taken? Hold an exercise and drag it somewhere else, or swap it for another one without losing a set.
 
-Next time, FitDash suggests the weight. It counts your weekly sets for 18 muscles and shows them on a real anatomical body, follows programs of several weeks, and tells you when more than one sign says it's time for a lighter one.
+Next time, FitDash suggests the weight. It counts your weekly sets for 18 muscles and shows them on a body you can tap, follows programs of several weeks, and tells you when more than one sign says it's time for a lighter one.
 
 ## Photo in. Macros out.
 
@@ -80,6 +80,7 @@ The countdown stays in your notification shade with its own buttons. Glass widge
 
 **Training**
 - Workout log with routines, supersets, records, notes, estimated one-rep max, history and graphs
+- A rest timer that stays above the tabs, and ends with three buzzes and a chime you'll hear over your music
 - Hold to select, drag to reorder, replace, delete or link exercises as a superset, with a check mark on everything you finish
 - RPE or RIR, warm-up sets, rep ranges, and a suggestion for the next weight
 - Muscle map with weekly sets, training balance, load and recovery, programs with phases, plate calculator, cardio with pace and records
@@ -112,13 +113,13 @@ The countdown stays in your notification shade with its own buttons. Glass widge
 - Reports with CSV export, and your year in review
 
 **Your way**
-- A Today card to log water, mood, doses and the planned workout right from Home
 - Choose, order and fold the cards on your dashboard, or start from one of seven presets
 - One search for foods, exercises, records, pages and settings
 - Reminders that check first whether they're still needed
 - Widgets, a Quick Settings tile, app shortcuts, NFC tags, and a broadcast for Tasker that's off until you allow it
 
 **AI, if you want it**
+- Four analyses: your day, your week, your workouts and your food. Each one sees everything the others see
 - One setup for the coach, meals and food estimates: Gemini, OpenRouter, Groq or your own Ollama
 - No key? Every AI feature also works by copying a prompt and pasting the answer
 
@@ -165,6 +166,6 @@ Built by **Jared Alasa-as**. FitDash is free. If it helps you, you can [support 
 
 The screenshots are the real app with made-up data. Calories, body fat and strength levels are estimates, not medical advice.
 
-Built with [Haze](https://github.com/chrisbanes/haze) for the glass (Apache 2.0), the [Inter](https://rsms.me/inter/) and [Lora](https://github.com/cyrealtype/Lora-Cyrillic) typefaces (OFL), the muscle shapes from [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/desc.html), © The Database Center for Life Science, CC BY 4.0 ([what was changed](docs/ANATOMY.md)), and food data from [Open Food Facts](https://world.openfoodfacts.org) (ODbL), USDA FoodData Central and fatsecret.
+Built with [Haze](https://github.com/chrisbanes/haze) for the glass (Apache 2.0), the [Inter](https://rsms.me/inter/) and [Lora](https://github.com/cyrealtype/Lora-Cyrillic) typefaces (OFL), and food data from [Open Food Facts](https://world.openfoodfacts.org) (ODbL), USDA FoodData Central and fatsecret.
 
 FitDash is a personal project. It isn't connected to Rockstar Games, Apple, Google, FitNotes, MyFitnessPal or any other company named here.

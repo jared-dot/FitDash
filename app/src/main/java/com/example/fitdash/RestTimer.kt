@@ -44,11 +44,18 @@ object RestTimer {
     /** When the last rest ran out with the app open. The pill says so for a few seconds, and then this goes back to nothing. */
     var overAt by mutableLongStateOf(0L)
         private set
+    /** The pill was swiped away. The countdown goes on, and the next rest brings the pill back. */
+    var hidden by mutableStateOf(false)
+        private set
+    /** Counting or paused, without a pill to say so. Then the screens that belong to it offer to bring it back. */
+    val tucked get() = hidden && (running || paused)
     /** Whether there's anything to show above the tabs. */
-    val showing get() = running || paused || overAt != 0L
+    val showing get() = (running || paused) && !hidden || overAt != 0L
     /** For half an hour after a rest, another one starts with one tap. */
     val recent get() = running || paused || clock - lastUsed < 30 * 60_000L
     fun seen() { overAt = 0L }
+    fun hide() { hidden = true }
+    fun reveal() { hidden = false }
 
     fun init(context: Context) {
         val first = app == null
@@ -67,6 +74,7 @@ object RestTimer {
     fun start(seconds: Int, name: String = label) {
         total = seconds.coerceAtLeast(1)
         label = name
+        hidden = false
         run(total * 1000L)
     }
     fun resume() = run(if (paused) pausedLeft else total * 1000L)

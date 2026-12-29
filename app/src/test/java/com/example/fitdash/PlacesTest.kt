@@ -210,9 +210,22 @@ class PlacesTest {
                 compose.onNodeWithText("Squat").assertExists("$look"); compose.onNodeWithContentDescription("Pause the rest").performClick(); assertTrue(RestTimer.paused); compose.onNodeWithText("Paused, Squat").assertExists()
                 compose.onNodeWithContentDescription("Go on resting").performClick(); assertTrue(RestTimer.running)
                 val before = RestTimer.endsAt; compose.onNodeWithContentDescription("+30 s").performClick(); assertEquals(30_000.0, (RestTimer.endsAt - before).toDouble(), 1_500.0)
+                // A nudge springs back, and a swipe down puts it away without ending the rest
+                compose.onNodeWithText("Squat").performTouchInput { swipe(center, center + androidx.compose.ui.geometry.Offset(0f, 44f), 400) }; compose.waitForIdle(); assertTrue("$look: a slip", RestTimer.showing)
+                compose.onNodeWithText("Squat").performTouchInput { swipe(center, center + androidx.compose.ui.geometry.Offset(0f, 260f), 200) }; compose.waitUntil(5_000) { RestTimer.tucked }; compose.waitForIdle(); compose.onNodeWithContentDescription("Skip the rest").assertDoesNotExist(); assertTrue(RestTimer.running)
+                compose.runOnIdle { RestTimer.reveal() }; compose.waitForIdle()
                 compose.onNodeWithContentDescription("Skip the rest").performClick(); assertFalse(RestTimer.running || RestTimer.showing); compose.waitForIdle(); compose.onNodeWithContentDescription("Skip the rest").assertDoesNotExist()
             }
         } finally { RestTimer.reset(); RestTimer.visible = false }
+    }
+
+    @Test fun `the guide ends with the credits, and only its last step has them`() {
+        var step by mutableStateOf(0)
+        compose.setContent { AppTheme { OnboardingScreen(database(app).sets(), BodyProfile(), null, t, step, 0, {}, { step = it }) {} } }
+        for (i in 0 until SETUP_STEPS - 1) { compose.runOnIdle { step = i }; compose.waitForIdle(); compose.onNodeWithText("Support on Ko-fi").assertDoesNotExist() }
+        compose.runOnIdle { step = SETUP_STEPS - 1 }; compose.waitForIdle()
+        compose.onNodeWithText("You're set").assertExists(); compose.onNodeWithText("Built by $MAKER").assertExists(); compose.onNodeWithText("Haze, Inter and Lora", substring = true).assertExists()
+        compose.onNodeWithText("Support on Ko-fi").performScrollTo().performClick(); assertEquals(KO_FI, shadowOf(app as Application).nextStartedActivity?.dataString)
     }
 
     @Test fun `the new settings pages open, and a renamed meal keeps its foods`() {

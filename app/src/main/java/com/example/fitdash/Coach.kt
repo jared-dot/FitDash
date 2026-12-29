@@ -16,19 +16,25 @@ import java.time.LocalDate
 /** Kept in its own file, which the backup rules exclude, so the key never leaves the phone in a backup. */
 fun secrets(c: Context): SharedPreferences = c.getSharedPreferences("secrets", Context.MODE_PRIVATE)
 
-/** Today looks only at what's left to do today. Week zooms out to the last seven days. */
-enum class Mode(val key: String) { Today("coach_today"), Week("coach") }
+/** Today looks only at what's left to do today, and Week zooms out to the last seven days. Workout and Food each go deep into one thing. */
+enum class Mode(val key: String, val label: String, val title: String) {
+    Today("coach_today", "Today", "AI Coach"), Week("coach", "Week", "AI Coach"), Workout("coach_workout", "Workouts", "AI Workout Analysis"), Food("coach_food", "Food", "AI Food Analysis");
+    /** Whether it says how you're doing on the whole, as Home does. */
+    val general get() = this == Today || this == Week
+}
 
 data class Insight(val status: String, val text: String, val date: String, val live: Boolean, val at: Long = 0) {
-    /** One bullet per line. "+" marks what's on track, "!" something to do, and "=" the calorie call. Older insights are plain sentences. */
+    /** One bullet per line. "#" is the verdict, "+" marks what's on track, "!" something to do, ">" what comes next, and "=" the calorie call. Older insights are plain sentences. */
+    val head get() = text.lines().firstOrNull { it.startsWith("# ") }?.drop(2)
+    val next get() = text.lines().filter { it.startsWith("> ") }.map { it.drop(2).trim() }
     val good get() = text.lines().filter { it.startsWith("+") }.map { it.drop(1).trim() }
     val fixes get() = text.lines().filter { it.startsWith("!") }.map { it.drop(1).trim() }
-    val plain get() = text.takeIf { good.isEmpty() && fixes.isEmpty() }
+    val plain get() = text.takeIf { good.isEmpty() && fixes.isEmpty() && next.isEmpty() && head == null }
     val call get() = text.lines().firstOrNull { it.startsWith("= ") }?.drop(2)?.split(" | ")?.let { CalorieCall(it[0], it.getOrElse(1) { "" }, it.getOrElse(2) { "" }, it.getOrElse(3) { "" }) }
 }
 
-fun bullets(good: List<String>, fixes: List<String>): String =
-    (good.map { "+ $it" } + fixes.map { "! $it" }).joinToString("\n") { it.replace("\n", " ") }
+fun bullets(good: List<String>, fixes: List<String>, next: List<String> = emptyList(), head: String = ""): String =
+    (listOfNotNull(head.takeIf { it.isNotBlank() }?.let { "# $it" }) + good.map { "+ $it" } + fixes.map { "! $it" } + next.map { "> $it" }).joinToString("\n") { it.replace("\n", " ") }
 
 /** Adds the app's call to an answer. The AI's reason is used when there is one, and the call and the numbers never change. */
 fun withCall(text: String, call: CalorieCall?, why: String): String =
@@ -68,10 +74,10 @@ private fun setsLine(day: List<SetEntry>) = sessions(day).joinToString("; ") { s
 }
 
 /**
- * Today against today's goals, plus tonight's bedtime. With `log` come the foods, the sets and what recovery is judged by, which includes the latest
- * workouts and nights. The rules tell the coach to use those for today's advice, and not to go over earlier days.
+ * Today against today's goals, plus tonight's bedtime. With `log` comes everything else that's known, as background: the foods, the sets, the latest workouts,
+ * nights and weeks. The rules tell the coach to use those for today's advice, and not to go over earlier days.
  */
-fun todaySummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, now: Int, body: BodyStats?, me: Me, log: CoachLog? = null): String = buildString {
+fun todaySummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, now: Int, body: BodyStats?, me: Me, log: CoachLog? = null, level: Strength? = null): String = buildString {
     val sets = all.filter { it.date == today.toString() }
     val done = sets.filter { it.done && it.reps > 0 }
     val planned = sets.filter { !it.done }
@@ -105,19 +111,21 @@ fun todaySummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, now:
     })
     append("loggedToday: ${setsLine(done).ifEmpty { "nothing" }}")
     if (planned.isNotEmpty()) append("\nplannedToday: ${planned.map { plainName(it.exercise) }.distinct().joinToString()}")
-    if (log != null) { append("\n\n" + foodLogText(log, d, t)); append("\n\n" + movementText(d, t, today, now, log)); append("\n\n" + trainingText(d, t, all, today, now, log)); append("\n\n" + workoutsText(all, today, log, 4)) }
+    if (log != null) { append("\n\n" + foodLogText(log, d, t)); append("\n\n" + movementText(d, t, today, now, log)); append("\n\n" + trainingText(d, t, all, today, now, log))
+        append("\n\n" + BACKGROUND); append("\n\n" + strengthText(all, today, t, level).trimEnd()); append("\n\n" + weekByDayText(d, t, body, today)); if (log.earlier.isNotEmpty()) append("\n\n" + earlierFoodsText(log.earlier, today))
+        append("\n\n" + workoutsText(all, today, log, 5)) }
     append("\n\n" + pendingCall(d, t, body, me))
 }
 
-/** The week behind the Week insight and the copied prompt. This text, plus the rules below, is all that gets sent. */
-fun weekSummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, body: BodyStats? = null, now: Int? = null,
-    me: Me? = null, level: Strength? = null, log: CoachLog? = null): String {
+private const val BACKGROUND = "BACKGROUND, TO JUDGE TODAY BY. Don't go over it."
+
+/** Records, how each lift's estimated max moves, and the strength level with every core lift. */
+private fun strengthText(all: List<SetEntry>, today: LocalDate, t: Targets, level: Strength?): String {
     val sets = all.filter { it.done && it.reps > 0 && it.date <= today.toString() }
     val monday = startOfWeek(today)
-    val from = today.minusDays(6)
     val days = workoutDays(sets)
     val last = days.lastOrNull()
-    val week = sets.filter { it.date >= from.toString() }
+    val week = sets.filter { it.date >= today.minusDays(6).toString() }
     val won = trophies(sets)
     fun name(raw: String, role: SessionRole = SessionRole.PRIMARY) = plainName(raw) + if (role == SessionRole.SECONDARY) " (secondary)" else ""
     // One line per exercise: its heaviest record in the last 7 days
@@ -125,7 +133,7 @@ fun weekSummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, body:
     val monthAgo = today.minusDays(27).toString()
     val twoMonthsAgo = today.minusDays(55).toString()
     val trends = sets.filter { it.date >= monthAgo && it.weight > 0 }.groupBy { it.exercise to it.sessionRole }
-        .entries.sortedByDescending { e -> e.value.map { it.date }.distinct().size }.take(6).mapNotNull { (lift, recent) ->
+        .entries.sortedByDescending { e -> e.value.map { it.date }.distinct().size }.take(12).mapNotNull { (lift, recent) ->
             val (exercise, role) = lift
             val before = sets.filter { it.exercise == exercise && it.sessionRole == role && it.date >= twoMonthsAgo && it.date < monthAgo }
                 .maxOfOrNull { it.e1rm } ?: return@mapNotNull null
@@ -134,18 +142,7 @@ fun weekSummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, body:
             val tag = if (change < -0.02) "down" else if (change < 0.01) "plateau" else "up"
             "%s %.1f -> %.1f lbs (%s)".format(name(exercise, role), before, best, tag)
         }
-    fun gap(label: String, average: Int?, goal: Int, today: Int) = "$label: " + (average?.let {
-        "average $it g of $goal g goal (${if (it >= goal) "${it - goal} g over" else "${goal - it} g short"})" } ?: "no data") + ", today so far $today g"
-    val flags = now?.let { listOfNotNull(strengthFlag(all, t.gym, today), stepsFlag(d, t, it)?.takeUnless { f -> f.calm }, sleepFlag(d, t), nutritionFlag(d, t, it), body?.let { b -> weightFlag(b, t.goalWeight) }) }
-
     return buildString {
-        appendLine("today: $today (${today.dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }})")
-        if (now != null) appendLine("timeNow: ${clock(now)}")
-        appendLine("startOfWeek: $monday (Monday)")
-        appendLine("last7Days: $from..$today")
-        if (flags != null) appendLine("alertsShownInApp: " + flags.joinToString { it.label }.ifEmpty { "none" })
-        appendLine()
-        if (me != null) { appendLine(aboutMe(me, t, body, today)); appendLine() }
         appendLine("STRENGTH")
         appendLine("workoutsThisWeek (startOfWeek..today): ${workoutsThisWeek(sets, today)} of a goal of ${t.gym}")
         appendLine("workoutDatesThisWeek: " + days.filter { it >= monday }.joinToString().ifEmpty { "none" })
@@ -166,6 +163,28 @@ fun weekSummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, body:
             appendLine("bestSecondarySets (done tired, not rated): " + level.secondary.entries.joinToString { (c, s) -> "${c.label} ${fmt(s.weight)}x${s.reps}" }.ifEmpty { "none" })
             appendLine("exercisesNotMatchedToALift: " + level.unmapped.take(12).joinToString().ifEmpty { "none" })
         }
+    }
+}
+
+/** The week behind the Week insight and the copied prompt. This text, plus the rules below, is all that gets sent. */
+fun weekSummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, body: BodyStats? = null, now: Int? = null,
+    me: Me? = null, level: Strength? = null, log: CoachLog? = null, workouts: Int = 6): String {
+    val sets = all.filter { it.done && it.reps > 0 && it.date <= today.toString() }
+    val monday = startOfWeek(today)
+    val from = today.minusDays(6)
+    fun gap(label: String, average: Int?, goal: Int, today: Int) = "$label: " + (average?.let {
+        "average $it g of $goal g goal (${if (it >= goal) "${it - goal} g over" else "${goal - it} g short"})" } ?: "no data") + ", today so far $today g"
+    val flags = now?.let { listOfNotNull(strengthFlag(all, t.gym, today), stepsFlag(d, t, it)?.takeUnless { f -> f.calm }, sleepFlag(d, t), nutritionFlag(d, t, it), body?.let { b -> weightFlag(b, t.goalWeight) }) }
+
+    return buildString {
+        appendLine("today: $today (${today.dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }})")
+        if (now != null) appendLine("timeNow: ${clock(now)}")
+        appendLine("startOfWeek: $monday (Monday)")
+        appendLine("last7Days: $from..$today")
+        if (flags != null) appendLine("alertsShownInApp: " + flags.joinToString { it.label }.ifEmpty { "none" })
+        appendLine()
+        if (me != null) { appendLine(aboutMe(me, t, body, today)); appendLine() }
+        append(strengthText(all, today, t, level))
         appendLine()
         appendLine("STEPS")
         appendLine("averageStepsLast7FullDays: ${d.avgSteps ?: "no data"} (goal ${t.steps})")
@@ -200,10 +219,17 @@ fun weekSummary(d: Day, t: Targets, all: List<SetEntry>, today: LocalDate, body:
             append("\n\n" + foodLogText(log, d, t))
             append("\n\n" + movementText(d, t, today, now, log))
             append("\n\n" + trainingText(d, t, all, today, now, log))
-            append("\n\n" + workoutsText(all, today, log))
+            append("\n\n" + workoutsText(all, today, log, workouts))
         }
         if (me != null) append("\n\n" + callSummary(d, t, body, me))
     }
+}
+
+/** What to ask when nothing was typed. */
+fun usualQuestion(mode: Mode): String = when (mode) {
+    Mode.Workout -> "Analyze my training: which lifts and muscles are moving, which are stuck, what should I change, and what should my next workout look like, with weights and reps?"
+    Mode.Food -> "Analyze my eating: does it fit my phase and my weight trend, which foods, meals or habits hold me back, and what should I eat next?"
+    else -> ""
 }
 
 /** A complete question for any AI chat. Copied to the clipboard, never sent by the app. */
@@ -218,6 +244,7 @@ fun chatPrompt(question: String, d: Day, t: Targets, sets: List<SetEntry>, body:
     appendLine("- Answer my question first. Then give me 2 or 3 things to do today, each tied to something I actually logged, with its number.")
     appendLine("- If I have calories left, say what to eat next: real foods with amounts in grams and roughly what they add, so I reach my protein without going over on calories, carbs or fat.")
     appendLine("- $BUDGET_RULE")
+    appendLine("- $GRAMS_RULE")
     appendLine("- For training, go by my sets, e1RM changes, RPE and notes. They say how it really felt.")
     appendLine("- If I'm over a goal, tell me how to round off the day. Don't tell me to skip meals or make up for it.")
     appendLine("- Keep it short and specific. Skip general advice that would fit anyone.")
@@ -245,15 +272,19 @@ fun chatPrompt(question: String, d: Day, t: Targets, sets: List<SetEntry>, body:
 }
 
 object Coach {
-    private const val VOICE = """You are the coach inside a personal fitness app styled like an open-world crime game.
-Reply with JSON only: {"status": "...", "on_track": ["..."], "fixes": ["..."]}
+    private const val ROLE = "You are the coach inside a personal fitness app styled like an open-world crime game.\n"
+    private const val STATUS = """Reply with JSON only: {"status": "...", "on_track": ["..."], "fixes": ["..."]}
 status: exactly one of Healthy, Recovering, Fatigued, judged mainly on sleep, then training load and food.
+"""
+    private const val DEEP = """Reply with JSON only: {"verdict": "...", "on_track": ["..."], "fixes": ["..."], "next": ["..."]}
+"""
 
+    private const val VOICE = """
 Style: short and punchy, under 25 words a bullet, in the voice of a dry, street-smart friend from that kind of game. No profanity, no emoji, no quotes or characters from real games.
 
 Body data: DEXA values are ground truth. Scale body fat is an estimate even when calibrated, so use it only for direction and never let it overrule the scan. Fit advice to my phase (cut, recomp or lean bulk), sex and lifting experience.
 Use only numbers from the summary. "no data", "not given" and "not set" mean not recorded, not zero, and aren't problems.
-Food: $BUDGET_RULE REMAINING TODAY has what's left, already worked out. Check every food you name against all four numbers in it, and give its rough calories. If the missing protein no longer fits in the calories left, say today's protein will land short, and don't push it.
+Food: $BUDGET_RULE REMAINING TODAY has what's left, already worked out. Check every food you name against all four numbers in it, and give its rough calories. If the missing protein no longer fits in the calories left, say today's protein will land short, and don't push it. $GRAMS_RULE
 Training: WORKOUTS IN DETAIL has every set, the e1RM change of each lift, the RPE and my notes. The RPE and the notes say how it really felt. When one of them changes your advice, say which. An RPE of 9 or more, a short night or a note about something hurting means easing off, not adding weight.
 Never suggest skipping meals, crash dieting, making up for food eaten or eating below the daily calorie target, and give no medical advice."""
 
@@ -283,13 +314,38 @@ Where two problems feed each other, such as short sleep and a stalled lift, say 
 - Exercises marked (secondary) are done tired, later in the session. Judge them by volume and their own records, and never call one a drop in strength against the primary lift.
 - If exercisesNotMatchedToALift isn't "none", you may use one bullet to say which core lift one of them belongs to, to be set under Exercise Mapping."""
 
-    fun prompt(mode: Mode, summary: String): String = "$VOICE\n${if (mode == Mode.Today) TODAY else WEEK}\n\nSummary:\n$summary"
+    private const val LIFTS = """- strengthTier and the tier of each lift are computed by the app. Quote them as they are.
+- Exercises marked (secondary) are done tired, later in the session. Judge them by volume and their own records, and never call one a drop against the primary lift.
+- "This week" means startOfWeek..today, and it isn't over yet. Only mention workouts on the dates listed."""
+
+    private const val WORKOUT = """
+This is the WORKOUT analysis. It's about my training only. Use everything else, such as sleep, steps, recovery, food, phase, body data and how I feel, to explain what you see in it, not as topics of their own.
+verdict: one sentence under 25 words on how my training is going for my phase, with the number that shows it best.
+on_track: 1 to 3 lifts or muscles that are moving, each with its e1RM change or its sets.
+fixes: 1 to 3 changes, the biggest lever first: a lift that's stalled or down, a muscle under or over its weekly target, a push, pull or leg imbalance, effort that's always too high or too low, or a workout that doesn't fit how recovered I am. Each names the number, then exactly what to change: sets, reps, weight, order or an exercise from my log.
+next: 3 to 6 lines, my next workout as I'd log it. Use the next day of MY PROGRAM AND ROUTINE if there is one, and otherwise what's waited longest. Each line is "Exercise: weight x reps, sets, and why in a few words". Go from the weights I really lifted, one small step at most, and less after a bad night, a high RPE or a note about something hurting. In a deload week, keep it light.
+- WORKING SETS PER MUSCLE has four weeks side by side. Compare whole weeks with each other, and don't call this week low before it's over.
+- If I'm in a cut, holding strength is a win. In a lean bulk, look for slow gains.
+- Never suggest a calorie change here.
+$LIFTS"""
+
+    private const val FOOD = """
+This is the FOOD analysis. It's about what I eat and drink. Use my phase, weight trend, training, sleep and steps to judge whether it fits, not as topics of their own.
+verdict: one sentence under 25 words on whether my eating fits my phase and my weight trend, with the number that shows it best.
+on_track: 1 to 3 habits or foods that work, each with its number.
+fixes: 1 to 3 changes, the biggest lever first. Look at patterns over the days, not at one meal: protein spread over the meals, days far over or under, foods that cost the most calories for the least protein, fiber and other nutrients that keep coming up short, too little water, or caffeine late in the day next to short nights. Name the actual foods, meals or days, then one concrete change.
+next: 2 to 4 lines on what to eat next, from foods I already log where possible. Each is "Meal: food with cooked grams, about kcal and protein". They have to fit REMAINING TODAY together. Late in the day or with nothing left, plan tomorrow's instead and say so.
+- Judge averages over full days. Today isn't over at timeNow, and a day with nothing logged isn't a day without food.
+- A nutrient that only some foods list is higher in truth, so call it a hint and never a deficiency.
+- calorieCall is worked out by the app from the two-week trend. Add "calorie_call" to the JSON: one sentence under 30 words saying why. Don't restate or change the call or its numbers, and don't suggest any other calorie change."""
+
+    fun prompt(mode: Mode, summary: String): String = ROLE + (if (mode.general) STATUS else DEEP) + VOICE + "\n" + when (mode) { Mode.Today -> TODAY; Mode.Week -> WEEK; Mode.Workout -> WORKOUT; Mode.Food -> FOOD } + "\n\nSummary:\n$summary"
 
     /** Returns the status label and the insight. Asks the same AI as everything else. Throws IOException with a message that can be shown. */
     suspend fun analyze(c: Context, mode: Mode, summary: String): Pair<String, String> =
         firstThatWorks(AiSetup.coachChain(c), "Copy prompt still works.") { ai ->
-            val answer = try { AiClient.ask(ai, prompt(mode, summary)) } catch (e: AiProblem) { if (e.kind != AiTrouble.TOO_LONG) throw e; AiClient.ask(ai, prompt(mode, shorter(summary))) }
-            parse(answer, if (mode == Mode.Week) callFrom(summary) else null)
+            val answer = try { AiClient.ask(ai, prompt(mode, summary)) } catch (e: AiProblem) { if (e.kind != AiTrouble.TOO_LONG) throw e; AiClient.ask(ai, prompt(mode, shorter(summary, mode))) }
+            parse(answer, if (mode == Mode.Week || mode == Mode.Food) callFrom(summary) else null, mode)
         }.second
 
     /** Sorts exercise names the rules don't know. Only the names are sent. */
@@ -308,12 +364,12 @@ role: SECONDARY if the name itself says back-off, light, volume or accessory, PR
         return firstThatWorks(AiSetup.coachChain(c), "You can also set these yourself.") { readNames(AiClient.ask(it, prompt), names) }.second
     }
 
-    fun parse(text: String, call: CalorieCall?): Pair<String, String> = try {
+    fun parse(text: String, call: CalorieCall?, mode: Mode = Mode.Week): Pair<String, String> = try {
         val json = JSONObject(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1))
-        val status = listOf("Healthy", "Recovering", "Fatigued")
+        val status = if (!mode.general) "" else listOf("Healthy", "Recovering", "Fatigued")
             .first { it.equals(json.getString("status").trim(), ignoreCase = true) }
-        fun list(name: String): List<String> = json.optJSONArray(name)?.let { a -> (0 until a.length()).map { a.getString(it).trim() } }.orEmpty().filter { it.isNotEmpty() }.take(3)
-        val advice = bullets(list("on_track"), list("fixes")).ifEmpty { json.getString("insight").trim() }
+        fun list(name: String, most: Int = 3): List<String> = json.optJSONArray(name)?.let { a -> (0 until a.length()).map { a.getString(it).trim() } }.orEmpty().filter { it.isNotEmpty() }.take(most)
+        val advice = (if (mode.general) bullets(list("on_track"), list("fixes")) else bullets(list("on_track"), list("fixes"), list("next", 6), json.optString("verdict").trim())).ifEmpty { json.getString("insight").trim() }
         status to withCall(advice, call, json.optString("calorie_call").trim())
     } catch (e: Exception) {
         throw IOException("The AI sent an answer the app couldn't read. Try again.")
@@ -353,7 +409,7 @@ object CoachJob {
         if (running != null) return job
         val p = prefs(c)
         val waiting = p.getString("coach_waiting", null) ?: return null
-        val mode = if (p.getString("coach_waiting_mode", null) == Mode.Today.name) Mode.Today else Mode.Week
+        val mode = Mode.entries.firstOrNull { it.name == p.getString("coach_waiting_mode", null) } ?: Mode.Week
         if (System.currentTimeMillis() - p.getLong("coach_waiting_at", 0L) > 30 * 60_000L) { forget(p); return null }
         return run(c.applicationContext, mode, waiting, p.getBoolean("coach_waiting_live", false))
     }

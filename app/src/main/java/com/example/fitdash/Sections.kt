@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 
 /** What every page can use, so none of them reads the same things again, and where it can lead. */
 class World(val dao: SetDao, val sets: List<SetEntry>, val raw: List<BodyEntry>, val body: List<BodyEntry>, val food: List<DayFood>, val me: Me, val t: Targets, val day: Day, val movements: Movements, val live: Boolean,
-    val changed: () -> Unit, val openLog: () -> Unit, val openFood: (String?) -> Unit, val settings: (SettingsPage) -> Unit, val go: (Place) -> Unit, val open: (Section) -> Unit)
+    val changed: () -> Unit, val openLog: () -> Unit, val openFood: (String?) -> Unit, val settings: (SettingsPage) -> Unit, val go: (Place) -> Unit, val open: (Section) -> Unit, val desk: CoachDesk? = null)
 
 /** The parts of a tab, side by side at its top. The first one is where the tab opens. */
 enum class Section(val tab: Tab, val label: String, val title: String) {

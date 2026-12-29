@@ -92,10 +92,10 @@ fun ProgramsScreen(w: World, back: () -> Unit) {
             }
             if (loaded?.isEmpty() == true) Empty(Ico.Dumbbell, "Start with a routine", "A routine is a set of workouts you repeat, such as push, pull and legs. Start one of its days whenever you like, or plan it over several weeks as a program.", "Create a Routine") { naming = true }
             else {
-                Heading("Routines", "New") { naming = true }
+                AreaTitle("Routines", "New") { naming = true }
                 book.routines.forEach { r -> RoutineCard(r, book.daysOf(r), shapes, { routine = r.id }, { making = r }) { day -> log(book.plansOf(day)) } }
             }
-            if (programs.isNotEmpty() || book.days.isNotEmpty()) Heading("Programs", "New") { if (book.days.none { book.plansOf(it).isNotEmpty() }) toast(context, "Add exercises to a routine first. A program repeats its days.") else making = book.routines.first() }
+            if (programs.isNotEmpty() || book.days.isNotEmpty()) AreaTitle("Programs", "New") { if (book.days.none { book.plansOf(it).isNotEmpty() }) toast(context, "Add exercises to a routine first. A program repeats its days.") else making = book.routines.first() }
             if (programs.isEmpty() && book.days.isNotEmpty()) Group { Text("A program plans a routine over several weeks, with phases and easier weeks. Its workouts show up in your log on their days.", color = Muted, fontSize = 14.sp, lineHeight = 20.sp) }
             programs.forEach { p ->
                 val mine = days.filter { it.programId == p.id }

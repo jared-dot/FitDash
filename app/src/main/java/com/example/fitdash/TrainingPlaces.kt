@@ -101,6 +101,7 @@ fun AnalysisSection(w: World, from: LocalDate) {
             MoreRow("Exercises & History" to { opened = true })
         }
     }
+    w.desk?.let { CoachCard(it, listOf(Mode.Workout)) }
     val shown = chosen
     if (shown != null) Group {
         CardHead("What Trained It", Pink)
@@ -143,7 +144,7 @@ fun AnalysisSection(w: World, from: LocalDate) {
     }
 
     // These look at the time until now, whichever week is open above
-    Heading("Right Now")
+    AreaTitle("Right Now")
     val (load, advice, _) = rememberLoad(w)
     Group {
         CardHead("Load & Recovery", Pink)
@@ -188,7 +189,7 @@ private fun MusclePanel(w: World, m: Muscle, now: Double, from: LocalDate, rules
                 Rule(); CardHead(title)
                 list.map { l -> l to mine.filter { it.exercise == l.name } }.sortedByDescending { it.second.size }.take(8).forEach { (l, s) ->
                     val best = s.filter { it.date > "${today.minusDays(28)}" && it.weight > 0 }.maxOfOrNull { it.e1rm }; val before = s.filter { it.date <= "${today.minusDays(28)}" && it.weight > 0 }.maxOfOrNull { it.e1rm }
-                    Fact(plainName(l.name), if (s.isEmpty()) "Not done yet" else if (best != null && before != null) "best 1RM ${signed(best - before, "lbs")}" else "${s.map { it.date }.distinct().size} days", if (best != null && before != null && best > before) Green else Muted)
+                    Fact(plainName(l.name), if (s.isEmpty()) "Not done yet" else if (best != null && before != null) "best 1RM ${signed(best - before, "lbs")}" else plural(s.map { it.date }.distinct().size, "day"), if (best != null && before != null && best > before) Green else Muted)
                 }
             }
         }
@@ -367,7 +368,7 @@ fun CardioPlace(w: World, monday: LocalDate, adding: Boolean, add: (Boolean) -> 
                 else Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(a.name, color = Ink, fontSize = 15.sp); Caption(facts) }; Text(duration(a.minutes), color = Teal, fontSize = 15.sp, fontWeight = FontWeight.Medium) }
             }
         }
-        Heading("All Time")
+        AreaTitle("All Time")
         Group {
             CardHead("Minutes a Week", Teal)
             Bars((11 downTo 0).map { a -> startOfWeek(today).minusWeeks(a.toLong()).let { s -> all.filter { it.date >= "$s" && it.date <= "${s.plusDays(6)}" }.sumOf { it.minutes }.toDouble().takeIf { it > 0 } } }, Teal, null, "Cardio minutes each week")

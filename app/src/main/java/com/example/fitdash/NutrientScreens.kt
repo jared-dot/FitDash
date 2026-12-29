@@ -117,6 +117,7 @@ fun NutritionSection(w: World, date: LocalDate) {
     val totals = remember(entries) { nutrientTotals(entries) }
     var open by remember { mutableStateOf<Nutrient?>(null) }
     var macro by remember { mutableIntStateOf(1) }
+    w.desk?.let { CoachCard(it, listOf(Mode.Food)) }
     if (entries.isEmpty()) Empty(Ico.Fork, "Nothing in the diary", "Vitamins, minerals and where your calories came from show up here once this day has foods.", "Open Food Diary") { w.open(Section.DIARY) }
     else {
         val sum = remember(entries) { entries.map { it.macros }.total() }

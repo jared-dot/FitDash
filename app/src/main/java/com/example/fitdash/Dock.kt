@@ -61,7 +61,7 @@ private val room = 14.dp
 
 /** How much room the bar and the rest over it take at the bottom of a page. Without the bar, the page already ends above the phone's own line for going home. */
 @Composable
-fun dockRoom(bar: Boolean, rest: Boolean): Dp = (if (bar) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + above + barHeight + below else 0.dp) + if (!rest) 0.dp else if (bar) capsuleHeight + gap else above + capsuleHeight + below
+fun dockRoom(bar: Boolean, rest: Boolean): Dp = (if (bar) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + above + barHeight + below else 0.dp) + if (!rest) 0.dp else if (bar) capsuleHeight + gap + 14.dp else above + capsuleHeight + below + 14.dp
 
 /**
  * What the pages and the bar over them share. The bar outlives the page it was opened with, so going to another tab doesn't build a new one in the middle of the
@@ -282,8 +282,9 @@ private fun RowScope.DockTab(t: Tab, lit: Boolean, lens: Lens, pick: (Tab) -> Un
     val color = if (on) p.ink else p.muted
     Column(Modifier.weight(1f).fillMaxHeight().semantics { selected = on }.clickable(remember { MutableInteractionSource() }, null, role = Role.Tab) { pick(t) },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
-        Icon24(t.icon, null, color, 23.dp, pen = if (on) 2.4f else 1.9f)
-        Text(t.label, color = color, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+        val tucked = t == Tab.WORKOUTS && RestTimer.tucked
+        Icon24(if (tucked) Ico.Hourglass else t.icon, null, color, 23.dp, pen = if (on) 2.4f else 1.9f)
+        Text(if (tucked) mmss(RestTimer.left) else t.label, color = color, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -300,8 +301,9 @@ fun FlatDock(tab: Tab?) {
                 val color = if (on) Accent else p.muted
                 Column(Modifier.weight(1f).clip(SmallShape).semantics { selected = on }.clickable(role = Role.Tab) { go(t, on) }.padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Icon24(t.icon, null, color, 22.dp)
-                    Text(t.label, color = color, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+                    val tucked = t == Tab.WORKOUTS && RestTimer.tucked
+                    Icon24(if (tucked) Ico.Hourglass else t.icon, null, color, 22.dp)
+                    Text(if (tucked) mmss(RestTimer.left) else t.label, color = color, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
                 }
             }
         }
