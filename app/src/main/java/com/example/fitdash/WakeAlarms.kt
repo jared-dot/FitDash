@@ -211,6 +211,9 @@ object Wake {
         if (Front.visible) runCatching { c.startActivity(screen(c)) }
     }
 
+    /** FitDash came to the screen. An alarm that's ringing or asking is what to see then, also when it was brought back a moment before the app's own window. */
+    fun front(c: Context) { if (now?.phase == WakePhase.RINGING || now?.phase == WakePhase.ASKING) runCatching { c.startActivity(screen(c)) } }
+
     fun snooze(c: Context) { val x = now ?: return; val a = alarm ?: return
         if (x.snoozesLeft(a) == 0) return
         val at = System.currentTimeMillis() + a.snoozeMinutes * 60_000L

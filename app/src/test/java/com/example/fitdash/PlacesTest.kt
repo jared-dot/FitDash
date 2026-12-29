@@ -271,6 +271,18 @@ class PlacesTest {
         }
     }
 
+    @Test fun `opening the app while an alarm rings shows the alarm`() {
+        val started = shadowOf(app)
+        while (started.nextStartedActivity != null) Unit
+        Wake.front(app); assertNull("nothing rings", started.nextStartedActivity)
+        // Brought back before the app's window is there, so it's only a notification at first
+        Front.visible = false
+        runBlocking { Wake.test(app, Wake.keep(app, WakeAlarm(minute = 420, days = 31), main = true)) }
+        assertNull(started.nextStartedActivity)
+        Wake.front(app); assertEquals(WakeActivity::class.java.name, started.nextStartedActivity?.component?.className)
+        prefs(app).edit().clear().commit(); Wake.load(app); Wake.front(app); assertNull("and not once it's over", started.nextStartedActivity)
+    }
+
     @Test fun `sleep stages have room, whatever is next to them`() {
         val night = SleepNight(485, deep = 92, rem = 118, light = 275, awake = 21)
         compose.setContent { AppTheme { Column(Modifier.width(300.dp)) { SleepStages(night); Fact("Heart rate variability", "deep 1h 32m, REM 1h 58m, light 4h 35m, awake 21m, and then some more") } } }

@@ -22,7 +22,7 @@ class MainActivity : ComponentActivity() {
     private var resumes by mutableIntStateOf(0)
     // An answer that comes in while the app is on its way out counts as one you didn't see. `onStop` can be a second later than that.
     override fun onPause() { super.onPause(); RestTimer.visible = false; Front.visible = false }
-    override fun onResume() { super.onResume(); RestTimer.visible = true; Front.visible = true; DraftQueue.open?.let { AiNotes.seen(this, it) }; RestNotes.cancel(this, RestNotes.DONE); RestTimer.tick(); CoachJob.onOpen(this); AppUpdater.onOpen(this); tidyPhotos(); resumes++ }
+    override fun onResume() { super.onResume(); RestTimer.visible = true; Front.visible = true; Wake.front(this); DraftQueue.open?.let { AiNotes.seen(this, it) }; RestNotes.cancel(this, RestNotes.DONE); RestTimer.tick(); CoachJob.onOpen(this); AppUpdater.onOpen(this); tidyPhotos(); resumes++ }
     /** The day the photos of earlier days were last cleared out. */
     private var tidied: LocalDate? = null
     private fun tidyPhotos() { LocalDate.now().let { if (it != tidied) { tidied = it; HealthSync.scope.launch { runCatching { DraftPhotos.tidy(applicationContext) } } } } }
