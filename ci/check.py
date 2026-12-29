@@ -310,6 +310,8 @@ def apps():
     # An answer to a sign-in nobody started
     sh(f"am start -a android.intent.action.VIEW -d '{PKG}:/oauth2redirect?code=x&state=y' {PKG}")
     time.sleep(2)
+    # The state is at the top, and the setup below it can be longer than the screen
+    up()
     expect(find('Google Health') and shows('Not connected'), 'a sign-in nobody started is ignored')
     back()
     back()
