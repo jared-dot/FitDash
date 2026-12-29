@@ -58,14 +58,26 @@ fun sumKnown(all: List<Nutrition>): Nutrition = if (all.isEmpty()) emptyMap() el
 fun offNutrition(o: JSONObject): Nutrition = Nutrient.entries.mapNotNull { n -> o.optDouble("${n.off}_100g").takeIf { !it.isNaN() && it >= 0 }?.let { it * n.perGram }?.takeIf { it <= n.possible }?.let { n to it } }.toMap()
 fun usdaNutrition(value: (Int) -> Double?): Nutrition = Nutrient.entries.mapNotNull { n -> n.usda.asList().firstNotNullOfOrNull { value(it) }?.takeIf { it <= n.possible }?.let { n to it } }.toMap()
 
+/** What an AI is asked for next to the macros. More than these it can only make up. */
+val AI_NUTRIENTS = listOf(Nutrient.FIBER, Nutrient.SUGAR, Nutrient.SATURATED, Nutrient.CHOLESTEROL, Nutrient.SODIUM, Nutrient.POTASSIUM, Nutrient.CALCIUM, Nutrient.IRON)
+/** The empty form of it, as it goes into a prompt. */
+val AI_NUTRIENT_FORM = AI_NUTRIENTS.joinToString(",", "\"nutrients\":{", "}") { "\"${it.key}\":0" }
+const val AI_NUTRIENT_RULE = "nutrients are for the same amount as calories: fiber, sugar and saturated fat in grams, and cholesterol, sodium, potassium, calcium and iron in mg. Give your best estimate, and -1 for one you can't judge."
+/** Reads what an answer says. Negative, missing or impossible numbers are left out, so they count as unknown and not as zero. */
+fun saidNutrients(o: JSONObject?, grams: Double?): Nutrition = if (o == null) emptyMap() else Nutrient.entries.mapNotNull { n -> o.optDouble(n.key).takeIf { !it.isNaN() && it >= 0 && it <= (grams?.takeIf { g -> g > 0 } ?: 3000.0) * n.perGram }?.let { n to it } }.toMap()
+
 // ---- A day's totals ----
 
-/** `known` of the day's `of` foods say how much of it they have. */
-data class NutrientTotal(val value: Double, val known: Int, val of: Int) { val whole get() = known == of }
+/** `known` of the day's `of` foods say how much of it they have, and `guessed` is the part of it that an AI estimated. */
+data class NutrientTotal(val value: Double, val known: Int, val of: Int, val guessed: Double = 0.0) {
+    val whole get() = known == of
+    /** At least a tenth of it is an estimate, so it's shown with a sign for "about". */
+    val about get() = guessed > 0 && guessed >= value * 0.1
+}
 
 fun nutrientTotals(entries: List<FoodLogEntry>): Map<Nutrient, NutrientTotal> {
-    val lists = entries.map { it.nutrition }
-    return Nutrient.entries.mapNotNull { n -> lists.mapNotNull { it[n] }.takeIf { it.isNotEmpty() }?.let { n to NutrientTotal(it.sum(), it.size, entries.size) } }.toMap()
+    val lists = entries.map { it.nutrition to it.guessed }
+    return Nutrient.entries.mapNotNull { n -> lists.mapNotNull { (l, ai) -> l[n]?.let { it to ai } }.takeIf { it.isNotEmpty() }?.let { all -> n to NutrientTotal(all.sumOf { it.first }, all.size, entries.size, all.filter { it.second }.sumOf { it.first }) } }.toMap()
 }
 
 /** Which foods something came from, most first. The same food at two meals is one row with both entries. */

@@ -5,12 +5,12 @@ import androidx.room.withTransaction
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val skipped = setOf("rest_ends", "rest_paused", "rest_used", "coach_waiting", "coach_waiting_live", "coach_waiting_at", "coach_waiting_mode", "camera_asked", "notify_asked",
-    "update_checked_at", "update_found", "update_waiting", "update_later", "update_later_at", "remind_last")
+val notInBackup = setOf("rest_ends", "rest_paused", "rest_used", "coach_waiting", "coach_waiting_live", "coach_waiting_at", "coach_waiting_mode", "camera_asked", "notify_asked",
+    "update_checked_at", "update_found", "update_waiting", "update_later", "update_later_at", "remind_last", "wake_now")
 
 /** Added in version 0.6 and later, so older backups don't have them. */
 private val newer = setOf("BodyScan", "BodyProfile", "ExerciseMapping", "ExerciseAlias", "MergeChoice", "FoodItem", "FoodLogEntry", "SavedRecipe", "RecipeIngredient",
-    "MealDraft", "WorkoutDetail", "PastActivity", "ImportedRecord", "ImportRun", "Tracked", "DailyMetric", "Med", "Fast", "Program", "ProgramDay", "PlannedMeal", "ShoppingItem")
+    "MealDraft", "WorkoutDetail", "PastActivity", "ImportedRecord", "ImportRun", "Tracked", "DailyMetric", "Med", "Fast", "Program", "ProgramDay", "PlannedMeal", "ShoppingItem", "MuscleMap", "WakeAlarm")
 // Progress photos stay on the phone they were taken on, so their list isn't part of a backup either, and restoring one leaves them alone
 private val everyTable = listOf("SetEntry", "Exercise", "Routine", "RoutineDay", "RoutineExercise", "BodyEntry") + newer
 
@@ -35,7 +35,7 @@ suspend fun writeBackup(c: Context): String {
         tables.put(table, rows)
     }
     val settings = JSONObject()
-    prefs(c).all.filterKeys { it !in skipped }.forEach { (k, v) -> settings.put(k, v) }
+    prefs(c).all.filterKeys { it !in notInBackup }.forEach { (k, v) -> settings.put(k, v) }
     return JSONObject().put("app", "FitDash").put("version", 3).put("tables", tables).put("settings", settings).put("portions", Portions.now(c).json()).put("look", lookStore(c).json()).toString()
 }
 
@@ -77,7 +77,17 @@ suspend fun restoreBackup(c: Context, text: String): String {
     if (!settings.has("meals")) prefs(c).edit().remove("meals").apply()
     Meals.load(c)
     Reminders.schedule(c)
+    Bedtime.schedule(c)
+    Wake.schedule(c)
     file.optJSONObject("portions")?.let { Portions.save(c, portionReferences(it)) }
     file.optJSONObject("look")?.let { lookStore(c).restore(it) }
     return "Restored $sets sets, your routines and your settings"
+}
+
+/** Empties every table a backup would fill, for a phone that's given away. Your settings stay. */
+suspend fun eraseEverything(c: Context) {
+    val db = database(c)
+    db.withTransaction { everyTable.forEach { db.openHelper.writableDatabase.execSQL("DELETE FROM `$it`") } }
+    db.invalidationTracker.refreshVersionsAsync()
+    Wake.schedule(c)
 }

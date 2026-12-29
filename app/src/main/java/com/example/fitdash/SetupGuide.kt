@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.map
 
 // ---- Whether the guide has been finished, in DataStore ----
 
-enum class SetupStep { PROFILE, LOOK, HEALTH, WEARABLE, EXTRAS, SUMMARY }
+enum class SetupStep { BACKUP, PROFILE, LOOK, HEALTH, WEARABLE, EXTRAS, SUMMARY }
 
 val SETUP_STEPS = SetupStep.entries.size
 

@@ -12,7 +12,7 @@ import org.junit.Test
 class LabelTest {
     private fun read(text: String) = readLabel(text.trimIndent().lines())
     private fun check(l: NutritionLabel, serving: String, amount: Double?, ml: Boolean, kcal: Double?, fat: Double?, carbs: Double?, protein: Double?) =
-        assertEquals(NutritionLabel(serving, amount, ml, kcal, fat, carbs, protein), l)
+        assertEquals(NutritionLabel(serving, amount, ml, kcal, fat, carbs, protein), l.copy(more = emptyMap()))
 
     // ---- Canadian labels, in both languages ----
 

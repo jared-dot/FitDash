@@ -14,7 +14,9 @@ import kotlin.math.sin
 data class TextLine(val text: String, val left: Float, val top: Float, val right: Float, val bottom: Float, val angle: Float = 0f)
 
 /** What a label says about one serving. Null is what couldn't be read. `amount` is the serving's weight in grams, or its volume when `ml` is set. */
-data class NutritionLabel(val serving: String = "", val amount: Double? = null, val ml: Boolean = false, val kcal: Double? = null, val fat: Double? = null, val carbs: Double? = null, val protein: Double? = null) {
+data class NutritionLabel(val serving: String = "", val amount: Double? = null, val ml: Boolean = false, val kcal: Double? = null, val fat: Double? = null, val carbs: Double? = null, val protein: Double? = null,
+    /** Everything else it lists with an amount, for the same serving. Lines that only give a percentage are left out. */
+    val more: Nutrition = emptyMap()) {
     val anything get() = kcal != null || fat != null || carbs != null || protein != null
     val complete get() = kcal != null && fat != null && carbs != null && protein != null
 
@@ -22,7 +24,7 @@ data class NutritionLabel(val serving: String = "", val amount: Double? = null, 
     fun food(base: FoodItem): FoodItem {
         val x = if (amount == null) 1.0 else 100 / amount
         return base.copy(source = FoodSource.LOCAL, kcal = (kcal ?: 0.0) * x, protein = protein?.times(x), carbs = carbs?.times(x), fat = fat?.times(x),
-            perServing = amount == null, servingGrams = amount, servingText = serving, ml = ml, mine = true)
+            perServing = amount == null, servingGrams = amount, servingText = serving, ml = ml, mine = true, nutrients = more.scaledBy(x).json() ?: base.nutrients)
     }
 }
 
@@ -165,7 +167,41 @@ fun readLabel(rows: List<String>): NutritionLabel {
     }
     // Nothing in a serving weighs more than the serving
     fun possible(x: Double?) = x?.takeIf { it <= (if (amount == null || ml) 300.0 else amount * 1.02 + 0.5) }
-    return NutritionLabel(measure, amount, ml, kcal, possible(best[2]), possible(best[1]), possible(best[0]))
+    return NutritionLabel(measure, amount, ml, kcal, possible(best[2]), possible(best[1]), possible(best[0]), labelNutrients(text, possible(best[2]), possible(best[1]), if (ml) null else amount))
+}
+
+/** What a label calls each nutrient, in English and French. Longer names first where one is part of another. */
+private val nutrientNames: List<Pair<Nutrient, String>> = listOf(
+    Nutrient.SATURATED to "(?:saturated|saturates?|satures?|sat\\.?)(?: fat| fatty acids)?(?: ?/ ?satures?)?", Nutrient.TRANS to "trans(?: fat)?", Nutrient.POLY to "poly ?(?:unsaturated|insatures?)(?: fat)?", Nutrient.MONO to "mono ?(?:unsaturated|insatures?)(?: fat)?",
+    Nutrient.CHOLESTEROL to "cholest\\w*", Nutrient.SODIUM to "sodium|sod\\.", Nutrient.FIBER to "(?:dietary |total )?fib(?:er|re)s?(?: alimentaires?)?", Nutrient.SUGAR to "(?:total )?(?:sugars?|sucres?)",
+    Nutrient.POTASSIUM to "potass\\w*|pot\\.", Nutrient.CALCIUM to "calcium", Nutrient.IRON to "iron|fer", Nutrient.MAGNESIUM to "magnesium", Nutrient.ZINC to "zinc", Nutrient.PHOSPHORUS to "phosph\\w*",
+    Nutrient.VITAMIN_A to "vit(?:amine?|\\.)? ?a", Nutrient.VITAMIN_C to "vit(?:amine?|\\.)? ?c", Nutrient.VITAMIN_D to "vit(?:amine?|\\.)? ?d", Nutrient.VITAMIN_E to "vit(?:amine?|\\.)? ?e", Nutrient.VITAMIN_K to "vit(?:amine?|\\.)? ?k",
+    Nutrient.B6 to "vit(?:amine?|\\.)? ?b ?6", Nutrient.B12 to "vit(?:amine?|\\.)? ?b ?12", Nutrient.B1 to "thiamine?", Nutrient.B2 to "ribofl\\w*", Nutrient.B3 to "niacine?", Nutrient.B5 to "panto\\w*", Nutrient.FOLATE to "folate|folic acid|acide folique", Nutrient.CAFFEINE to "caffeine|cafeine")
+private val stops = "calories?|energy|(?:total )?(?:carbohyd\\w*|carbs?|glucides?|fats?|lipides?)|prot\\w*|incl\\w*|added|ajoutes?|sugar alcohols?|polyols?|omega|soluble|insoluble|ingredients?|not a significant"
+private val nutrientName = Regex("(?<![a-z])(?:" + nutrientNames.joinToString("|") { (_, p) -> "($p)" } + "|($stops))(?![a-z])")
+private val nutrientAmount = Regex("(?:(<|less than|moins de) ?)?(?<![\\d.,])(\\d{1,4}(?:[.,]\\d{1,2})?) ?(mcg|µg|μg|ug|mg|g)(?![a-z])")
+private val addedSugar = Regex("(?:incl\\w* ?)?(\\d{1,3}(?:[.,]\\d)?) ?g (?:of )?added sugars?|added sugars? ?(\\d{1,3}(?:[.,]\\d)?) ?g")
+
+/**
+ * Everything next to the macros. A number has to come with its unit right after the name, and it has to be possible: no more fiber and sugar than carbs, no more
+ * saturated fat than fat, and nothing that weighs more than the serving. What doesn't pass stays empty.
+ */
+private fun labelNutrients(text: String, fat: Double?, carbs: Double?, serving: Double?): Nutrition {
+    val found = nutrientName.findAll(text).toList()
+    val out = LinkedHashMap<Nutrient, Double>()
+    found.forEachIndexed { i, m ->
+        val at = (1..nutrientNames.size).firstOrNull { m.groups[it] != null } ?: return@forEachIndexed
+        val n = nutrientNames[at - 1].first
+        if (n in out) return@forEachIndexed
+        val end = minOf(found.getOrNull(i + 1)?.range?.first ?: text.length, m.range.last + 1 + 26)
+        val a = nutrientAmount.find(text.substring(m.range.last + 1, end)) ?: return@forEachIndexed
+        val raw = value(a.groupValues[2]) ?: return@forEachIndexed
+        val grams = (if (a.groupValues[1].isNotEmpty()) raw / 2 else raw) / when (a.groupValues[3]) { "g" -> 1.0; "mg" -> 1_000.0; else -> 1_000_000.0 }
+        val most = when (n) { Nutrient.FIBER, Nutrient.SUGAR -> carbs; Nutrient.SATURATED, Nutrient.TRANS, Nutrient.POLY, Nutrient.MONO -> fat; else -> null }?.plus(0.6) ?: serving ?: 100.0
+        if (grams <= most) out[n] = Math.round(grams * n.perGram * 1000) / 1000.0
+    }
+    addedSugar.find(text)?.let { m -> value(m.groupValues[1].ifEmpty { m.groupValues[2] }) }?.takeIf { x -> x <= (out[Nutrient.SUGAR] ?: carbs ?: 100.0) + 0.6 }?.let { out[Nutrient.ADDED] = it }
+    return out
 }
 
 /**
@@ -174,6 +210,9 @@ fun readLabel(rows: List<String>): NutritionLabel {
  */
 class LabelReader(private val enough: Int = 2) {
     private val seen = List(5) { LinkedHashMap<Any, Int>() }
+    private val also = HashMap<Nutrient, LinkedHashMap<Double, Int>>()
+    /** How many pictures there were when the main numbers were sure. The small print gets a few more after that. */
+    private var ready = 0
     var pictures = 0
         private set
 
@@ -183,8 +222,11 @@ class LabelReader(private val enough: Int = 2) {
         // The measure, its weight and its unit belong together
         val serving = if (l.amount != null || l.serving.isNotEmpty()) Triple(l.serving, l.amount, l.ml) else null
         listOf(serving, l.kcal, l.fat, l.carbs, l.protein).forEachIndexed { i, x -> if (x != null) seen[i][x] = (seen[i][x] ?: 0) + 1 }
+        l.more.forEach { (n, x) -> also.getOrPut(n) { LinkedHashMap() }.let { it[x] = (it[x] ?: 0) + 1 } }
+        if (ready == 0 && main) ready = pictures
     }
 
+    private val main get() = (0..4).all { sure(it) } && (top(0) as? Triple<*, *, *>)?.second != null
     private fun top(i: Int): Any? = seen[i].maxByOrNull { it.value }?.key
     private fun sure(i: Int) = (seen[i].values.maxOrNull() ?: 0) >= enough
 
@@ -192,8 +234,8 @@ class LabelReader(private val enough: Int = 2) {
     @Suppress("UNCHECKED_CAST")
     val label: NutritionLabel get() {
         val (measure, amount, ml) = top(0) as Triple<String, Double?, Boolean>? ?: Triple("", null, false)
-        return NutritionLabel(measure, amount, ml, top(1) as Double?, top(2) as Double?, top(3) as Double?, top(4) as Double?)
+        return NutritionLabel(measure, amount, ml, top(1) as Double?, top(2) as Double?, top(3) as Double?, top(4) as Double?, also.mapValues { (_, l) -> l.maxByOrNull { it.value }!!.key })
     }
-    /** Everything was read, and read twice. */
-    val settled get() = (0..4).all { sure(it) } && label.amount != null
+    /** The main numbers were read twice, and so was the small print, or it had its chance. */
+    val settled get() = main && (also.values.all { l -> l.values.max() >= enough } || pictures >= ready + 5)
 }

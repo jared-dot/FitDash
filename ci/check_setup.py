@@ -3,8 +3,12 @@ from phone import *
 
 
 def guide():
-    expect(find('Step 1 of 6') and shows('Welcome to FitDash'), 'a new install opens with the guide')
-    shot('40_guide_welcome')
+    expect(find('Step 1 of 7') and shows('Welcome to FitDash') and find('Continue with Google') and find('Stay Local'), 'a new install opens with where your data lives')
+    expect(find('Not configured in this build', False) and find('Import Backup') and find('Start Fresh'), 'without Google set up, everything local still works')
+    shot('40_guide_welcome', log=True)
+    tap('Start Fresh', scroll=False)
+    time.sleep(1)
+    expect(find('Step 2 of 7') and find('About You'), 'then it asks about you')
     expect(find('Display Name') and find('Your name (optional)'), 'the first thing it asks is what to call you, if you want')
     fill_in('Display Name', 'Sam')
     fill_in('Age', '30')
@@ -26,7 +30,7 @@ def guide():
     tap('Continue', scroll=False)
     # Closing the app halfway loses nothing
     fresh()
-    expect(find('Step 2 of 6') and find('Choose Your Look'), 'the guide continues where it was, with the look')
+    expect(find('Step 3 of 7') and find('Choose Your Look'), 'the guide continues where it was, with the look')
     expect(find('in Settings', False) and all(find(x) for x in ('GTA 6', 'Liquid Glass', 'Swiss Editorial', 'Warm Paper')), 'every look is there, and it says where to change it later')
     shot('43_guide_look', log=True)
     tap('Back', scroll=False)
@@ -37,16 +41,16 @@ def guide():
     time.sleep(1)
     shot('43b_guide_look_paper', log=True)
     fresh()
-    expect(find('Step 2 of 6') and not find('Faithful dark palette'), 'the look that was picked is kept')
+    expect(find('Step 3 of 7') and not find('Faithful dark palette'), 'the look that was picked is kept')
     tap('GTA 6', scroll=False)
     expect(find('Faithful dark palette'), 'and the signature look says that it is always dark')
     tap('Continue', scroll=False)
-    expect(find('Step 3 of 6'), 'then comes the health data')
+    expect(find('Step 4 of 7'), 'then comes the health data')
     shot('43c_guide_health')
     tap('Connect Health Connect', scroll=False)
     time.sleep(4)
     shot('44_guide_permissions')
-    expect(not find('Step 3 of 6'), "one tap opens Health Connect's own question")
+    expect(not find('Step 4 of 7'), "one tap opens Health Connect's own question")
     # Health Connect introduces itself the first time
     if find('Get started'):
         tap('Get started', scroll=False)
@@ -55,18 +59,18 @@ def guide():
     if tap('Allow all'):
         tap('Allow', scroll=False)
         time.sleep(3)
-        if not find('Step 3 of 6'):
+        if not find('Step 4 of 7'):
             # Reading in the background and further back is asked separately
             shot('44c_guide_permissions')
             tap('Allow', scroll=False)
             time.sleep(3)
     shot('45_guide_connected')
     for _ in range(4):
-        if not find('Step 3 of 6'):
+        if not find('Step 4 of 7'):
             back()
     expect(find('Connected', False), 'and the guide says it worked')
     tap('Continue' if find('Continue') else 'Skip for Now', scroll=False)
-    expect(find('Step 4 of 6') and find('Skip'), 'the wearable can be skipped')
+    expect(find('Step 5 of 7') and find('Skip'), 'the wearable can be skipped')
     shot('46_guide_wearable')
     tap('Skip', scroll=False)
     tap('Allow Camera')
@@ -92,7 +96,7 @@ def guide():
     shot('48b_dashboard')
     expect(shows('/ 2,080 kcal'), f'the dashboard uses the targets: {texts()}')
     fresh()
-    expect(find('Sam') and not find('Step 1 of 6'), "it doesn't come back by itself, and the dashboard knows your name")
+    expect(find('Sam') and not find('Step 1 of 7'), "it doesn't come back by itself, and the dashboard knows your name")
     settings_page('Sam')
     fill_in_below('Display Name', '')
     fresh()
@@ -101,10 +105,12 @@ def guide():
     # Your own numbers are safe when it's opened again
     settings_page('Calories & Macros')
     fill_setting('Daily calories', '1900')
-    back()
-    tap('Re-run Setup Guide')
+    fresh()
+    settings_page('Re-run Setup Guide')
     time.sleep(1.5)
-    expect(find('Step 1 of 6'), 'Settings opens it again')
+    expect(find('Step 1 of 7'), 'Settings opens it again')
+    tap('Start Fresh')
+    time.sleep(1)
     expect(shows("You've set your own: 1,900 kcal"), 'targets you typed are kept')
     shot('49_guide_again')
     up()

@@ -116,8 +116,7 @@ fun tinted(accent: Color) = if (Look.now.glass) accent.copy(alpha = 0.14f) else 
 fun WindowBox(title: String, value: String, note: String, accent: Color, valueColor: Color = Ink, icon: Ico = Ico.Hourglass, bar: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().clip(SmallShape).background(tinted(accent)).padding(horizontal = 12.dp, vertical = 11.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), color = Ink, fontSize = 15.sp)
-            Text(value, Modifier.padding(horizontal = 8.dp), color = valueColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Ends(Modifier.weight(1f).padding(end = 8.dp), name = { Text(title, color = Ink, fontSize = 15.sp) }, value = { Text(value, color = valueColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End) })
             Icon24(icon, null, Ink, 18.dp)
         }
         Spacer(Modifier.height(9.dp))

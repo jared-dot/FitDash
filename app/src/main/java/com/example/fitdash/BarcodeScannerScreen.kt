@@ -156,3 +156,27 @@ fun BarcodeScannerScreen(foods: List<FoodItem>, back: () -> Unit, label: (FoodIt
 /** A panel over the picture. */
 @Composable
 private fun Over(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.padding(20.dp).widthIn(max = 380.dp).clip(CardShape).background(Raised).verticalScroll(rememberScrollState()).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+
+/** A small camera that only reads a barcode's number. `found` says whether it was the right one, and if not, it goes on looking. */
+@Composable
+fun ScanCode(why: String, found: (String) -> Boolean, modifier: Modifier = Modifier) {
+    val lock = remember { ScanLock() }
+    val torch = remember { Torch() }
+    var running by remember { mutableStateOf(false) }
+    var other by remember { mutableStateOf(false) }
+    val answer by rememberUpdatedState(found)
+    val worker = remember { Executors.newSingleThreadExecutor() }
+    val reader = remember { foodBarcodeReader() }
+    DisposableEffect(Unit) { onDispose { reader.close(); worker.shutdown() } }
+    CameraStage(why, "Without the camera, pick another task.", torch, {
+        ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build()).build()
+            .also { it.setAnalyzer(worker, BarcodeAnalyzer(lock, reader) { code -> if (!answer(code)) { other = true; lock.release() } }) }
+    }, { running = it }, modifier) {
+        if (running) {
+            Box(Modifier.fillMaxWidth(0.78f).aspectRatio(1.7f).border(2.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(16.dp)))
+            if (other) Text("That's another barcode", Modifier.align(Alignment.TopCenter).padding(12.dp).clip(SmallShape).background(Color(0xB31C1C23)).padding(horizontal = 12.dp, vertical = 7.dp), color = Color.White, fontSize = 14.sp)
+            TorchButton(torch, Modifier.align(Alignment.BottomEnd).padding(14.dp))
+        }
+    }
+}

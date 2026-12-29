@@ -33,7 +33,7 @@ fun StandardsPanel(dao: SetDao, sets: List<SetEntry>, s: Strength, me: Me, close
         QuietButton(if (toCheck == 0) "Exercise Mapping" else "Exercise Mapping ($toCheck to check)", Modifier.fillMaxWidth(), icon = Ico.Link) { mapping = true }
         Core.entries.forEach { core -> Rule(); LiftBlock(core, s.lifts.firstOrNull { it.core == core }, s.secondary[core], s.bodyweight, s.female) }
         Rule()
-        Text("Every number here is an estimated 1RM (e1RM), from your best primary set in the last 90 days of training that lift. Up to 9 reps it's Epley, weight × (1 + reps ÷ 30). From 10 it's the average of Epley and Wathan, marked down up to 6% because both run high on long sets. ± is the usual miss: about 5% on short sets and 9% from 10 reps. Tiers follow Strength Level's published standards for " +
+        Text("Every number here is an estimated 1RM (e1RM), from your best set in the last 90 days of training that lift. Warm-ups and sets tagged Secondary, done while tired, are left out. Up to 9 reps it's Epley, weight × (1 + reps ÷ 30). From 10 it's the average of Epley and Wathan, marked down up to 6% because both run high on long sets. ± is the usual miss: about 5% on short sets and 9% from 10 reps. Tiers follow Strength Level's published standards for " +
             (if (s.female) "women" else "men") + ", rounded. " + (if (me.profile.sex == null) "Set your sex under Body Profile in Settings if that's not right." else "Treat them as a guide."), color = Muted, fontSize = 12.sp)
         Text(SAME_WAY_NOTE, color = Muted, fontSize = 12.sp)
     }
@@ -69,8 +69,8 @@ private fun LiftBlock(core: Core, lift: LiftLevel?, secondary: SetEntry?, bodywe
         if (lift != null) Text(if (lift.next == null) "Top tier reached" else "+%.1f lbs e1RM to ${tiers[lift.level + 1]}".format(lift.next), color = if (lift.next == null) Green else Teal, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         if (lift?.next != null) Text("That's a rise in estimated 1RM, not weight to add to the bar or machine.", color = Muted, fontSize = 12.sp)
         if (lift?.variant?.estimate == true) Text("Estimated targets: ${lift.variant.label} is rated at ${fmt(variant.factor)}× a barbell. That's applied once, to the targets, and your e1RM is left as it is.", color = Orange, fontSize = 12.sp)
-        if (secondary != null) Text("Best secondary set: ${fmt(secondary.weight)} lbs × ${secondary.reps} on ${plainName(secondary.exercise)}, ${e1rmText(secondary)} e1RM. " +
-            if (lift != null) "It counts as volume and doesn't change the tier." else "It has only come second in a workout so far, so it has no tier. If you were fresh that day, tap its role in the workout log.", color = Muted, fontSize = 12.sp)
+        if (secondary != null) Text("Best set while tired (Secondary): ${fmt(secondary.weight)} lbs × ${secondary.reps} on ${plainName(secondary.exercise)}, ${e1rmText(secondary)} e1RM. " +
+            if (lift != null) "It counts as volume and doesn't change the tier." else "Every set of it is tagged Secondary, so it has no tier. If you were fresh that day, change its tag in the workout log.", color = Muted, fontSize = 12.sp)
     }
 }
 

@@ -2,12 +2,14 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="secrets.xml" />
+        <exclude domain="sharedpref" path="drive.xml" />
         <exclude domain="sharedpref" path="health_cache.xml" />
         <exclude domain="file" path="drafts/" />
         <exclude domain="file" path="progress/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="secrets.xml" />
+        <exclude domain="sharedpref" path="drive.xml" />
         <exclude domain="sharedpref" path="health_cache.xml" />
     </device-transfer>
 </data-extraction-rules>

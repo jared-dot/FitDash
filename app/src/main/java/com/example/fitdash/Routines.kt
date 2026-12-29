@@ -72,6 +72,7 @@ private sealed interface Task {
     data class Link(val plan: RoutineExercise) : Task
     data class Move(val plan: RoutineExercise) : Task
     data class Details(val plan: RoutineExercise) : Task
+    data class Tag(val plan: RoutineExercise) : Task
     data object Discard : Task
 }
 
@@ -100,7 +101,7 @@ fun dayShape(plans: List<RoutineExercise>, all: List<SetEntry>, rest: (String) -
 @Composable
 fun rememberShapes(book: Book, w: World): Map<Long, DayShape> {
     val saved by remember { w.dao.exercises() }.collectAsState(emptyList())
-    return remember(book, w.sets, saved, w.t.restSec) { val own = saved.associate { it.name to it.rest }; book.days.associate { d -> d.id to dayShape(book.plansOf(d), w.sets) { own[it] ?: w.t.restSec } } }
+    return remember(book, w.sets, saved, w.t.restSec, OwnMuscles.all) { val own = saved.associate { it.name to it.rest }; book.days.associate { d -> d.id to dayShape(book.plansOf(d), w.sets) { own[it] ?: w.t.restSec } } }
 }
 
 /** The routine's day this workout is, if most of it matches: at least six in ten of all the exercises in either are in both. */
@@ -194,7 +195,8 @@ fun RoutineScreen(w: World, book: Book, routine: Routine, log: (List<RoutineExer
                             Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Options for ${plan.exercise}") { task = Task.Options(plan) }.heightIn(min = 58.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Accented(categoryOf(plan.category, plan.exercise), Modifier.height(30.dp))
                                 Column(Modifier.weight(1f).padding(start = 12.dp, top = 9.dp, bottom = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) { Text(plan.exercise, Modifier.weight(1f, fill = false), color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); plan.role?.let { RoleDot(it) } }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) { Text(plan.exercise, Modifier.weight(1f, fill = false), color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); }
+                                    plan.role?.takeIf { it != SessionRole.NONE }?.let { r -> TagChip(r) }
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         val sets = parseSets(plan.sets)
                                         if (plan.superset != 0) SupersetBadge(plan.superset)
@@ -231,9 +233,7 @@ fun RoutineScreen(w: World, book: Book, routine: Routine, log: (List<RoutineExer
         is Task.Options -> Panel(now.plan.exercise, close, listOf("Close" to close)) {
             ActionRow(Ico.Pencil, "Edit sets") { task = Task.Sets(now.plan) }
             ActionRow(Ico.Link, if (now.plan.superset == 0) "Add to superset" else "Edit superset") { task = Task.Link(now.plan) }
-            val next = if (now.plan.role == SessionRole.SECONDARY) SessionRole.PRIMARY else SessionRole.SECONDARY
-            ActionRow(if (next == SessionRole.PRIMARY) Ico.Up else Ico.Down, "Always log as ${next.label.lowercase()}") { close(); scope.launch { dao.updatePlans(listOf(now.plan.copy(role = next))) } }
-            if (now.plan.role != null) ActionRow(Ico.Refresh, "Set role by order") { close(); scope.launch { dao.updatePlans(listOf(now.plan.copy(role = null))) } }
+            ActionRow(Ico.Label, "Main lift or done tired?") { task = Task.Tag(now.plan) }
             ActionRow(Ico.Play, "Log only this one") { close(); log(listOf(now.plan)) }
             if (book.days.size > 1) ActionRow(Ico.Right, "Move to another day") { task = Task.Move(now.plan) }
             ActionRow(Ico.Info, "Exercise details") { task = Task.Details(now.plan) }
@@ -267,7 +267,8 @@ fun RoutineScreen(w: World, book: Book, routine: Routine, log: (List<RoutineExer
                 }
             }
         }
-        is Task.Details -> InfoPanel(saved.firstOrNull { it.name == now.plan.exercise } ?: Exercise(now.plan.exercise, now.plan.category), w.t, { scope.launch { dao.saveExercise(it) } }, close)
+        is Task.Details -> InfoPanel(dao, w.sets, saved.firstOrNull { it.name == now.plan.exercise } ?: Exercise(now.plan.exercise, now.plan.category), close)
+        is Task.Tag -> TagPanel(now.plan.exercise, now.plan.role ?: SessionRole.NONE, close, "Every workout you start from this routine gets this tag.") { r -> keep { dao.updatePlans(listOf(now.plan.copy(role = r.takeIf { it != SessionRole.NONE }))) } }
     }
 }
 
@@ -304,7 +305,7 @@ private fun PlanSetsPanel(plan: RoutineExercise, previous: List<SetEntry>, close
         Segments(listOf("Copy previous", "Fixed sets"), if (copying) 0 else 1) { copying = it == 0 }
         if (copying) {
             Text("Each time you log this day, it starts from the sets you did last time.", color = Muted, fontSize = 15.sp)
-            if (previous.isNotEmpty()) Text("Last time: " + previous.joinToString { "${fmt(it.weight)} × ${it.reps}" }, color = Ink, fontSize = 15.sp)
+            if (previous.isNotEmpty()) Text("Last time: " + previous.filter { !it.warmup }.joinToString { "${fmt(it.weight)} × ${it.reps}" }, color = Ink, fontSize = 15.sp)
         } else {
             rows.forEachIndexed { i, (w, r) ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

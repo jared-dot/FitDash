@@ -73,7 +73,7 @@ data class LiftGain(val name: String, val e1rm: Double, val gain: Double)
 fun liftGains(sets: List<SetEntry>, today: LocalDate, days: Int): List<LiftGain> {
     val from = today.minusDays(days - 1L).toString()
     val since = today.minusDays(days + 89L).toString()
-    return sets.filter { it.done && it.weight > 0 && it.reps > 0 && it.date >= since && it.date <= "$today" }.groupBy { it.exercise }.mapNotNull { (name, all) ->
+    return sets.filter { it.counts && it.weight > 0 && it.date >= since && it.date <= "$today" }.groupBy { it.exercise }.mapNotNull { (name, all) ->
         val (fresh, old) = all.partition { it.date >= from }
         val best = fresh.maxOfOrNull { it.e1rm } ?: return@mapNotNull null
         val before = old.maxOfOrNull { it.e1rm } ?: return@mapNotNull null
@@ -181,7 +181,7 @@ fun StrengthSection(w: World) {
         MoreRow("Strength Standards" to { standards = true })
     }
     // The lifts done most lately come first
-    val lifts = remember(w.sets) { val from = "${today.minusDays(120)}"; w.sets.filter { it.done && !it.warmup && it.weight > 0 && it.reps > 0 }.groupBy { it.exercise }.filterValues { l -> l.map { it.date }.distinct().size > 1 }.toList().sortedByDescending { (_, l) -> l.count { it.date >= from } }.take(8) }
+    val lifts = remember(w.sets) { val from = "${today.minusDays(120)}"; w.sets.filter { it.counts && it.weight > 0 }.groupBy { it.exercise }.filterValues { l -> l.map { it.date }.distinct().size > 1 }.toList().sortedByDescending { (_, l) -> l.count { it.date >= from } }.take(8) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     Group {
         CardHead("Progression", Violet)

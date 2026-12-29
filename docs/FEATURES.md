@@ -7,7 +7,7 @@ There are five tabs. In the signature GTA 6 look, which has no bar at the bottom
 | Tab | Its parts |
 | --- | --- |
 | **Home** | Your numbers at a glance and the AI Coach |
-| **Food** | Diary, Nutrition, Plan, Recipes |
+| **Food** | Diary, Nutrition, Recipes |
 | **Workouts** | Log, Programs, Analysis, Cardio |
 | **Progress** | Overview, Body, Strength, Review |
 | **Health** | Recovery, Sleep, Vitals, Wellness |
@@ -18,7 +18,7 @@ The magnifying glass on Home finds foods, recipes, exercises, records, pages and
 
 ## Home
 
-- The mini-dashboard shows how the day stands, and the cards below it are the ones you choose, in your order, under Settings, **Dashboard Cards**: Strength, Steps, Sleep, Nutrition, Weight, Water, Macros, Micronutrients, Recovery, Wellness and Fasting. Seven presets are a start: Standard, Nutrition, Strength, Weight Loss, Muscle Building, General Health and Minimal. They never change a goal.
+- The mini-dashboard shows how the day stands, and the cards below it are the ones you choose, in your order, under Settings, Appearance, **Dashboard Cards**: Strength, Steps, Sleep, Nutrition, Weight, Water, Macros, Micronutrients, Recovery, Wellness and Fasting. Seven presets are a start: Standard, Nutrition, Strength, Weight Loss, Muscle Building, General Health and Minimal. They never change a goal.
 - Cards fold in all four looks. A tile in the mini-dashboard unfolds its card and goes there, and each card's buttons lead to the page behind it.
 - The **+** button is for what you do most: a food, a scan, a glass of water, a workout, your weight or how you are.
 - Four looks (GTA 6, Liquid Glass, Swiss Editorial, Warm Paper), each in its original colors or in one of eight palettes: Vibrant, Ocean, Sunset, Forest, Monochrome, Pastel, Berry and Citrus.
@@ -27,23 +27,30 @@ The magnifying glass on Home finds foods, recipes, exercises, records, pages and
 
 **Diary**
 
-- **Meals of your own.** Rename, reorder, hide or add meals under Settings, **Meals**. What's in your diary stays where it is.
+- **The week at the top.** A check for each day with something logged, a dotted circle for today, and an empty one for the rest. Tap one to open that day.
+- **Meals of your own.** Rename, reorder, hide or add meals under Settings, Food, **Meals**. What's in your diary stays where it is.
 - **Moving foods.** Hold a food to select it, then more by tapping. Move them to another meal or day, copy or delete them.
 - **Photo scans stay together.** Everything found in one photo is a group with its own total. Fold it, move or delete all of it, or take single foods out.
 - **Water and caffeine** share one line above your meals. Tap an amount to add it, or the number for the history and an estimate of how much caffeine is still active.
-- **Planned meals** wait at the top of their day until you tick them.
 - **What Fits Today** suggests your own foods and recipes for the calories and macros you have left. It's arithmetic, not AI.
 
-**Nutrition**, for the day that's open in the diary
+**Nutrition**, for the day that's open in the diary or for its whole week
 
-- 31 nutrients, from fiber and sodium to vitamin B12. A food that doesn't list a nutrient counts as unknown, never as zero, and the page says how many of your foods do. Set a minimum, a maximum, a range, or just watch it. Tap a nutrient for the foods it came from.
+- **Calories**: each day against your goal, your average, how far you are under or over, and the foods with the most.
+- **Nutrients**: a table with what you had, your goal and what's left. 31 nutrients, from fiber and sodium to vitamin B12. A food that doesn't list a nutrient counts as unknown, never as zero, and the page says how many of your foods do. Set a minimum, a maximum, a range, or just watch it. Tap a nutrient for the foods it came from.
+- **Macros**: how your calories split between protein, carbs and fat, next to your goal, and the foods with the most of each.
+- **Where numbers come from.** Labels and databases are exact. What an AI estimated is marked with ≈, and a total says so when part of it is.
 - **Allergies & diet.** Milk, gluten, nuts, shellfish and others, plus vegetarian and vegan. Foods with a listed or likely match are marked. It only knows what a database says about a food, so always read the package.
 - **Food quality** is on each food: what speaks for it and what doesn't, in words. There's no single score.
 - **AI Food Analysis**: whether your eating fits your phase and your weight trend, what to change, and what to eat next, in cooked grams.
 
-**Plan** is a week of meals, with planned next to eaten, and a shopping list made from it.
+**Recipes** has everything of your own that can go into the diary
 
-**Recipes** scale to any number of servings, with prep and cooking time, steps and tags. Import one from a link when the website describes its recipe the way search engines read it. Log or plan one from the list.
+- **Recipes** scale to any number of servings, with prep and cooking time, steps and tags. Bring one in from screenshots or photos, from a small browser inside FitDash, or from a link. You check it before it's saved. Pictures are read on this phone, or by your AI, which also estimates the nutrition.
+- **Meals** are foods you often eat together. One tap logs all of them, each as its own food. Save one from a meal in the diary, or put it together here.
+- **Foods** are the ones you made from a label, a barcode or by hand. AI estimates have their own group until you've compared one with its package.
+- **Shopping list.** Add a recipe's ingredients to it for as many servings as you cook. The same thing from two recipes becomes one line.
+- **Open Food Facts.** If you want to, share a food you made from a label with everyone. It takes your own free account there, a barcode, and your word that the numbers match the package. AI estimates and foods from other databases can't be shared.
 
 ## Workouts
 
@@ -51,10 +58,10 @@ The magnifying glass on Home finds foods, recipes, exercises, records, pages and
 
 - **The day at a glance.** The card at the top says which workout it is, how far you are, and which muscles it's for. Tap it for the sets of each muscle and the weight you'll have moved.
 - **An empty day** offers the workouts of your routine that come next, each with its muscles, sets and about how long it takes.
-- **Last and next.** Each exercise says what you did last time and what to aim for now, such as *115 × 10, 9, 10 → 115 × 10–12*. A full dot marks a primary exercise and a ring a secondary one.
-- **Rest timer.** It stays above the tabs wherever you go, in every look, with 30 seconds more, pause and skip. Swipe it down to put it away: the rest goes on, the time shows on the Workouts tab, and the hourglass in the log brings it back. At the end there are three strong buzzes and a chime at your alarm volume, so both get through with the screen off, media muted or headphones in. Under Settings, **Workout Defaults**, you can try them, change them, and keep the screen on during a workout.
+- **Last and next.** Each exercise says what you did last time and what to aim for now, such as *115 × 10, 9, 10 → 115 × 10–12*. If you mark an exercise, a full dot means Primary, a main lift done fresh, and a ring means Secondary, done later and already tired. Only Secondary changes anything: it stays out of your strength level. FitDash never marks one by itself, and all marks can be cleared under Settings, Workouts.
+- **Rest timer.** It stays above the tabs wherever you go, in every look, with 30 seconds more, pause and skip. Swipe it down to put it away: the rest goes on, the time shows on the Workouts tab, and the hourglass in the log brings it back. At the end there are three strong buzzes and a chime at your alarm volume, so both get through with the screen off, media muted or headphones in. Under Settings, Workouts, **Workout Defaults**, you can try them, change them, and keep the screen on during a workout.
 - **Supersets.** Hold an exercise, tap the link, tap the others and confirm. Unlinking works the same way.
-- **RPE or RIR** and **warm-up** for each set, if you want them. Warm-ups don't count toward records or volume.
+- **RPE or RIR** and **warm-up** for each set, if you want them. Warm-ups don't count toward records, volume, your estimated max or your strength level.
 - **The next step.** When you open an exercise, FitDash suggests a weight and reps from your last workout with it, and says why. **Plates** shows what goes on each side of the bar.
 - What your program has for a day is at the top of it, and its days are gold in the calendar.
 - A finished day says which muscles it trained.
@@ -62,11 +69,14 @@ The magnifying glass on Home finds foods, recipes, exercises, records, pages and
 **Programs** has your routines and your programs on one page.
 
 - Each day of a routine shows its muscles on a small body, its sets and about how long it takes. Start it, or tap it to change it: add, move, link and remove exercises right there.
-- A program plans a routine over several weeks, with phases such as a deload.
+- A program puts your workouts on weekdays, or lets them take turns. Swap two days or move one for just this week or for all of them. It can also plan several weeks, with phases such as a deload.
 
 **Analysis**
 
-- **Muscle map.** Weekly sets for 18 muscles on a clear, flat body, front and back. Tap a muscle for its sets and what trained it, and tap it again to see all of them. Soft blue is under your target, teal is on it, coral is over, and each also has a sign.
+- **Muscle map.** Weekly sets for 18 muscles on a clear, flat body, front and back. Tap a muscle for its sets and what trained it, and tap it again to see all of them. Blue is under your target, green is on it, coral is over, and each also has a sign.
+- **Find by muscle.** The same body stays at the top of Add Exercise, next to the groups. Tap a muscle or a group to see what trains it, and tap it again to see everything. By Muscle makes the body larger.
+- **What an exercise counts for** is yours to change, by tapping the body. Your AI can suggest it, for one exercise or for all of them, and you confirm.
+- **Deleting an exercise** takes it out of your list and your routines. You choose whether its sets stay, and you can undo it.
 - **Balance** between pushing, pulling, legs and core.
 - **Load & Recovery** compares this week with the last four, and suggests a lighter week only when more than one sign points to it.
 - **Consistency** and every **Personal Record**.
@@ -84,11 +94,21 @@ The magnifying glass on Home finds foods, recipes, exercises, records, pages and
 ## Health
 
 - **Recovery** puts what's known side by side: sleep, heart rate variability, resting heart rate, training load and soreness, each against your own normal. There's no made-up score. Below are blood oxygen, breathing rate and VO2 max, if your watch or ring shares them.
-- **Sleep**: stages, sleep debt, and how steady your bedtimes are.
+- **Sleep**: stages, sleep debt, and how steady your bedtimes are. A calm wind-down screen comes with the bedtime reminder.
 - **Vitals**: blood pressure and blood glucose. Each reading says whether you typed it in or an app shared it, and one that arrives twice is kept once.
 - **Wellness**, for today or any day before: mood and a check-in for energy, stress, soreness, motivation and hunger, today's doses, a fasting timer with windows from 10 to 20 hours, and water. Each has its own history.
 
 These pages describe your numbers. They don't diagnose anything, and they don't replace a doctor.
+
+## Wake-up alarm
+
+Optional, right under your bedtime in Settings, **Sleep & Bedtime**. It goes with your wake time and rings until you've done a small task: a few sums, a memory game, typing a sentence, shaking the phone, or scanning a barcode in another room.
+
+- You choose how often it can be snoozed and for how long. It gets louder, and quieter again while you work on the task.
+- **Are You Still Up?** asks a few minutes later. Without a tap, it rings again.
+- **Emergency Stop** is always there. It turns the alarm off without the task after 30 seconds.
+- Switching off the phone, force-stopping FitDash or uninstalling it always beats it. After a restart it can only go on once you've unlocked the phone. For something you can't miss, set a second alarm in your phone's clock.
+- HONOR, Huawei and Samsung phones close apps to save power. The page says which setting to change. Use Test Alarm once with the phone locked. More alarms, the sound and vibration are under Alarms & Sound.
 
 ## Reminders
 
@@ -99,7 +119,7 @@ Water, weigh-in, meals, workout, check-in, fasting, medication and progress phot
 - **Quick Settings tile**: edit the tiles in Android's quick settings and drag in Add Water.
 - **Widgets** for water and fasting next to the five that were already there.
 - **App shortcuts**: hold FitDash's icon.
-- **NFC tags**: under Settings, Quick Logging & Automation, write a tag for water, a food or a recipe. Tapping it asks before it logs.
+- **NFC tags**: under Settings, Notifications, Quick Logging & Automation, write a tag for water, a food or a recipe. Tapping it asks before it logs.
 - **Tasker, MacroDroid and similar**: turn on *Let Other Apps Log* on the same page, then send a broadcast.
 
 | | |
@@ -112,6 +132,6 @@ It's off until you turn it on. While it's on, any app on the phone can add entri
 
 ## Good to know
 
-- AI estimates, Quick Add and FatSecret don't list vitamins and minerals. The label scanner reads calories and the three macros.
-- Body weight and lifting are in pounds. The plate calculator also does kilograms, and water, distance, tape and glucose have their own units under Settings, **Units**.
-- The AI has four analyses: Today, Week, Workouts and Food. All of them see the same things: your workouts and routine, foods and drinks, nutrients, sleep, steps and recovery, weight, DEXA scans, goals and phase, and how you feel. Medication, blood pressure, glucose and photos never go along. It never changes anything by itself: an estimate waits until you confirm it.
+- Quick Add and FatSecret don't list vitamins and minerals. AI estimates give eight of them, roughly. The label scanner reads everything a label lists with an amount.
+- Body weight and lifting are in pounds. The plate calculator also does kilograms, and water, distance, tape and glucose have their own units under Settings, Appearance, **Units**.
+- The AI has four analyses: Today, Week, Workouts and Food. All of them see the same things: your workouts and routine, foods and drinks, nutrients, sleep, steps and recovery, weight, DEXA scans, goals and phase, and how you feel. Medication, blood pressure, glucose and photos never go along. It never changes anything by itself. An estimate waits until you confirm it. When it suggests another goal or setting, you see the old and the new value, tick what you want, and can undo it.

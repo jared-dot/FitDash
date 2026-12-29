@@ -13,6 +13,7 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -155,6 +156,7 @@ fun GlassApp(content: @Composable () -> Unit) {
         Box(if (glass) Modifier.hazeSource(whole) else Modifier) {
             content()
             if (glass) Box(Modifier.matchParentSize(), contentAlignment = Alignment.BottomCenter) { DockOver(dock) }
+            Box(Modifier.matchParentSize()) { UndoBar() }
         }
     }
 }
@@ -247,7 +249,11 @@ fun Page(bar: (@Composable ColumnScope.() -> Unit)?, tab: Tab? = null, main: Boo
             // The page fades out under the clock and the title. The buttons are glass and look right through this.
             if (bar == null) Spacer(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to p.bg.copy(alpha = 0.92f), 0.6f to p.bg.copy(alpha = 0.7f), 1f to p.bg.copy(alpha = 0f))).statusBarsPadding().height(12.dp))
             else Box(Modifier.fillMaxWidth()) {
-                Spacer(Modifier.matchParentSize().background(Brush.verticalGradient(0f to p.bg.copy(alpha = 0.97f), 0.72f to p.bg.copy(alpha = 0.9f), 1f to p.bg.copy(alpha = 0f))))
+                Spacer(Modifier.matchParentSize().drawBehind {
+                    // Only the last few pixels let the page through, so no text shows behind a title
+                    val solid = 1f - 14.dp.toPx() / size.height
+                    drawRect(Brush.verticalGradient(0f to p.bg, solid to p.bg.copy(alpha = 0.97f), 1f to p.bg.copy(alpha = 0f)))
+                })
                 CompositionLocalProvider(LocalUnder provides page, LocalDocked provides dock) {
                     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = side, end = side, bottom = 10.dp)) { bar() }
                 }

@@ -66,7 +66,7 @@ fun TrendChart(points: List<Point>, color: Color, label: String, goal: Double? =
     var range by rememberSaveable(label) { mutableIntStateOf(1) }
     val shown = remember(points, range) { inRange(points, range, today).takeIf { it.size > 1 } ?: points.takeLast(2) }
     var picked by remember(shown) { mutableIntStateOf(shown.lastIndex) }
-    shown.getOrNull(picked)?.let { p -> Row { Text(dayTitle(p.date), Modifier.weight(1f), color = Muted, fontSize = 14.sp); Text(text(p.value), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) } }
+    shown.getOrNull(picked)?.let { p -> Ends(name = { Text(dayTitle(p.date), color = Muted, fontSize = 14.sp) }, value = { Text(text(p.value), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End) }) }
     LineChart(shown, picked, { picked = it }, color, label, 190.dp, showPoints = shown.size <= 45, showTrend = false, fromZero = fromZero, goal = goal)
     Segments(rangeLabels, range, compact = true) { range = it }
 }
@@ -117,8 +117,9 @@ fun MonthGrid(month: YearMonth, change: (YearMonth) -> Unit, color: (LocalDate) 
 /** An entry with its time and a way to delete it. */
 @Composable
 fun LogRow(title: String, detail: String, value: String = "", color: Color = Ink, tap: (() -> Unit)? = null, delete: () -> Unit) = Row(Modifier.fillMaxWidth().then(if (tap != null) Modifier.clip(SmallShape).clickable(onClick = tap) else Modifier).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-    Column(Modifier.weight(1f)) { Text(title, color = Ink, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis); if (detail.isNotBlank()) Text(detail, color = Muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-    if (value.isNotEmpty()) Text(value, Modifier.padding(horizontal = 6.dp), color = color, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+    Ends(Modifier.weight(1f), 6.dp, { Column { Text(title, color = Ink, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis); if (detail.isNotBlank()) Text(detail, color = Muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) } }) {
+        if (value.isNotEmpty()) Text(value, Modifier.padding(horizontal = 6.dp), color = color, fontSize = 15.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End)
+    }
     IconBtn(Ico.Trash, "Delete $title", Faint, onClick = delete)
 }
 

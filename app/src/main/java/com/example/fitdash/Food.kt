@@ -43,7 +43,9 @@ data class FoodItem(
     /** Everything it can be counted in as JSON, when that's more than its one serving. The one in use is in `servingText` and `servingGrams`. */
     val servings: String? = null,
     /** What else its source lists, per 100 like the rest, as JSON. See Nutrients.kt. The allergens are as in `offAllergens`. */
-    val nutrients: String? = null, val ingredients: String? = null, val allergens: String? = null
+    val nutrients: String? = null, val ingredients: String? = null, val allergens: String? = null,
+    /** You compared its numbers with the package. Only then can it go to Open Food Facts, and `shared` is when it did. */
+    @ColumnInfo(defaultValue = "0") val checked: Boolean = false, val shared: Long? = null
 ) {
     val macros get() = Macros(kcal, protein ?: 0.0, carbs ?: 0.0, fat ?: 0.0)
     val complete get() = protein != null && carbs != null && fat != null
@@ -127,13 +129,17 @@ data class FoodLogEntry(
     val waste get() = Waste(wasteGrams, wasteNote, served, wasteKind, inedibleGrams)
 }
 
+enum class DishKind { RECIPE, MEAL }
+
 /** A dish made of several foods. Its totals are worked out from the ingredients. */
 @Entity
 data class SavedRecipe(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String, val servings: Double = 1.0, val lastUsed: Long = 0, val uses: Int = 0,
     /** Set when one of its amounts was estimated without a scale, so logging it again still says so. */
     val basis: WeightBasis? = null,
     /** Minutes, the instructions with one step a line, tags with commas between them, and the page it was imported from. */
-    val prep: Int? = null, val cook: Int? = null, val steps: String? = null, val tags: String? = null, val link: String? = null) {
+    val prep: Int? = null, val cook: Int? = null, val steps: String? = null, val tags: String? = null, val link: String? = null,
+    /** A recipe is cooked and logged by the serving. A meal is several foods that are often eaten together, and they go into the diary one by one. */
+    @ColumnInfo(defaultValue = "RECIPE") val kind: DishKind = DishKind.RECIPE) {
     val labels get() = tags.orEmpty().split(",").map { it.trim() }.filter { it.isNotEmpty() }
 }
 
@@ -141,19 +147,24 @@ data class SavedRecipe(@PrimaryKey(autoGenerate = true) val id: Long = 0, val na
 data class RecipeIngredient(
     @PrimaryKey(autoGenerate = true) val id: Long = 0, val recipeId: Long, val position: Int, val foodId: Long? = null, val name: String,
     val amountText: String, val grams: Double? = null, val kcal: Double, val protein: Double, val carbs: Double, val fat: Double,
-    val nutrients: String? = null
+    val nutrients: String? = null, /** An AI estimated its numbers. */ @ColumnInfo(defaultValue = "0") val guessed: Boolean = false
 ) {
     val macros get() = Macros(kcal, protein, carbs, fat)
 }
 
+/** The note a recipe's portion takes into the diary when some of its ingredients are estimates. */
+const val PARTLY_AI = "Some of its numbers are an AI's estimate."
+val FoodLogEntry.guessed get() = source.byAi || note == PARTLY_AI
+
 data class Recipe(val saved: SavedRecipe, val ingredients: List<RecipeIngredient>) {
+    val meal get() = saved.kind == DishKind.MEAL
     val total get() = ingredients.map { it.macros }.total()
     val perServing get() = total * (1 / saved.servings.coerceAtLeast(0.01))
     /** Null as soon as one ingredient has no weight. */
     val servingGrams: Double? get() = ingredients.map { it.grams ?: return null }.sum().takeIf { it > 0 }?.div(saved.servings.coerceAtLeast(0.01))
     /** Lets a recipe be logged like any other food. */
     val food get() = perServing.let { m -> FoodItem(name = saved.name, source = FoodSource.RECIPE, sourceId = "${saved.id}", kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat,
-        perServing = true, servingGrams = servingGrams, uses = saved.uses, lastUsed = saved.lastUsed, nutrients = sumKnown(ingredients.map { readNutrition(it.nutrients) }).scaledBy(1 / saved.servings.coerceAtLeast(0.01)).json()) }
+        perServing = true, servingGrams = servingGrams, uses = saved.uses, lastUsed = saved.lastUsed, note = if (ingredients.any { it.guessed }) PARTLY_AI else "", nutrients = sumKnown(ingredients.map { readNutrition(it.nutrients) }).scaledBy(1 / saved.servings.coerceAtLeast(0.01)).json()) }
 }
 
 /** One day's totals from the food diary. */
@@ -278,6 +289,10 @@ interface FoodDao {
         return true
     }
 
+    /** Puts every food of a saved meal into the diary, as one plate. */
+    @Transaction
+    suspend fun logSavedMeal(r: Recipe, foods: List<FoodItem>, date: String, meal: Meal, now: Long) { log(mealFoods(r, foods, date, meal, now)); usedRecipe(r.saved.id, now) }
+
     @Transaction
     suspend fun saveRecipe(recipe: SavedRecipe, ingredients: List<RecipeIngredient>): Long {
         val id = if (recipe.id == 0L) addRecipe(recipe) else recipe.id.also { updateRecipe(recipe); clearIngredients(it) }
@@ -293,7 +308,7 @@ fun entryOf(food: FoodItem, amount: Double, unit: FoodUnit, date: String, meal: 
 
 fun ingredientOf(food: FoodItem, amount: Double, unit: FoodUnit): RecipeIngredient = food.macros(amount, unit).let { m ->
     RecipeIngredient(recipeId = 0, position = 0, foodId = food.id.takeIf { it > 0 }, name = food.name, amountText = food.amountText(amount, unit), grams = food.grams(amount, unit),
-        kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat, nutrients = food.nutrientsIn(amount, unit)) }
+        kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat, nutrients = food.nutrientsIn(amount, unit), guessed = food.source.byAi || food.note == PARTLY_AI) }
 
 /** The food behind a logged entry, rebuilt from the entry itself, so its amount can be changed even if the food is gone. */
 fun foodOf(e: FoodLogEntry): FoodItem {
@@ -311,7 +326,17 @@ fun foodOf(e: FoodLogEntry): FoodItem {
 
 /** A logged entry as part of a recipe, without the bones or what was left over. */
 fun ingredientOf(e: FoodLogEntry): RecipeIngredient = e.macros.let { m ->
-    RecipeIngredient(recipeId = 0, position = 0, foodId = e.foodId, name = e.name, amountText = e.netGrams?.takeIf { e.waste.uneaten > 0 }?.let { "${fmt(tenth(it))} g" } ?: e.amountText, grams = e.netGrams, kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat, nutrients = e.nutrition.json()) }
+    RecipeIngredient(recipeId = 0, position = 0, foodId = e.foodId, name = e.name, amountText = e.netGrams?.takeIf { e.waste.uneaten > 0 }?.let { "${fmt(tenth(it))} g" } ?: e.amountText, grams = e.netGrams, kcal = m.kcal, protein = m.protein, carbs = m.carbs, fat = m.fat, nutrients = e.nutrition.json(), guessed = e.guessed) }
+
+/** The foods of a saved meal as diary entries of their own, so each can still be changed or taken out. */
+fun mealFoods(r: Recipe, foods: List<FoodItem>, date: String, meal: Meal, now: Long): List<FoodLogEntry> {
+    val plate = if (r.ingredients.size > 1) java.util.UUID.randomUUID().toString() else null
+    return r.ingredients.map { i ->
+        val f = foods.firstOrNull { it.id == i.foodId }
+        FoodLogEntry(date = date, meal = meal, name = i.name, brand = f?.brand.orEmpty(), source = f?.source ?: if (i.guessed) FoodSource.PASTE else FoodSource.LOCAL, foodId = i.foodId, amount = i.grams?.takeIf { it > 0 } ?: 1.0, unit = if ((i.grams ?: 0.0) > 0) FoodUnit.GRAM else FoodUnit.SERVING,
+            amountText = i.amountText.ifBlank { "1 serving" }.let { if ((i.grams ?: 0.0) > 0) it else if (" × " in it) it else "1 × $it" }, grams = i.grams?.takeIf { it > 0 }, kcal = i.kcal, protein = i.protein, carbs = i.carbs, fat = i.fat, at = now, nutrients = i.nutrients, scan = plate, basis = r.saved.basis)
+    }
+}
 
 /** The same entries for another day or meal. */
 fun copyEntries(entries: List<FoodLogEntry>, date: String, meal: Meal?, now: Long): List<FoodLogEntry> {

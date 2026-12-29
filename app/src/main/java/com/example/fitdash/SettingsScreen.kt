@@ -8,11 +8,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -31,11 +33,27 @@ import kotlinx.coroutines.launch
 /** The main list, and what its rows open. */
 enum class SettingsPage(val title: String) {
     MAIN("Settings"),
+    // One page for each row of the main list, with what belongs together on it
+    HUB_GOALS("Goals & Body"), HUB_WORKOUTS("Workouts"), HUB_FOOD("Food"), HUB_LOOK("Appearance"), HUB_NOTES("Notifications"), HUB_AI("AI & Coach"), HUB_APP("Updates & Setup"), ABOUT("Credits & Support"),
     PROFILE("Profile"), GOALS("Calories & Macros"), WEIGHT("Target Weight"), BODY("Body Profile & DEXA"), STRENGTH("Strength Level"),
     ACTIVITY("Daily & Weekly Goals"), ACTIVE_DAY("Active Day"), SLEEP("Sleep & Bedtime"), WORKOUT("Workout Defaults"), PORTIONS("Portion References"),
     AI("AI Provider"), NO_KEY("Without an API Key"), FOODS("Food Databases"),
-    APPS("Apps & Devices"), HEALTH("Health Connect"), GOOGLE("Google Health"), RENPHO("Renpho Health"), SHORTCUTS("App Shortcuts"), WIDGETS("Home Screen Widgets"), BACKUP("Backup & Export"),
-    MEALS("Meals"), NUTRIENTS("Nutrient Goals"), DIET("Allergies & Diet"), REMINDERS("Reminders"), DASHBOARD("Dashboard Cards"), AUTOMATION("Quick Logging & Automation"), UNITS("Units")
+    APPS("Apps & Devices"), HEALTH("Health Connect"), GOOGLE("Google Health"), RENPHO("Renpho Health"), SHORTCUTS("App Shortcuts"), WIDGETS("Home Screen Widgets"), BACKUP("Backup & Sync"),
+    MEALS("Meals"), NUTRIENTS("Nutrient Goals"), DIET("Allergies & Diet"), REMINDERS("Reminders"), DASHBOARD("Dashboard Cards"), AUTOMATION("Quick Logging & Automation"), UNITS("Units"),
+    ALARM("Alarms & Sound"), TAGS("Main Lift or Done Tired"), MUSCLES("Exercise Muscles"), DELETED("Deleted Exercises");
+
+    /** The page this one is on, which is where back leads. */
+    val parent: SettingsPage get() = when (this) {
+        GOALS, WEIGHT, BODY, STRENGTH, ACTIVITY, ACTIVE_DAY -> HUB_GOALS
+        WORKOUT, TAGS, MUSCLES, DELETED -> HUB_WORKOUTS
+        MEALS, NUTRIENTS, DIET, PORTIONS, FOODS -> HUB_FOOD
+        ALARM -> SLEEP
+        DASHBOARD, WIDGETS, UNITS -> HUB_LOOK
+        REMINDERS, AUTOMATION -> HUB_NOTES
+        AI, NO_KEY -> HUB_AI
+        HEALTH, GOOGLE, RENPHO, SHORTCUTS -> APPS
+        else -> MAIN
+    }
 }
 
 /** Everything here saves as it is changed. `changed` tells the rest of the app to re-read the settings. `start` is the page to open on, and back leaves from there. */
@@ -51,9 +69,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
     var granted by remember { mutableStateOf<Set<String>?>(null) }
     LaunchedEffect(resumes) { granted = runCatching { Health.granted(context) }.getOrDefault(emptySet()) }
     val connect = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted = it; changed() }
-    // Health Connect can be opened from the list as well as from Apps & Devices, and back leads to where you were
-    var fromApps by rememberSaveable { mutableStateOf(false) }
-    fun up() { if (page == start) back() else { page = if (fromApps) SettingsPage.APPS else SettingsPage.MAIN; fromApps = false } }
+    fun up() { if (page == start) back() else page = page.parent }
     if (page != SettingsPage.MAIN) BackHandler { up() }
     var query by rememberSaveable { mutableStateOf("") }
     val secretsChanged = { secretEdits++; changed() }
@@ -61,14 +77,20 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
     if (page == SettingsPage.MAIN) Page({ TopBar("Settings", back, "Back to dashboard"); Entry(query, { query = it }, null, Modifier.fillMaxWidth().padding(bottom = 10.dp), placeholder = "Search settings") }, main = true) {
         Column(Modifier.weight(1f).pageScroll(scroll).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val found = findSettings(query)
-            if (query.isNotBlank()) { if (found.isEmpty()) Text("No setting found for \"${query.trim()}\".", color = Muted, fontSize = 15.sp) else Rows(*found.map { p -> @Composable { SettingRow(p.title) { page = p } } }.toTypedArray()) }
-            else MainSettings(sets, me, t, resumes, restored + secretEdits, granted, { connect.launch(it) }, { page = it }, changed, openImport, openSetup)
+            if (query.isNotBlank()) { if (found.isEmpty()) Text("No setting found for \"${query.trim()}\".", color = Muted, fontSize = 15.sp) else Rows(*found.map { p -> @Composable { SettingRow(p.title, detail = if (p.parent == SettingsPage.MAIN) null else p.parent.title) { page = p } } }.toTypedArray()) }
+            else MainSettings(t, resumes, restored + secretEdits, granted) { page = it }
         }
     } else key(page) {
         Page({ TopBar(page.title, { up() }) }) {
             Column(Modifier.weight(1f).pageScroll().padding(top = 4.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (page) {
                     SettingsPage.MAIN -> {}
+                    SettingsPage.HUB_GOALS, SettingsPage.HUB_WORKOUTS, SettingsPage.HUB_FOOD, SettingsPage.HUB_LOOK, SettingsPage.HUB_NOTES, SettingsPage.HUB_AI, SettingsPage.HUB_APP, SettingsPage.ABOUT ->
+                        HubPage(page, dao, sets, me, t, resumes, restored + secretEdits, granted, { connect.launch(it) }, { page = it }, changed, openSetup)
+                    SettingsPage.ALARM -> AlarmSettings(resumes, changed)
+                    SettingsPage.TAGS -> Group { TagSettings(dao, sets) }
+                    SettingsPage.MUSCLES -> Group { MuscleSettings(dao, sets) }
+                    SettingsPage.DELETED -> DeletedExercises(dao)
                     SettingsPage.PROFILE -> Group { ProfileSettings(restored, changed) }
                     SettingsPage.GOALS -> {
                         Group {
@@ -94,7 +116,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                         TwoSettings("sleep", "Sleep goal (hours)", "8", changed, null, "", "")
                     }
                     SettingsPage.ACTIVE_DAY -> Group { ActiveDaySettings(t, changed) }
-                    SettingsPage.SLEEP -> Group { BedtimeSettings(t, changed) }
+                    SettingsPage.SLEEP -> { Group { BedtimeSettings(t, changed) }; WakeCard(t, resumes, changed) { page = SettingsPage.ALARM } }
                     SettingsPage.WORKOUT -> { Group {
                         TwoSettings("inc", "Weight step (lbs)", "5", changed, "rest", "Rest timer (sec)", "90")
                         EffortSettings()
@@ -120,8 +142,8 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                         }
                     }
                     SettingsPage.NO_KEY -> { NoKeyCard("1. Copy", "Coach: open AI Coach on the dashboard and tap Copy prompt.\nMeals: in the Food Diary, tap Paste AI Log, then Copy Prompt."); NoKeyCard("2. Ask", "Paste it into any AI app, such as Gemini or ChatGPT. For a meal, add the photo."); NoKeyCard("3. Paste", "Copy the whole answer and paste it into Paste AI Log. FitDash reads the numbers out of it, and you check them before anything is saved.") }
-                    SettingsPage.FOODS -> Group { FoodSourceSettings(remember(secretEdits) { AiSetup.first(context) != null }, secretsChanged) }
-                    SettingsPage.APPS -> AppsAndDevices(granted, resumes, changed) { fromApps = true; page = it }
+                    SettingsPage.FOODS -> { Group { FoodSourceSettings(remember(secretEdits) { AiSetup.first(context) != null }, secretsChanged) }; FoodSharingCard() }
+                    SettingsPage.APPS -> { AppsAndDevices(granted, resumes, changed) { page = it }; AppLinks(granted, changed) { page = it } }
                     SettingsPage.GOOGLE -> GoogleHealthPage(resumes, changed)
                     SettingsPage.RENPHO -> RenphoPage(granted, resumes) { connect.launch(it) }
                     SettingsPage.HEALTH -> Group { Connections(granted, { connect.launch(it) }, changed, back) }
@@ -134,119 +156,146 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                     SettingsPage.DASHBOARD -> DashboardSettings(changed)
                     SettingsPage.AUTOMATION -> AutomationSettings()
                     SettingsPage.UNITS -> UnitSettings()
-                    SettingsPage.BACKUP -> Group { BackupSettings(dao, sets) { restored++; changed() } }
+                    SettingsPage.BACKUP -> BackupSettings(dao, sets, resumes, openImport) { restored++; changed() }
                 }
             }
         }
     }
 }
 
-/** The list itself: six groups of rows, each with what it's set to. `edits` goes up when keys or a backup changed something the rows show. */
+/** The list itself: a few groups, with one row for each part of the app. What a row leads to has everything about it on one page. `edits` goes up when keys or a backup changed something the rows show. */
 @Composable
-private fun MainSettings(sets: List<SetEntry>, me: Me, t: Targets, resumes: Int, edits: Int, granted: Set<String>?, ask: (Set<String>) -> Unit, open: (SettingsPage) -> Unit, changed: () -> Unit, openImport: () -> Unit, openSetup: () -> Unit) {
+private fun MainSettings(t: Targets, resumes: Int, edits: Int, granted: Set<String>?, open: (SettingsPage) -> Unit) {
+    val context = LocalContext.current
+    val name = remember(edits, resumes) { displayName(context) }
+    @Composable fun Hub(page: SettingsPage, icon: Ico, tint: Color, value: String? = null, color: Color = Muted) = SettingRow(page.title, value, color = color, icon = { IconTile(icon, tint) }) { open(page) }
+    Rows({ SettingRow(name.ifEmpty { "Add your name" }, detail = "Display name and photo", icon = { Avatar(name, 52.dp) }) { open(SettingsPage.PROFILE) } })
+    Spacer(Modifier.height(6.dp))
+    val alarm = rememberNextAlarm()
+    Rows({ Hub(SettingsPage.HUB_GOALS, Ico.Trend, Gold, "%,d kcal".format(t.kcal)) }, { Hub(SettingsPage.HUB_WORKOUTS, Ico.Dumbbell, Pink, "${t.restSec} s rest") }, { Hub(SettingsPage.HUB_FOOD, Ico.Fork, Green) },
+        { Hub(SettingsPage.SLEEP, Ico.Clock, Violet, alarm?.let { "Alarm ${clock(it.first.minute)}" } ?: t.bedTarget?.let { "Bed ${clock(it)}" }) })
+    Spacer(Modifier.height(6.dp))
+    val ai = remember(edits, resumes) { AiSetup.active(context) }
+    val live = prefs(context).getBoolean("live", false)
+    Rows({ Hub(SettingsPage.HUB_AI, Ico.Spark, Violet, ai?.short ?: "Copy & Paste") },
+        { Hub(SettingsPage.APPS, Ico.Link, Teal, if (granted == null) null else if (granted.isEmpty()) "Not connected" else if (!live) "Sample data" else "Connected", if (!granted.isNullOrEmpty() && live) Green else Muted) },
+        { Hub(SettingsPage.BACKUP, Ico.Refresh, Blue, remember(edits, resumes) { DriveSync.short(context) }) })
+    Spacer(Modifier.height(6.dp))
+    val notes = remember(resumes) { RestNotes.allowed(context) }
+    Rows({ Hub(SettingsPage.HUB_LOOK, Ico.Eye, Accent) }, { Hub(SettingsPage.HUB_NOTES, Ico.Alert, Orange, if (notes) null else "Off", Orange) })
+    Spacer(Modifier.height(6.dp))
+    Rows({ Hub(SettingsPage.HUB_APP, Ico.Launch, Muted, if (AppUpdater.state.release != null) "Update ready" else AppUpdater.installed, if (AppUpdater.state.release != null) Green else Muted) }, { Hub(SettingsPage.ABOUT, Ico.Heart, Pink) })
+}
+
+/** A small colored square with a white sign in it, so a row is found by its color. */
+@Composable
+private fun IconTile(icon: Ico, tint: Color) = fillOf(tint).let { ground -> Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(ground), contentAlignment = Alignment.Center) { Icon24(icon, null, textOn(ground), 18.dp, pen = 2.2f) } }
+
+/** What a row of the main list leads to. */
+@Composable
+private fun HubPage(hub: SettingsPage, dao: SetDao, sets: List<SetEntry>, me: Me, t: Targets, resumes: Int, edits: Int, granted: Set<String>?, ask: (Set<String>) -> Unit, open: (SettingsPage) -> Unit, changed: () -> Unit, openSetup: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val p = prefs(context)
-    val name = remember(edits, resumes) { displayName(context) }
-
-    GroupTitle("Profile & Goals")
-    Rows(
-        { SettingRow(name.ifEmpty { "Add your name" }, detail = "Display name and photo", icon = { Avatar(name, 44.dp) }) { open(SettingsPage.PROFILE) } },
-        { SettingRow("Calories & Macros", "%,d kcal".format(t.kcal)) { open(SettingsPage.GOALS) } },
-        { SettingRow("Target Weight", t.goalWeight?.let { "${fmt(it)} lbs" } ?: "Not set") { open(SettingsPage.WEIGHT) } },
-        { SettingRow("Body Profile & DEXA", listOfNotNull(me.profile.height?.let { "${(it / 12).toInt()}'${fmt(Math.round((it % 12) * 10) / 10.0)}\"" }, me.profile.sex).joinToString(", ").ifEmpty { "Not set" }) { open(SettingsPage.BODY) } },
-        { val s = remember(sets, t, me) { strength(sets, t.bw, saved = me.mapping, female = me.female) }; SettingRow("Strength Level", if (s.ranked) "${s.level} of $topTier" else "Not yet") { open(SettingsPage.STRENGTH) } },
-        {
-            val store = remember { lookStore(context) }
-            val mode by store.macroMode.collectAsState(MacroMode.GOAL)
-            var picking by remember { mutableStateOf(false) }
-            Box {
-                SettingRow("Macro Display", mode.label) { picking = true }
-                Box(Modifier.align(Alignment.BottomEnd)) { Menu(picking, { picking = false }) { MacroMode.entries.forEach { m -> MenuItem(m.label, m == mode) { picking = false; scope.launch { store.setMacroMode(m) } } } } }
-            }
+    when (hub) {
+        SettingsPage.HUB_GOALS -> {
+            GroupTitle("Food")
+            Rows({ SettingRow("Calories & Macros", "%,d kcal".format(t.kcal)) { open(SettingsPage.GOALS) } }, {
+                val store = remember { lookStore(context) }
+                val mode by store.macroMode.collectAsState(MacroMode.GOAL)
+                var picking by remember { mutableStateOf(false) }
+                Box {
+                    SettingRow("Macro Display", mode.label) { picking = true }
+                    Box(Modifier.align(Alignment.BottomEnd)) { Menu(picking, { picking = false }) { MacroMode.entries.forEach { m -> MenuItem(m.label, m == mode) { picking = false; scope.launch { store.setMacroMode(m) } } } } }
+                }
+            })
+            GroupTitle("Body")
+            Rows({ SettingRow("Target Weight", t.goalWeight?.let { "${fmt(it)} lbs" } ?: "Not set") { open(SettingsPage.WEIGHT) } },
+                { SettingRow("Body Profile & DEXA", listOfNotNull(me.profile.height?.let { "${(it / 12).toInt()}'${fmt(Math.round((it % 12) * 10) / 10.0)}\"" }, me.profile.sex).joinToString(", ").ifEmpty { "Not set" }) { open(SettingsPage.BODY) } },
+                { val s = remember(sets, t, me) { strength(sets, t.bw, saved = me.mapping, female = me.female) }; SettingRow("Strength Level", if (s.ranked) "${s.level} of $topTier" else "Not yet") { open(SettingsPage.STRENGTH) } })
+            GroupTitle("Every Day")
+            Rows({ SettingRow("Daily & Weekly Goals", "%,d steps, ${t.gym} workouts".format(t.steps)) { open(SettingsPage.ACTIVITY) } }, { SettingRow("Active Day", "${clock(t.activeDay.from)} to ${clock(t.activeDay.to)}") { open(SettingsPage.ACTIVE_DAY) } },
+                { SettingSwitch("Smart Pace Warnings", "No alarm once the day is nearly over", t.smartPace) { p.edit().putBoolean("smart_pace", it).apply(); changed() } })
         }
-    )
-
-    GroupTitle("Appearance")
-    Rows({ Box(Modifier.padding(16.dp)) { AppearancePicker() } }, { SettingRow("Dashboard Cards", "${dashCards(context).size} shown", detail = "Order, hiding and presets") { open(SettingsPage.DASHBOARD) } }, { SettingRow("Home Screen Widgets") { open(SettingsPage.WIDGETS) } })
-
-    GroupTitle("Food")
-    Rows({ SettingRow("Meals", detail = "Names, order and your own") { open(SettingsPage.MEALS) } }, { SettingRow("Nutrient Goals", detail = "Fiber, sodium, vitamins and more") { open(SettingsPage.NUTRIENTS) } },
-        { SettingRow("Allergies & Diet", diet(context).let { d -> if (d.empty) "None" else "${d.avoid.size + d.own.size} set" }, detail = "Warnings when a food may not fit") { open(SettingsPage.DIET) } })
-
-    GroupTitle("Tracking & Pacing")
-    Rows(
-        { SettingRow("Daily & Weekly Goals", "%,d steps, ${t.gym} workouts".format(t.steps)) { open(SettingsPage.ACTIVITY) } },
-        { SettingRow("Active Day", "${clock(t.activeDay.from)} to ${clock(t.activeDay.to)}") { open(SettingsPage.ACTIVE_DAY) } },
-        { SettingSwitch("Smart Pace Warnings", "No alarm once the day is nearly over", t.smartPace) { p.edit().putBoolean("smart_pace", it).apply(); changed() } },
-        { SettingRow("Sleep & Bedtime", t.bedTarget?.let { clock(it) } ?: "${hm(t.sleepMin)} goal") { open(SettingsPage.SLEEP) } },
-        { SettingRow("Workout Defaults", "${fmt(t.increment)} lbs, ${t.restSec} s rest") { open(SettingsPage.WORKOUT) } },
-        {
+        SettingsPage.HUB_WORKOUTS -> {
+            val kept by remember { dao.exercises() }.collectAsState(emptyList())
+            val gone = kept.count { it.hidden }
+            Rows({ SettingRow("Workout Defaults", "${fmt(t.increment)} lbs, ${t.restSec} s rest", detail = "Weight step, rest timer, effort and screen") { open(SettingsPage.WORKOUT) } })
+            GroupTitle("Exercises")
+            Rows({ SettingRow("Main Lift or Done Tired", detail = "What the tags mean, and clearing them") { open(SettingsPage.TAGS) } }, { SettingRow("Exercise Muscles", detail = "What each exercise counts for on the muscle map") { open(SettingsPage.MUSCLES) } },
+                { SettingRow("Deleted Exercises", if (gone == 0) "None" else "$gone") { open(SettingsPage.DELETED) } })
+            GroupTitle("Cardio")
+            var cardio by remember(edits) { mutableStateOf(p.getBoolean("cardio", false)) }
+            Rows({ SettingSwitch("Show Cardio Tracking", "Activities from your Fitbit or watch", cardio) { on ->
+                cardio = on
+                p.edit().putBoolean("cardio", on).apply()
+                changed()
+                // Asks right away, so turning it on is all there is to do
+                if (on && p.getBoolean("live", false) && Health.available(context) && (Health.missing(context, granted.orEmpty()).isNotEmpty() || !granted.orEmpty().containsAll(HealthExtras.activityPermissions))) ask(Health.permissions(context) + HealthExtras.activityPermissions)
+            } })
+        }
+        SettingsPage.HUB_FOOD -> {
+            Rows({ SettingRow("Meals", detail = "Names, order and your own") { open(SettingsPage.MEALS) } }, { SettingRow("Nutrient Goals", detail = "Fiber, sodium, vitamins and more") { open(SettingsPage.NUTRIENTS) } },
+                { SettingRow("Allergies & Diet", diet(context).let { d -> if (d.empty) "None" else "${d.avoid.size + d.own.size} set" }, detail = "Warnings when a food may not fit") { open(SettingsPage.DIET) } })
+            GroupTitle("Where Foods Come From")
+            Rows({ SettingRow("Food Databases", detail = "Open Food Facts, USDA and FatSecret") { open(SettingsPage.FOODS) } }, { SettingRow("Portion References", detail = "Your hand and objects, for meal photos") { open(SettingsPage.PORTIONS) } }, {
+                var keeping by remember(edits) { mutableStateOf(keepsPhotos(context)) }
+                SettingSwitch("Keep Meal Photos", "On this phone only, deleted after $PHOTO_DAYS days", keeping) { keeping = it; savePhotoChoice(context, it) }
+            })
+        }
+        SettingsPage.HUB_LOOK -> {
+            Rows({ Box(Modifier.padding(16.dp)) { AppearancePicker() } })
+            Rows({ SettingRow("Dashboard Cards", "${dashCards(context).size} shown", detail = "Order, hiding and presets") { open(SettingsPage.DASHBOARD) } }, { SettingRow("Home Screen Widgets") { open(SettingsPage.WIDGETS) } }, { SettingRow("Units", detail = "Water, distance, tape and glucose") { open(SettingsPage.UNITS) } })
+        }
+        SettingsPage.HUB_NOTES -> {
             var allowed by remember(resumes) { mutableStateOf(RestNotes.allowed(context)) }
-            val ask = rememberNotificationRequest { allowed = it }
-            SettingRow("Notifications", if (allowed) "On" else "Off", detail = "Rest timer, reminders and AI results", color = if (allowed) Muted else Orange) { if (allowed) openNotificationSettings(context) else ask() }
-        },
-        {
-            var keeping by remember(edits) { mutableStateOf(keepsPhotos(context)) }
-            SettingSwitch("Keep Meal Photos", "On this phone only, deleted after $PHOTO_DAYS days", keeping) { keeping = it; savePhotoChoice(context, it) }
-        },
-        { SettingRow("Reminders", "${Reminder.entries.count { Reminders.on(context, it) }} on", detail = "Water, meals, workouts, medication and more") { open(SettingsPage.REMINDERS) } },
-        { SettingRow("Quick Logging & Automation", detail = "NFC tags, Quick Settings, Tasker") { open(SettingsPage.AUTOMATION) } },
-        { SettingRow("Units", detail = "Water, distance, tape and glucose") { open(SettingsPage.UNITS) } },
-        { SettingRow("Portion References", "Hand and objects") { open(SettingsPage.PORTIONS) } }
-    )
+            val request = rememberNotificationRequest { allowed = it }
+            Rows({ SettingRow("Notifications", if (allowed) "On" else "Off", detail = "Rest timer, alarms, reminders and AI results", color = if (allowed) Muted else Orange) { if (allowed) openNotificationSettings(context) else request() } },
+                { SettingRow("Reminders", "${Reminder.entries.count { Reminders.on(context, it) }} on", detail = "Water, meals, workouts, medication and more") { open(SettingsPage.REMINDERS) } },
+                { SettingRow("Quick Logging & Automation", detail = "NFC tags, Quick Settings, Tasker") { open(SettingsPage.AUTOMATION) } })
+        }
+        SettingsPage.HUB_AI -> {
+            val ai = remember(edits, resumes) { AiSetup.active(context) }
+            Rows({ SettingRow("AI Provider", ai?.short ?: "Copy & Paste", detail = "For the coach, meals, recipes and food estimates") { open(SettingsPage.AI) } }, { SettingRow("Without an API Key", detail = "Copy a prompt, paste the answer") { open(SettingsPage.NO_KEY) } })
+        }
+        SettingsPage.HUB_APP -> {
+            val s = AppUpdater.state
+            Rows(
+                { SettingRow(if (s.release != null) "Install Update" else "Check for Updates", s.release?.version ?: if (s is UpdateState.Checking) "Checking…" else null, detail = updateLine(s), detailColor = if (s is UpdateState.Failed) Orange else Muted) {
+                    if (s.release != null) AppUpdater.show() else if (s !is UpdateState.Checking) AppUpdater.check(context, asked = true)
+                } },
+                { var auto by remember { mutableStateOf(AppUpdater.onStartup(context)) }; SettingSwitch("Check on Startup", "When you open FitDash, at most once an hour", auto) { auto = it; AppUpdater.setOnStartup(context, it) } },
+                { SettingRow("Version", "${AppUpdater.installed} (${BuildConfig.VERSION_CODE})") })
+            Rows({ SettingRow("Re-run Setup Guide", detail = "Nothing you've logged is lost", onClick = openSetup) })
+        }
+        else -> {
+            var thanks by remember { mutableStateOf(false) }
+            Rows({ SettingRow("Built by $MAKER") }, { SettingRow("Open Source & Inspirations") { thanks = true } }, { SettingRow("Support on Ko-fi", detail = KO_FI.removePrefix("https://")) { openLink(context, KO_FI) } })
+            if (thanks) Panel("Open Source & Inspirations", { thanks = false }) { THANKS.forEach { (what, who) -> Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { CardHead(what); Text(who, color = Muted, fontSize = 14.sp, lineHeight = 20.sp) } } }
+        }
+    }
+}
 
-    GroupTitle("AI & Coach")
-    val ai = remember(edits, resumes) { AiSetup.active(context) }
-    Rows(
-        { SettingRow("AI Provider", ai?.short ?: "Copy & Paste", detail = "For the coach, meals and food estimates") { open(SettingsPage.AI) } },
-        { SettingRow("Without an API Key", detail = "Copy a prompt, paste the answer") { open(SettingsPage.NO_KEY) } },
-        { SettingRow("Food Databases", detail = "Open Food Facts, USDA and FatSecret") { open(SettingsPage.FOODS) } }
-    )
-
-    GroupTitle("Connections & Sync")
-    val available = Health.available(context)
-    val live = p.getBoolean("live", false)
-    var cardio by remember(edits) { mutableStateOf(p.getBoolean("cardio", false)) }
-    val missing = remember(granted, cardio) { granted?.let { Health.missing(context, it) } }
+/** Under Apps & Devices: what's wrong when nothing arrives, and which app a card opens. */
+@Composable
+private fun AppLinks(granted: Set<String>?, changed: () -> Unit, open: (SettingsPage) -> Unit) {
+    val context = LocalContext.current
     var diagnosing by remember { mutableStateOf(false) }
-    Rows(
-        { SettingRow("Apps & Devices", detail = "Health Connect, Google Health, Renpho Health") { open(SettingsPage.APPS) } },
-        { SettingRow("Health Connect", when { !available -> "Unavailable"; missing == null -> "Checking…"; granted.isNullOrEmpty() -> "Not connected"; !live -> "Sample data"; missing.isEmpty() -> "Connected"; else -> "Partly connected" },
-            color = if (available && live && missing?.isEmpty() == true) Green else if (missing == null) Muted else Orange) { open(SettingsPage.HEALTH) } },
-        { SettingSwitch("Show Cardio Tracking", "Activities from your Fitbit or watch", cardio) { on ->
-            cardio = on
-            p.edit().putBoolean("cardio", on).apply()
-            changed()
-            // Asks right away, so turning it on is all there is to do
-            if (on && live && available && (Health.missing(context, granted.orEmpty()).isNotEmpty() || !granted.orEmpty().containsAll(HealthExtras.activityPermissions))) ask(Health.permissions(context) + HealthExtras.activityPermissions)
-        } },
-        if (live && available) ({ SettingRow("Sync Diagnostics") { diagnosing = true } }) else null,
-        { SettingRow("App Shortcuts", "Health Connect") { open(SettingsPage.SHORTCUTS) } }
-    )
+    Rows({ SettingRow("App Shortcuts", detail = "Which app a card on the dashboard opens") { open(SettingsPage.SHORTCUTS) } }, if (granted != null && prefs(context).getBoolean("live", false) && Health.available(context)) ({ SettingRow("Sync Diagnostics", detail = "What arrived, and what didn't") { diagnosing = true } }) else null)
     if (diagnosing) DiagnosticsPanel { diagnosing = false; changed() }
+}
 
-    GroupTitle("App & Updates")
-    val s = AppUpdater.state
-    Rows(
-        { SettingRow(if (s.release != null) "Install Update" else "Check for Updates", s.release?.version ?: if (s is UpdateState.Checking) "Checking…" else null, detail = updateLine(s), detailColor = if (s is UpdateState.Failed) Orange else Muted) {
-            if (s.release != null) AppUpdater.show() else if (s !is UpdateState.Checking) AppUpdater.check(context, asked = true)
-        } },
-        { var auto by remember { mutableStateOf(AppUpdater.onStartup(context)) }; SettingSwitch("Check on Startup", "When you open FitDash, at most once an hour", auto) { auto = it; AppUpdater.setOnStartup(context, it) } },
-        { SettingRow("Version", "${AppUpdater.installed} (${BuildConfig.VERSION_CODE})") },
-        { SettingRow("Re-run Setup Guide", onClick = openSetup) },
-        { SettingRow("Import Data", "Health Connect or a file", onClick = openImport) },
-        { SettingRow("Backup & Export") { open(SettingsPage.BACKUP) } }
-    )
-
-    GroupTitle("Credits & Support")
-    var thanks by remember { mutableStateOf(false) }
-    Rows(
-        { SettingRow("Built by $MAKER") },
-        { SettingRow("Open Source & Inspirations") { thanks = true } },
-        { SettingRow("Support on Ko-fi", detail = KO_FI.removePrefix("https://")) { openLink(context, KO_FI) } }
-    )
-    if (thanks) Panel("Open Source & Inspirations", { thanks = false }) { THANKS.forEach { (what, who) -> Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { CardHead(what); Text(who, color = Muted, fontSize = 14.sp, lineHeight = 20.sp) } } }
+/** Exercises you took out of the library, to bring back. Their sets are only here if you kept them. */
+@Composable
+private fun DeletedExercises(dao: SetDao) {
+    val all by remember { dao.exercises() }.collectAsState(null)
+    val gone = all?.filter { it.hidden }?.sortedBy { it.name.lowercase() } ?: return
+    if (gone.isEmpty()) { Empty(Ico.Dumbbell, "Nothing was deleted", "An exercise you delete from the library or a workout can be brought back here."); return }
+    Rows(*gone.map { e -> @Composable { Row(Modifier.heightIn(min = 54.dp).padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Text(e.name, color = Ink, fontSize = 16.sp); Text(e.category, color = Muted, fontSize = 13.sp) }
+        Text("Bring Back", Modifier.clip(SmallShape).clickable(role = Role.Button) { keep { dao.saveExercise(e.copy(hidden = false)) } }.padding(horizontal = 12.dp, vertical = 12.dp), color = Accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+    } } }.toTypedArray())
+    Caption("Brings it back to the library. Routines it was taken out of stay as they are.")
 }
 
 // ---- What the list is made of ----
@@ -271,7 +320,7 @@ fun SettingRow(title: String, value: String? = null, detail: String? = null, col
     }
 
 @Composable
-private fun SettingSwitch(title: String, detail: String, on: Boolean, change: (Boolean) -> Unit) = Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { ToggleRow(title, detail, on, change = change) }
+fun SettingSwitch(title: String, detail: String, on: Boolean, change: (Boolean) -> Unit) = Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { ToggleRow(title, detail, on, change = change) }
 
 /** A row that opens a longer explanation, so the page itself stays short. */
 @Composable
@@ -341,27 +390,33 @@ private fun StrengthSettings(dao: SetDao, sets: List<SetEntry>, me: Me, t: Targe
 }
 
 @Composable
-private fun BackupSettings(dao: SetDao, sets: List<SetEntry>, restored: () -> Unit) {
+private fun BackupSettings(dao: SetDao, sets: List<SetEntry>, resumes: Int, openImport: () -> Unit, restored: () -> Unit) {
     val context = LocalContext.current
     var confirming by remember { mutableStateOf(false) }
     val importCsv = rememberCsvImport(dao)
     val exportCsv = rememberCsvExport(sets)
     val backup = rememberSaveFile("application/json", "FitDash_Backup.json", "Backup saved") { writeBackup(context) }
     val restore = rememberOpen { text -> restoreBackup(context, text).also { restored() } }
-    Text("Full backup", color = Ink, fontSize = 16.sp)
-    Text("Everything you've logged and set up. Your API keys and photos aren't included.", color = Muted, fontSize = 13.sp)
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        MainButton("Back up", Modifier.weight(1f), onClick = backup)
-        QuietButton("Restore", Modifier.weight(1f)) { confirming = true }
+    GroupTitle("Google Drive")
+    DriveCard(resumes, restored)
+    GroupTitle("On This Phone")
+    Group {
+        Text("Everything you've logged and set up, in one file. Your API keys, sign-ins and photos aren't in it.", color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MainButton("Back Up", Modifier.weight(1f), onClick = backup)
+            QuietButton("Restore", Modifier.weight(1f)) { confirming = true }
+        }
     }
-    Rule()
-    Text("FitNotes CSV", color = Ink, fontSize = 16.sp)
-    Text("Finished sets only. Importing skips sets you already have.", color = Muted, fontSize = 13.sp)
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        QuietButton("Import", Modifier.weight(1f), onClick = importCsv)
-        QuietButton("Export", Modifier.weight(1f), onClick = exportCsv)
+    GroupTitle("Workouts as a Spreadsheet")
+    Group {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            QuietButton("Import CSV", Modifier.weight(1f), onClick = importCsv)
+            QuietButton("Export CSV", Modifier.weight(1f), onClick = exportCsv)
+        }
+        Text("Finished sets only, and importing skips the ones you already have. Files from FitNotes work, and FitNotes can read these.", color = Muted, fontSize = 13.sp)
     }
-    if (confirming) ConfirmPanel("Restore a backup?", "This replaces every workout, routine, food, recipe, weigh-in, scan and setting in the app with what's in the file.", "Choose file",
+    Rows({ SettingRow("Import From Another App", detail = "Meals and workouts through Health Connect, or a file", onClick = openImport) })
+    if (confirming) ConfirmPanel("Restore a backup?", "This replaces every workout, routine, food, recipe, weigh-in, scan and setting in the app with what's in the file.", "Choose File",
         { confirming = false }, restore)
 }
 

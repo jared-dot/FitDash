@@ -129,8 +129,9 @@ object Reminders {
 class RemindReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
-        if (intent.action != Reminders.FIRE) { Reminders.schedule(app); return }
         val pending = goAsync()
+        // The phone or the app started again, or the clock was changed: everything that waits for a time is set once more
+        if (intent.action != Reminders.FIRE) { Reminders.schedule(app); HealthSync.scope.launch { try { attempt { Wake.restore(app) } } finally { pending.finish() } }; return }
         HealthSync.scope.launch { try { attempt { Reminders.fire(app) } } finally { pending.finish() } }
     }
 }

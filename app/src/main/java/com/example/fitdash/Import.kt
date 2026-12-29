@@ -184,7 +184,7 @@ private fun planWorkouts(lines: List<DatedRow>, kilograms: Boolean, have: Existi
             val category = l.at(Field.CATEGORY).let { c -> categories.firstOrNull { it.equals(c, ignoreCase = true) } ?: categoryOf("", name).let { if (it == "Other") "" else it } }
             val role = SessionRole.entries.firstOrNull { it.label.equals(l.at(Field.ROLE), ignoreCase = true) }
             repeat((l.number(Field.SETS)?.toInt() ?: 1).coerceIn(1, 50)) { sets += SetEntry(date = l.date.toString(), exercise = name, category = category, weight = weight, reps = reps, notes = l.at(Field.NOTE).take(500),
-                sessionRole = role ?: SessionRole.PRIMARY, roleFrom = if (role == null) RoleFrom.AUTO else RoleFrom.IMPORT) }
+                sessionRole = role ?: SessionRole.NONE, roleFrom = if (role == null) RoleFrom.AUTO else RoleFrom.IMPORT) }
         } else if (minutes >= 1) activities += PastActivity(date = l.date.toString(), name = name, start = l.time?.let { LocalDateTime.of(l.date, it).atZone(zone).toInstant().toEpochMilli() }, minutes = minutes.roundToInt(),
             kcal = l.number(Field.BURNED)?.takeIf { it > 0 }, notes = l.at(Field.NOTE).take(500), app = "Imported")
         else skips.add("without reps or minutes")

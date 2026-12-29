@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -93,10 +94,10 @@ fun WeekBar(at: Int, ahead: Boolean = false, change: (Int) -> Unit) =
 
 /** A search field in the same shape and material as the bars next to it. */
 @Composable
-fun SearchBar(query: String, hint: String, modifier: Modifier = Modifier, change: (String) -> Unit) = Row(modifier.fillMaxWidth().barRow().heightIn(min = 48.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+fun SearchBar(query: String, hint: String, modifier: Modifier = Modifier, go: (() -> Unit)? = null, change: (String) -> Unit) = Row(modifier.fillMaxWidth().barRow().heightIn(min = 48.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
     Icon24(Ico.Search, null, Muted, 19.dp)
     BasicTextField(query, change, Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 12.dp).semantics { contentDescription = hint }, singleLine = true, textStyle = LocalTextStyle.current.copy(color = Ink, fontSize = 16.sp), cursorBrush = SolidColor(Accent),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), decorationBox = { field -> Box(contentAlignment = Alignment.CenterStart) { if (query.isEmpty()) Text(hint, color = Muted, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); field() } })
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { if (go != null) go() else defaultKeyboardAction(ImeAction.Search) }), decorationBox = { field -> Box(contentAlignment = Alignment.CenterStart) { if (query.isEmpty()) Text(hint, color = Muted, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); field() } })
     if (query.isNotEmpty()) IconBtn(Ico.Close, "Clear the search", Muted) { change("") }
 }
 

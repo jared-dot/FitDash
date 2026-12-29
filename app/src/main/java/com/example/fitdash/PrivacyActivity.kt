@@ -18,6 +18,10 @@ class PrivacyActivity : Activity() {
                 "Barcodes and Nutrition Facts labels are read on this phone by Google's ML Kit. The camera picture is never saved or sent, though ML Kit may tell Google how well it runs.\n\n" +
                 "Searching for a food sends what you type, or a barcode, to the food databases that are on in Settings: Open Food Facts, USDA, and FatSecret if you added a key. A barcode none of them has nutrition for is looked up by name at UPCitemdb, unless you turn that off there. Your food diary itself isn't sent to them.\n\n" +
                 "If Check on Startup is on, opening FitDash asks GitHub for the newest version, at most once an hour. Nothing about you is sent with it. What you enter in the setup guide stays on this phone.\n\n" +
+                "Google Drive backup is off until you sign in with Google. Then a compressed copy of what's in a FitDash backup goes into a hidden folder of your own Google Drive, which only FitDash can open. It holds your workouts, food, weigh-ins and settings, and never your API keys, sign-ins or photos. There is no FitDash server. Sign Out ends it, and Delete the Backup removes the files.\n\n" +
+                "Sharing a food with Open Food Facts takes your own account there and your confirmation each time. Its barcode, name, brand, ingredients and numbers become public under your user name. The user name and password are encrypted on this phone and only sent to Open Food Facts.\n\n" +
+                "Find on the Web opens recipe pages as a browser does, so DuckDuckGo and the sites you open see your visit. A page is read on this phone. Only if that doesn't work, and an AI is set up, its text goes to that AI. Recipe pictures go there only when you tap Read With AI.\n\n" +
+                "A wake-up alarm works on this phone alone. Shaking the phone and scanning a barcode are only used to turn it off.\n\n" +
                 "Nothing else leaves this phone."
             textSize = 18f
             fitsSystemWindows = true

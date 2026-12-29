@@ -4,7 +4,7 @@ FitDash works without any of this. Keys are encrypted on your phone, and they're
 
 ## AI, for the coach and meal photos
 
-Settings, **AI Provider**. One setup is used for everything.
+Settings, AI & Coach, **AI Provider**. One setup is used for everything.
 
 | Provider | Where to get a key | Costs |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ No key? Every AI feature can also copy its prompt for an AI app you already use,
 
 ## Food databases
 
-Settings, **Food Databases**.
+Settings, Food, **Food Databases**.
 
 - **Open Food Facts**: nothing to do.
 - **USDA**: works right away with a shared key, for about 30 searches an hour. Your own is free by email from [fdc.nal.usda.gov](https://fdc.nal.usda.gov/api-key-signup).

@@ -96,6 +96,12 @@ def lit(name):
     return any(x[0] == name and x[6] for x in nodes())
 
 
+def chip(name):
+    """The same for a chip, which is selected as a whole, with its words inside."""
+    seen = nodes()
+    return any(x[0] == name and any(y[6] and y[5][0] <= x[2] <= y[5][2] and y[5][1] <= x[3] <= y[5][3] for y in seen) for x in seen)
+
+
 def open_tab(name):
     """Opens a part of a tab from the row at the very top. The same word can be on a card further down."""
     hits = sorted((x for x in nodes() if x[0] == name), key=lambda x: x[3])
@@ -314,11 +320,29 @@ def fresh():
     time.sleep(3)
 
 
+# Which row of the main list has what
+HUBS = {'Goals & Body': ('Calories & Macros', 'Target Weight', 'Body Profile & DEXA', 'Strength Level', 'Daily & Weekly Goals', 'Active Day'), 'Workouts': ('Workout Defaults', 'Main Lift or Done Tired', 'Exercise Muscles', 'Deleted Exercises'),
+        'Food': ('Meals', 'Nutrient Goals', 'Allergies & Diet', 'Food Databases', 'Portion References'), 'Appearance': ('Dashboard Cards', 'Home Screen Widgets', 'Units'),
+        'Notifications': ('Reminders', 'Quick Logging & Automation'), 'AI & Coach': ('AI Provider', 'Without an API Key'), 'Updates & Setup': ('Check for Updates', 'Install Update', 'Re-run Setup Guide', 'Check on Startup'), 'Credits & Support': ('Support on Ko-fi',),
+        'Apps & Devices': ('Health Connect', 'Google Health', 'Renpho Health'), 'Sleep & Bedtime': ('Alarms & Sound',)}
+
+
 def settings_page(row):
-    """Opens Settings from the dashboard, and then the page behind one of its rows."""
+    """Opens Settings from the dashboard, and then the page behind one of its rows, through the row it's under."""
     tap('Settings')
+    hub = next((h for h, rows in HUBS.items() if row in rows), None)
+    if hub:
+        tap(hub)
+        time.sleep(0.8)
     tap(row)
     time.sleep(0.8)
+
+
+def ground():
+    """How bright the page is behind its cards, from 0 to 255, taken in the narrow margin at its left edge."""
+    img = Image.open(io.BytesIO(subprocess.run(['adb', 'exec-out', 'screencap', '-p'], capture_output=True).stdout)).convert('L')
+    strip = sorted(img.getpixel((6, y)) for y in range(img.height // 5, img.height * 3 // 4, 20))
+    return strip[len(strip) // 2]
 
 
 def skip_setup():

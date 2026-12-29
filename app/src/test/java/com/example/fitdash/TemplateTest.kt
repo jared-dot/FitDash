@@ -178,7 +178,7 @@ class TemplateTest {
         for (t in AppTemplate.entries) compose.onNodeWithText(t.label, useUnmergedTree = true).assertExists()
         compose.onNodeWithText("Liquid Glass").performScrollTo().performClick(); compose.waitUntil(5_000) { Look.now.glass }
         compose.onNodeWithText("Dark").performScrollTo().performClick(); compose.waitUntil(5_000) { Look.now.dark }
-        assertEquals(listOf(SetupStep.PROFILE, SetupStep.LOOK, SetupStep.HEALTH), SetupStep.entries.take(3)); assertEquals(6, SETUP_STEPS)
+        assertEquals(listOf(SetupStep.BACKUP, SetupStep.PROFILE, SetupStep.LOOK), SetupStep.entries.take(3)); assertEquals(7, SETUP_STEPS)
         runBlocking { lookStore(app).setMode(ThemeMode.SYSTEM); lookStore(app).setTemplate(AppTemplate.GTA6) }
     }
 

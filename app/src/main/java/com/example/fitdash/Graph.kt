@@ -48,12 +48,12 @@ private val shortDate = DateTimeFormatter.ofPattern("d MMM")
 private val longDate = DateTimeFormatter.ofPattern("MMMM d yyyy")
 
 @Composable
-fun GraphTab(all: List<SetEntry>, won: Set<Long>, mine: List<SetEntry>, movements: Movements, flip: (Session) -> Unit, defaultMetric: Metric) {
+fun GraphTab(all: List<SetEntry>, won: Set<Long>, mine: List<SetEntry>, movements: Movements, retag: (Session, SessionRole) -> Unit, defaultMetric: Metric) {
     val p = prefs(LocalContext.current)
     val today = LocalDate.now()
     var metric by rememberSaveable { mutableStateOf(defaultMetric) }
     var range by rememberSaveable { mutableIntStateOf(rangeLabels.lastIndex) }
-    val usual = remember(mine) { mine.filter { it.done && it.reps > 0 }.groupingBy { it.reps }.eachCount().maxByOrNull { it.value }?.key ?: 5 }
+    val usual = remember(mine) { mine.filter { it.counts }.groupingBy { it.reps }.eachCount().maxByOrNull { it.value }?.key ?: 5 }
     var reps by rememberSaveable { mutableIntStateOf(usual) }
     var menu by remember { mutableStateOf(false) }
     var dots by remember { mutableStateOf(p.getBoolean("graph_dots", true)) }
@@ -92,8 +92,8 @@ fun GraphTab(all: List<SetEntry>, won: Set<Long>, mine: List<SetEntry>, movement
                 LineChart(points, picked, { picked = it }, Pink, showPoints = dots, showTrend = trend, fromZero = zero,
                     label = "${metric.label}, ${points.size} workouts")
             }
-            if (metric == Metric.E1rm && remember(mine) { val done = mine.filter { it.done }; headline(done).size < done.size })
-                Text("Primary sets only. Secondary ones are left out, because they're done tired.", color = Muted, fontSize = 13.sp)
+            if (metric == Metric.E1rm && remember(mine) { val done = mine.filter { it.counts }; headline(done).size < done.size })
+                Text("Sets tagged Secondary are left out, because you were already tired.", color = Muted, fontSize = 13.sp)
             val point = points.getOrNull(picked)
             Row(Modifier.fillMaxWidth().card().clickable(enabled = point != null, onClickLabel = "Open this day's workout") { opened = point?.date }
                 .heightIn(min = 72.dp).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -113,7 +113,7 @@ fun GraphTab(all: List<SetEntry>, won: Set<Long>, mine: List<SetEntry>, movement
             }
         }
     }
-    opened?.let { DayPanel(it, all, won, mine.firstOrNull()?.exercise, movements, flip) { opened = null } }
+    opened?.let { DayPanel(it, all, won, mine.firstOrNull()?.exercise, movements, retag) { opened = null } }
 }
 
 /** Dates run to scale, so gaps between workouts show as gaps. `picked` is the ringed point, or -1. */

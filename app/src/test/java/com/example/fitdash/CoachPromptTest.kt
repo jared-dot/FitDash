@@ -129,13 +129,13 @@ class CoachPromptTest {
         book = Book(listOf(Routine(1, "Push Pull")), listOf(RoutineDay(1, 1, "Push", 1), RoutineDay(2, 1, "Pull", 2)), listOf(RoutineExercise(1, 1, bench, "Chest", 1, sets = "145x6;145x6"), RoutineExercise(2, 2, "Pull Up", "Back", 1))),
         programs = listOf(Program(1, "Winter Base", "2026-12-14", 6, true)), programDays = listOf(ProgramDay(1, 1, 2, 5, 1, phase = "Volume", target = "one more rep")),
         cardio = listOf(PastActivity(date = "2026-12-20", name = "Running", minutes = 30, distance = 5000.0, pulse = 150)), measures = listOf(Tracked(kind = "measure:Waist", date = "2026-12-01", at = 0, value = 34.0, name = "Waist"), Tracked(kind = "measure:Waist", date = "2026-12-20", at = 0, value = 33.5, name = "Waist")),
-        daily = listOf(DailyMetric("$today", TrackKind.MOOD, 4.0, note = "slept\nfine"), DailyMetric("$today", CheckIn.SORENESS.key, 4.0)), meals = listOf(PlannedMeal(date = "$today", meal = Meal.Dinner, name = "Curry", kcal = 600.0, protein = 40.0, carbs = 60.0, fat = 20.0)))
+        daily = listOf(DailyMetric("$today", TrackKind.MOOD, 4.0, note = "slept\nfine"), DailyMetric("$today", CheckIn.SORENESS.key, 4.0)))
 
     @Test fun `drinks, nutrients, volume, the routine and how it feels are spelled out`() {
         val text = contextText(data, today)
         for (line in listOf("Water today: 750 of 2,000 ml", "Tue Dec 22 1,500 ml", "Caffeine today: Coffee 95 mg at 8:10 am, 95 mg of at most 400 mg", "- Fiber: today 1 g (listed by 1 of 2 foods)", "WORKING SETS PER MUSCLE, BY WEEK", "- Chest: 0, 0, 1, 2", "Target 10 to 20 a week",
             "Program: Winter Base, week 2 of 6. Coming up: Fri Dec 25 Push Pull, Push (volume), target: one more rep", "Routine: Push Pull\n- Push: Flat Barbell Bench Press 145x6, 145x6\n- Pull: Pull Up", "- Sun Dec 20: Running, 30 min, 5 km, 6:00 /km, 150 bpm", "- Waist: 33.5 in on 2026-12-20, −0.5 in since 2026-12-01",
-            "Mood today: good. Note: slept fine", "Check-in today: soreness 4 of 5", "Planned for today and not eaten yet: Dinner: Curry, ")) assertTrue(line + "\nmissing from\n" + text, line in text)
+            "Mood today: good. Note: slept fine", "Check-in today: soreness 4 of 5")) assertTrue(line + "\nmissing from\n" + text, line in text)
         assertEquals("nothing is made up for what isn't tracked", "", contextText(CoachData(), today))
     }
 

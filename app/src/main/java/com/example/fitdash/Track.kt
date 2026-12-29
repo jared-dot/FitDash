@@ -122,19 +122,11 @@ interface TrackDao {
     /** Only one runs at a time. */
     @Transaction suspend fun startProgram(program: Program, monday: String) { stopPrograms(); updateProgram(program.copy(active = true, start = monday)) }
 
-    @Query("SELECT * FROM PlannedMeal WHERE date >= :from AND date <= :to ORDER BY date, id") fun planned(from: String, to: String): Flow<List<PlannedMeal>>
-    @Query("SELECT * FROM PlannedMeal WHERE date >= :from AND date <= :to ORDER BY date, id") suspend fun plannedNow(from: String, to: String): List<PlannedMeal>
-    @Query("SELECT * FROM PlannedMeal WHERE id = :id") suspend fun plannedMeal(id: Long): PlannedMeal?
-    @Insert suspend fun plan(meals: List<PlannedMeal>)
-    @Update suspend fun updatePlan(meal: PlannedMeal)
-    @Delete suspend fun deletePlan(meal: PlannedMeal)
-
     @Query("SELECT * FROM ShoppingItem ORDER BY checked, name") fun shopping(): Flow<List<ShoppingItem>>
     @Insert suspend fun addShopping(items: List<ShoppingItem>)
     @Update suspend fun updateShopping(item: ShoppingItem)
     @Query("DELETE FROM ShoppingItem WHERE checked = 1") suspend fun clearChecked()
-    @Query("DELETE FROM ShoppingItem") suspend fun clearShopping()
-    @Transaction suspend fun newShopping(items: List<ShoppingItem>) { clearShopping(); addShopping(items) }
+    @Query("SELECT * FROM ShoppingItem") suspend fun shoppingNow(): List<ShoppingItem>
 }
 
 // ---- Version 13 ----
@@ -161,5 +153,14 @@ val versionThirteenColumns = listOf(
     Triple("FoodItem", "nutrients", "TEXT"), Triple("FoodItem", "ingredients", "TEXT"), Triple("FoodItem", "allergens", "TEXT"),
     Triple("FoodLogEntry", "nutrients", "TEXT"), Triple("FoodLogEntry", "scan", "TEXT"),
     Triple("RecipeIngredient", "nutrients", "TEXT"),
-    Triple("SavedRecipe", "prep", "INTEGER"), Triple("SavedRecipe", "cook", "INTEGER"), Triple("SavedRecipe", "steps", "TEXT"), Triple("SavedRecipe", "tags", "TEXT"), Triple("SavedRecipe", "link", "TEXT"),
+    Triple("SavedRecipe", "prep", "INTEGER"), Triple("SavedRecipe", "cook", "INTEGER"), Triple("SavedRecipe", "tags", "TEXT"), Triple("SavedRecipe", "link", "TEXT"),
     Triple("PastActivity", "distance", "REAL"), Triple("PastActivity", "climb", "REAL"), Triple("PastActivity", "pulse", "INTEGER"))
+
+/** Everything version 14 adds. */
+val versionFourteenColumns = listOf(Triple("Exercise", "hidden", "INTEGER NOT NULL DEFAULT 0"), Triple("SavedRecipe", "kind", "TEXT NOT NULL DEFAULT 'RECIPE'"),
+    Triple("FoodItem", "checked", "INTEGER NOT NULL DEFAULT 0"), Triple("FoodItem", "shared", "INTEGER"), Triple("RecipeIngredient", "guessed", "INTEGER NOT NULL DEFAULT 0"))
+val versionFourteen = listOf(
+    "CREATE TABLE IF NOT EXISTS `MuscleMap` (`name` TEXT NOT NULL, `main` TEXT NOT NULL, `helps` TEXT NOT NULL, `source` TEXT NOT NULL, PRIMARY KEY(`name`))",
+    "CREATE TABLE IF NOT EXISTS `WakeAlarm` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `minute` INTEGER NOT NULL, `days` INTEGER NOT NULL, `active` INTEGER NOT NULL, `label` TEXT NOT NULL, " +
+        "`task` TEXT NOT NULL, `level` INTEGER NOT NULL, `rounds` INTEGER NOT NULL, `snoozes` INTEGER NOT NULL, `snoozeMinutes` INTEGER NOT NULL, `recheck` INTEGER NOT NULL, `code` TEXT NOT NULL, `nextAt` INTEGER)"
+)

@@ -35,8 +35,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 const val DEFAULT_LEAD = 30
+/** Minutes until a reminder that was put off comes back. */
+const val BED_SNOOZE = 10
 
 /** Counts down to the target bedtime. Once it has passed, it says what going to bed now still gets you. */
 fun sleepGauge(goal: Int, target: Int?, wake: Int?, now: Int): Gauge {
@@ -81,11 +85,16 @@ fun nextReminder(target: Int, lead: Int, now: LocalDateTime): LocalDateTime {
 object Bedtime {
     private const val CHANNEL = "bedtime"
     const val FIRE = "com.example.fitdash.BEDTIME"
+    const val LATER = "com.example.fitdash.BEDTIME_LATER"
+    const val DONE = "com.example.fitdash.BEDTIME_DONE"
+    private const val NOTE = 1
 
     fun target(p: android.content.SharedPreferences): Int? = if (p.contains("bed_target")) p.getInt("bed_target", 0) else null
     fun wake(p: android.content.SharedPreferences): Int? = if (p.contains("wake_target")) p.getInt("wake_target", 0) else null
     fun lead(p: android.content.SharedPreferences) = p.getInt("bed_lead", DEFAULT_LEAD)
     fun on(p: android.content.SharedPreferences) = p.getBoolean("bed_remind", false)
+    /** The full screen on top of the notification. */
+    fun screen(p: android.content.SharedPreferences) = p.getBoolean("bed_screen", true)
 
     fun allowed(c: Context): Boolean =
         (Build.VERSION.SDK_INT < 33 || c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
@@ -104,17 +113,32 @@ object Bedtime {
         else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
     }
 
+    private fun tell(c: Context, action: String, code: Int) = PendingIntent.getBroadcast(c, code, Intent(c, BedReceiver::class.java).setAction(action), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    fun clear(c: Context) { c.getSystemService(NotificationManager::class.java)?.cancel(NOTE) }
+    /** Comes back in a few minutes, with the time that's left by then. */
+    fun snooze(c: Context) {
+        clear(c)
+        val at = System.currentTimeMillis() + BED_SNOOZE * 60_000L
+        val alarms = c.getSystemService(AlarmManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, tell(c, FIRE, 5)) else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, tell(c, FIRE, 5))
+    }
+
     fun notify(c: Context) {
         val p = prefs(c)
         val target = target(p) ?: return
         if (!on(p) || !allowed(c)) return
+        // Over FitDash itself there's no need for a notification first
+        if (screen(p) && Front.visible && runCatching { c.startActivity(WindDownActivity.intent(c)) }.isSuccess) return
         val manager = c.getSystemService(NotificationManager::class.java) ?: return
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Bedtime reminder", NotificationManager.IMPORTANCE_HIGH))
-        val wake = wake(p)
-        val text = "Lights out at ${clock(target)}" + if (wake == null) "." else " gives you ${hm((wake - target + 1440) % 1440)} before ${clock(wake)}."
-        val open = PendingIntent.getActivity(c, 3, Intent(c, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        manager.notify(1, Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.ic_notify).setColor(0xFFB9A2FF.toInt())
-            .setContentTitle("Bedtime in ${duration(lead(p))}").setContentText(text).setContentIntent(open).setAutoCancel(true)
+        val now = LocalDateTime.now()
+        val (head, text) = windDownWords(target, wake(p), now.hour * 60 + now.minute)
+        val open = PendingIntent.getActivity(c, 3, if (screen(p)) WindDownActivity.intent(c) else Intent(c, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        manager.notify(NOTE, Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.ic_notify).setColor(0xFFB9A2FF.toInt())
+            .setContentTitle(head).setContentText(text).setContentIntent(open).setAutoCancel(true).setCategory(Notification.CATEGORY_REMINDER)
+            // On a locked phone it opens as a screen. While you're using the phone, Android shows it at the top instead.
+            .apply { if (screen(p)) setFullScreenIntent(open, true) }
+            .addAction(Notification.Action.Builder(null, "In $BED_SNOOZE min", tell(c, LATER, 6)).build()).addAction(Notification.Action.Builder(null, "Got It", tell(c, DONE, 7)).build())
             // Gone by itself once bedtime is well past
             .setTimeoutAfter((lead(p) + 60) * 60_000L).build())
     }
@@ -123,7 +147,7 @@ object Bedtime {
 /** Shows the reminder and sets the next one. Restarts, app updates and clock changes also set it again. */
 class BedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Bedtime.FIRE) Bedtime.notify(context)
+        when (intent.action) { Bedtime.FIRE -> Bedtime.notify(context); Bedtime.LATER -> { Bedtime.snooze(context); return }; Bedtime.DONE -> { Bedtime.clear(context); return } }
         Bedtime.schedule(context)
     }
 }
@@ -159,6 +183,9 @@ fun ColumnScope.BedtimeSettings(t: Targets, changed: () -> Unit) {
     if (on && t.bedTarget != null) {
         val leads = listOf(15, 30, 45, 60)
         Segments(leads.map { "$it min" }, leads.indexOf(lead)) { lead = leads[it]; p.edit().putInt("bed_lead", lead).apply(); changed() }
+        var screen by remember { mutableStateOf(Bedtime.screen(p)) }
+        ToggleRow("Wind-Down Screen", "A calm full screen when the phone is locked, with Remind Me in $BED_SNOOZE Minutes. In another app, it stays a notification.", screen) { screen = it; p.edit().putBoolean("bed_screen", it).apply() }
+        QuietButton("See It", Modifier.fillMaxWidth(), icon = Ico.Eye) { context.startActivity(WindDownActivity.intent(context)) }
     }
     if (refused || (on && !allowed)) {
         Text("Android is blocking notifications for FitDash, so the reminder can't show.", color = Orange, fontSize = 13.sp)
@@ -173,6 +200,8 @@ fun ColumnScope.BedtimeSettings(t: Targets, changed: () -> Unit) {
             picking = null
             p.edit().apply { if (minutes == null) remove(key) else putInt(key, minutes) }.apply()
             changed()
+            // The alarm says the same time as the wake time
+            if (!bed && minutes != null) keep { if (Wake.follow(context, minutes)) withContext(Dispatchers.Main) { toast(context.applicationContext, "Your alarm now rings at ${clock(minutes)}") } }
         }
     }
 }

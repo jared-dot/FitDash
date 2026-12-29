@@ -44,8 +44,8 @@ fun workoutProgress(day: List<Session>) = WorkoutProgress(day.count { exerciseDo
 fun replaced(day: List<SetEntry>, old: String, name: String, category: String, keep: Boolean, last: List<SetEntry> = emptyList()): List<SetEntry>? {
     if (day.any { it.exercise.equals(name, ignoreCase = true) }) return null
     return day.filter { it.exercise == old }.sortedBy { it.id }.mapIndexed { i, s ->
-        // A role you chose is about this place in the workout. Any other is worked out again for the new exercise.
-        val now = s.copy(exercise = name, category = category, rawName = null, roleFrom = if (s.roleFrom == RoleFrom.YOU) s.roleFrom else RoleFrom.AUTO)
+        // A tag you gave is about this place in the workout, so it stays. Any other one was about the old exercise.
+        val now = s.copy(exercise = name, category = category, rawName = null).let { if (it.roleFrom == RoleFrom.YOU) it else it.copy(sessionRole = SessionRole.NONE, roleFrom = RoleFrom.AUTO) }
         val before = last.getOrNull(i) ?: last.lastOrNull()
         if (keep) now else now.copy(weight = before?.weight ?: 0.0, reps = before?.reps ?: s.reps, notes = "", done = false, at = null)
     }.ifEmpty { null }
@@ -128,7 +128,7 @@ fun CompactExercise(s: Session, on: Boolean, held: Boolean, showRole: Boolean, h
             }
             Text(s.name, Modifier.weight(1f).padding(start = 12.dp, end = 8.dp), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (s.superset != 0) { SupersetBadge(s.superset); Spacer(Modifier.width(6.dp)) }
-            if (showRole) Text(if (s.mixed) "Mixed" else s.role.label, color = onTint(if (s.mixed) Gold else if (s.role == SessionRole.PRIMARY) Pink else Teal), fontSize = 12.sp, maxLines = 1)
+            if (showRole) Text(if (s.mixed) "Mixed" else if (s.role.tired) "Done tired" else "Main lift", color = onTint(if (s.mixed) Gold else if (s.role.tired) Teal else Pink), fontSize = 12.sp, maxLines = 1)
         }
         Box(handle.size(48.dp).semantics { contentDescription = "Drag to move ${s.name}" }, contentAlignment = Alignment.Center) { Icon24(Ico.Reorder, null, if (held) onTint(Accent) else Muted) }
     }
