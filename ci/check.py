@@ -672,6 +672,44 @@ def glass_log():
     shot('54b_glass_selected')
 
 
+def glass_pages():
+    """Every part of every tab on dark glass, for a look at all of them side by side."""
+    today = check_food.today()
+    day = datetime.date.fromisoformat(today)
+    sh(f'am force-stop {PKG}')
+    routine(str(day - datetime.timedelta(days=day.weekday())), day.weekday() + 1)
+    sql(f"DELETE FROM SetEntry WHERE date='{today}' AND exercise NOT IN ('Lat Pulldown','Barbell Row','{BENCH}','Barbell Curl','Pull Up'); UPDATE SetEntry SET done=0 WHERE date='{today}' AND exercise IN ('Barbell Curl','Pull Up','{BENCH}')")
+    sh(f'chown $(stat -c %u:%g {DATA}/databases) {DB}*')
+    launch()
+    time.sleep(3)
+    shot('58_home', log=True)
+    for tab, names in PARTS:
+        tap_last(tab)
+        time.sleep(1.5)
+        for name in names:
+            tap(name, scroll=False)
+            time.sleep(2)
+            expect(lit(name), f'{name} opens on glass')
+            shot(f'58_{tab.lower()}_{name.lower()}', log=True)
+            if name == 'Log':
+                rest(True)
+                shot('58_rest', log=True)
+                rest(False)
+            if name == 'Programs':
+                tap('Upper Lower')
+                time.sleep(1.5)
+                shot('58_routine', log=True)
+                back()
+                time.sleep(1)
+            if name == 'Analysis':
+                tap('Previous week', scroll=False)
+                time.sleep(1.5)
+                tap('Chest, ', exact=False, scroll=False)
+                time.sleep(1.5)
+                shot('58_muscle', log=True)
+    alive('the pages on glass')
+
+
 def macros():
     """The arrows next to the macros go round three ways to show them, and the choice is kept."""
     fresh()
@@ -1068,6 +1106,19 @@ def workout_parts():
     alive('training')
 
 
+def routine(monday, weekday):
+    """Two days of a routine, and a program that has the first of them today."""
+    sql("INSERT INTO Routine(id,name,position) VALUES(50,'Upper Lower',1); INSERT INTO RoutineDay(id,routineId,name,position) VALUES(51,50,'Upper',1),(52,50,'Lower',2); "
+        "INSERT INTO RoutineExercise(dayId,exercise,category,position,superset,sets) VALUES(51,'Flat Barbell Bench Press','Chest',1,0,''),(51,'Barbell Row','Back',2,0,''),(52,'Barbell Squat','Legs',1,0,'185x5;185x5;185x5'),(52,'Seated Leg Curl','Legs',2,0,'')")
+    sql(f"INSERT INTO Program(id,name,start,weeks,active,note) VALUES(60,'Winter Base','{monday}',4,1,''); INSERT INTO ProgramDay(id,programId,week,weekday,routineDayId,phase,target) VALUES(61,60,1,{weekday},51,'','')")
+
+
+def rest(on):
+    """Starts or stops a rest from outside. While the seconds tick, the screen can't be read as text, so then there are only pictures."""
+    sh(f'am broadcast -n {PKG}/.RestReceiver -a com.example.fitdash.REST_' + ('RESUME' if on else 'STOP'))
+    time.sleep(2)
+
+
 def program():
     """A program from a routine: next to it, in the log and on the calendar, and started from there. And the routine is changed where it is."""
     sh(f'am force-stop {PKG}')
@@ -1075,9 +1126,7 @@ def program():
     monday = str(datetime.date.fromisoformat(today) - datetime.timedelta(days=datetime.date.fromisoformat(today).weekday()))
     weekday = datetime.date.fromisoformat(today).weekday() + 1
     sql(f"DELETE FROM SetEntry WHERE date='{today}'")
-    sql("INSERT INTO Routine(id,name,position) VALUES(50,'Upper Lower',1); INSERT INTO RoutineDay(id,routineId,name,position) VALUES(51,50,'Upper',1),(52,50,'Lower',2); "
-        "INSERT INTO RoutineExercise(dayId,exercise,category,position,superset,sets) VALUES(51,'Flat Barbell Bench Press','Chest',1,0,''),(51,'Barbell Row','Back',2,0,''),(52,'Barbell Squat','Legs',1,0,'185x5;185x5;185x5'),(52,'Seated Leg Curl','Legs',2,0,'')")
-    sql(f"INSERT INTO Program(id,name,start,weeks,active,note) VALUES(60,'Winter Base','{monday}',4,1,''); INSERT INTO ProgramDay(id,programId,week,weekday,routineDayId,phase,target) VALUES(61,60,1,{weekday},51,'','')")
+    routine(monday, weekday)
     sh(f'chown $(stat -c %u:%g {DATA}/databases) {DB}*')
     fresh()
     part('Workouts', 'Programs')
@@ -1119,6 +1168,17 @@ def program():
     expect(find('Total sets') and find('Projected volume') and shows('Muscles Hit Today'), 'a tap shows what the day adds up to')
     shot('86_session_sheet', log=True)
     tap('Close', scroll=False)
+    tap('Flat Barbell Bench Press', scroll=False)
+    time.sleep(1.5)
+    tap('Save', scroll=False)
+    time.sleep(2)
+    shot('86_rest_exercise', log=True)
+    rest(False)
+    expect(not find('Skip the rest') and find('Track'), 'a rest starts with the set and goes away when it is over')
+    back()
+    rest(True)
+    shot('86_rest_log', log=True)
+    rest(False)
     alive('the program')
 
 
@@ -1158,9 +1218,12 @@ def progress_parts():
     alive('progress')
 
 
+PARTS = (('Food', ('Diary', 'Nutrition', 'Plan', 'Recipes')), ('Workouts', ('Log', 'Programs', 'Analysis', 'Cardio')), ('Progress', ('Overview', 'Body', 'Strength', 'Review')), ('Health', ('Recovery', 'Sleep', 'Vitals', 'Wellness')))
+
+
 def sideways():
     """Every part of every tab with the phone turned, and turned back. Nothing closes, and the part that was open stays open."""
-    for tab, names in (('Food', ('Diary', 'Nutrition', 'Plan', 'Recipes')), ('Workouts', ('Log', 'Programs', 'Analysis', 'Cardio')), ('Progress', ('Overview', 'Body', 'Strength', 'Review')), ('Health', ('Recovery', 'Sleep', 'Vitals', 'Wellness'))):
+    for tab, names in PARTS:
         part(tab)
         for name in names:
             tap(name, scroll=False)
@@ -1280,7 +1343,7 @@ if __name__ == '__main__':
     # Split up, so each part is done within a quarter of an hour
     parts = {'credits': (credits,), 'update': (update, credits), 'app': (seed, dashboard, strength, history, profile, settings, apps, widgets, reminder),
              'looks': (seed, macros, looks, exercises),
-             'glass': (seed, glass, glass_log),
+             'glass': (seed, glass, glass_log, glass_pages),
              'timer': (seed, timer),
              'food': (seed, check_food.diary, check_food.waste, check_food.over, check_food.quick, check_food.repair),
              'meals': (seed, check_food.diary, check_food.drafts, check_food.references, check_food.again),
