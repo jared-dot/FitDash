@@ -87,7 +87,8 @@ object RestNotes {
         setTextViewText(R.id.rest_about, about)
         setViewVisibility(R.id.rest_ticking, if (on) View.VISIBLE else View.GONE)
         setViewVisibility(R.id.rest_still, if (on) View.GONE else View.VISIBLE)
-        setTextViewText(R.id.rest_still, mmss(RestTimer.left))
+        // The same two digits as while it runs, so nothing jumps
+        setTextViewText(R.id.rest_still, mmss(RestTimer.left).padStart(5, '0'))
         setChronometerCountDown(R.id.rest_ticking, true)
         setChronometer(R.id.rest_ticking, SystemClock.elapsedRealtime() + (RestTimer.endsAt - System.currentTimeMillis()), null, on)
     }

@@ -666,7 +666,11 @@ fun <T> ReorderColumn(items: List<T>, id: (T) -> Any, save: (List<T>) -> Unit, s
     }
 }
 
-fun toast(context: android.content.Context, text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+/** Can be called from anywhere. Android itself only takes these from the main thread, and throws otherwise. */
+fun toast(context: android.content.Context, text: String) {
+    fun show() = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+    if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) show() else android.os.Handler(android.os.Looper.getMainLooper()).post { show() }
+}
 
 /** Returns a function that opens a file and hands its text to `use`, which returns the message to show. */
 @Composable

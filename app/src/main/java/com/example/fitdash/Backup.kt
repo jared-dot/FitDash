@@ -62,9 +62,11 @@ suspend fun restoreBackup(c: Context, text: String): String {
         }
         if (!tables.has("BodyScan")) moveScans(raw)
         if (!tables.has("ExerciseAlias")) stripMarkers(raw)
+        // Read once the way the app reads it. A file that was changed by hand can hold something it can't, and then all of this is undone.
+        db.sets().run { snapshot(); bodySnapshot(); scanSnapshot() }; db.food().run { foodsNow(); entriesSince("") }
     }
     db.invalidationTracker.refreshVersionsAsync()
-    val settings = file.getJSONObject("settings")
+    val settings = file.optJSONObject("settings") ?: JSONObject()
     val edit = prefs(c).edit()
     for (k in settings.keys()) when (val v = settings.get(k)) {
         is Boolean -> edit.putBoolean(k, v)

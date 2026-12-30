@@ -76,25 +76,37 @@ fun liftText(s: SetEntry): String = if (s.weight > 0) "${fmt(s.weight)} lbs × $
 
 /** What the exercise works, on the same body as everywhere else, and where you stand with it. Warm-ups don't count for any of these. */
 @Composable
-private fun ExerciseHead(lift: Lift, mine: List<SetEntry>, last: List<SetEntry>, rest: Int, show: (Open) -> Unit, plates: () -> Unit) {
+private fun ExerciseHead(lift: Lift, date: String, mine: List<SetEntry>, last: List<SetEntry>, rest: Int, small: Boolean, turn: () -> Unit, show: (Open) -> Unit, plates: () -> Unit) {
     val works = musclesOf(lift.name, categoryOf(lift.category, lift.name))
     val counted = remember(mine) { mine.filter { it.counts } }
     val heavy = compareBy<SetEntry>({ it.weight }, { it.reps })
     val best = remember(counted) { counted.maxWithOrNull(heavy) }
     val strongest = remember(counted) { counted.filter { it.weight > 0 }.maxByOrNull { it.e1rm } }
     val before = remember(last) { last.filter { it.counts }.maxWithOrNull(heavy) }
-    Column(Modifier.card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val main = works.primary.joinToString { it.label }.ifEmpty { categoryOf(lift.category, lift.name) }
+    fun oneMax(s: SetEntry) = "${if (s.rough) "≈ " else ""}${Math.round(s.e1rm)} lbs"
+    // Once there are sets, they're what you came for. This makes room for them, and one tap brings it all back.
+    if (small) Row(Modifier.fillMaxWidth().card().clickable(role = Role.Button, onClick = turn).padding(start = 14.dp, end = 10.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        MiniBody(workedColors(works), 62.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(main, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (before != null) Text("Last ${liftText(before)}", color = Muted, fontSize = 13.sp)
+            if (best != null) Text("Best ${liftText(best)}" + (strongest?.let { ", 1RM ${oneMax(it)}" } ?: ""), color = Muted, fontSize = 13.sp, lineHeight = 17.sp)
+        }
+        Icon24(Ico.Down, "Show more", Muted, 20.dp)
+    } else Column(Modifier.card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             MiniBody(workedColors(works), 112.dp, Modifier.clip(SmallShape).clickable(role = Role.Button, onClickLabel = "Change the muscles") { show(Open.Muscles) })
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(works.primary.joinToString { it.label }.ifEmpty { categoryOf(lift.category, lift.name) }, color = Ink, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row { Text(main, Modifier.weight(1f), color = Ink, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (mine.any { it.date == date }) IconBtn(Ico.Up, "Show less", Muted, Modifier.size(38.dp, 32.dp), turn) }
                 if (works.secondary.isNotEmpty()) Text("Helped by ${(works.secondary - works.primary).joinToString { it.label.lowercase() }}", color = Muted, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(1.dp))
                 if (best == null) Text("Your last, best and estimated one-rep max show here after the first workout.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
                 else {
                     if (before != null) Fact("Last", liftText(before))
                     Fact("Best", liftText(best))
-                    if (strongest != null) Fact("Est. 1RM", "${if (strongest.rough) "≈ " else ""}${Math.round(strongest.e1rm)} lbs", Accent)
+                    if (strongest != null) Fact("Est. 1RM", oneMax(strongest), Accent)
                 }
             }
         }
@@ -121,6 +133,7 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
     var tagging by remember { mutableStateOf(false) }
     val tip = remember(last, saved, increment, mine) { if (!p.getBoolean("next_target", true)) null else usualRange(mine).let { (low, high) -> nextTarget(last, saved.repLow ?: low, maxOf(saved.repHigh ?: high, saved.repLow ?: low), increment) } }
     var plates by remember { mutableStateOf(false) }
+    var headOpen by rememberSaveable(lift.name, date) { mutableStateOf<Boolean?>(null) }
     // Start from the next planned set, then the last one logged today, then the previous workout
     val start = today.firstOrNull { !it.done && it.reps > 0 } ?: today.lastOrNull { it.reps > 0 } ?: last.firstOrNull { !it.warmup } ?: last.firstOrNull()
     var weight by rememberSaveable(lift.name, date) { mutableStateOf(start?.let { fmt(it.weight) }.orEmpty()) }
@@ -163,15 +176,18 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
                 }
             }
         }
-        ExerciseHead(lift, mine, last, rest, show) { plates = true }
+        ExerciseHead(lift, date, mine, last, rest, !(headOpen ?: today.isEmpty()), { headOpen = !(headOpen ?: today.isEmpty()) }, show) { plates = true }
         Column(Modifier.card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Stepper("Weight (lbs)", weight, { weight = it }, KeyboardType.Decimal) { up ->
                 weight = fmt(((w ?: 0.0) + if (up) increment else -increment).coerceAtLeast(0.0))
             }
             Stepper("Reps", reps, { reps = it }, KeyboardType.Number) { up -> reps = "${((r ?: 0) + if (up) 1 else -1).coerceAtLeast(0)}" }
-            if (effort != "off") EffortPick(rpe, effort == "rir") { rpe = it }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (effort != "off") Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                EffortPick(rpe, effort == "rir", Modifier.weight(1f), titled = false) { rpe = it }
                 Chips(listOf("Warm-up"), { warm }) { warm = !warm }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (effort == "off") Chips(listOf("Warm-up"), { warm }) { warm = !warm }
                 MainButton(if (selected != null) "Update" else "Save", Modifier.weight(1f), Teal, valid) {
                     val target = selected
                     val newWeight = w ?: 0.0
@@ -377,10 +393,10 @@ private fun EditSetPanel(set: SetEntry, increment: Double, close: () -> Unit, sa
 
 /** From 1 to 10, in halves where it matters. */
 @Composable
-private fun EffortPick(rpe: Double?, inReserve: Boolean, pick: (Double?) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    Text(if (inReserve) "Reps in reserve" else "RPE", color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+private fun EffortPick(rpe: Double?, inReserve: Boolean, modifier: Modifier = Modifier, titled: Boolean = true, pick: (Double?) -> Unit) = Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    if (titled) Text(if (inReserve) "Reps in reserve" else "RPE", color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     val shown = if (inReserve) listOf(5.0, 6.0, 7.0, 8.0, 9.0, 10.0) else listOf(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0)
-    Picker(listOf("Not rated") + shown.map { if (inReserve) "${fmt(10 - it)} left in the tank" else "RPE ${fmt(it)}" }, rpe?.let { x -> shown.indexOfFirst { it >= x } + 1 } ?: 0) { pick(if (it == 0) null else shown[it - 1]) }
+    Picker(listOf(if (titled) "Not rated" else if (inReserve) "RIR not rated" else "RPE not rated") + shown.map { if (inReserve) "${fmt(10 - it)} left in the tank" else "RPE ${fmt(it)}" }, rpe?.let { x -> shown.indexOfFirst { it >= x } + 1 } ?: 0) { pick(if (it == 0) null else shown[it - 1]) }
 }
 
 private val fullDate = java.time.format.DateTimeFormatter.ofPattern("EEEE, MMM d yyyy")

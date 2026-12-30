@@ -119,6 +119,8 @@ class SafetyTest {
         compose.setContent { key(template) { AppTheme { TrainingScreen(dao, sets, Lift("Hack Squat", "Legs", false), null, LocalDate.now(), emptySet(), t, emptyList(), Movements(), {}) {} } } }
         for (x in AppTemplate.entries) {
             runBlocking { lookStore(app).setTemplate(x) }; compose.runOnIdle { template = x }; compose.waitForIdle()
+            // With sets there, it's small at first
+            compose.onNodeWithText("Best 205 lbs × 5", substring = true, useUnmergedTree = true).assertExists(); compose.onNodeWithContentDescription("Show more", useUnmergedTree = true).performClick()
             for (word in listOf("Quads", "Last", "Best", "Est. 1RM", "Records", "Plates", "Muscles", "W", "1", "2")) assertTrue("$word in $x", compose.onAllNodesWithText(word, substring = word == "Quads", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
             assertEquals("a heavy warm-up is no best in $x", 2, compose.onAllNodesWithText("205 lbs × 5", useUnmergedTree = true).fetchSemanticsNodes().size)
             compose.onAllNodesWithText("315 lbs × 1", useUnmergedTree = true).assertCountEquals(0)

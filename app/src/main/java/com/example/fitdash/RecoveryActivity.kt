@@ -66,6 +66,8 @@ class RecoveryActivity : Activity() {
         // Clear of the bars at the top and the bottom, and of a camera cutout
         scroll.setOnApplyWindowInsetsListener { v: View, i ->
             @Suppress("DEPRECATION") v.setPadding(dp(22) + i.systemWindowInsetLeft, dp(26) + i.systemWindowInsetTop, dp(22) + i.systemWindowInsetRight, dp(26) + i.systemWindowInsetBottom); i }
+        // Where Android keeps the page clear of the bars by itself, it doesn't say anything about them
+        scroll.setPadding(dp(22), dp(26), dp(22), dp(26))
         setContentView(scroll)
     }
 

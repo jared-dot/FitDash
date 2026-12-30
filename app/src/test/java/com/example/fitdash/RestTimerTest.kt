@@ -52,7 +52,7 @@ class RestTimerTest {
         assertEquals(listOf("+30 s", "Pause", "Stop"), on.actions.map { it.title.toString() }); assertEquals("Hack Squat", on.title)
         RestTimer.pause()
         for (v in numbers(RestNotes.countdown(app))) {
-            assertEquals(View.GONE, v.findViewById<View>(R.id.rest_ticking).visibility); assertTrue(v.findViewById<TextView>(R.id.rest_still).let { it.visibility == View.VISIBLE && it.text.startsWith("2:5") })
+            assertEquals(View.GONE, v.findViewById<View>(R.id.rest_ticking).visibility); assertTrue(v.findViewById<TextView>(R.id.rest_still).let { it.visibility == View.VISIBLE && it.text.startsWith("02:5") })
             assertEquals("Paused", v.findViewById<TextView>(R.id.rest_about).text.toString())
         }
         assertEquals("Resume", RestNotes.countdown(app).actions[1].title.toString())

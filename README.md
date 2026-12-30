@@ -108,7 +108,7 @@ The countdown stays in your notification shade with its own buttons. Glass widge
 - Imports MyFitnessPal exports
 
 **Body and health**
-- Apps & Devices: Health Connect by default, Google Health directly with your own free OAuth client, and Renpho scales through Health Connect. You pick which one comes first, and nothing is counted twice
+- Apps & Devices: Health Connect by default, Google Health directly with your own free OAuth client, and RingConn rings and Renpho scales through Health Connect. You pick which one comes first, and nothing is counted twice
 - Weight and body fat trends, DEXA scans, and a weekly check on whether your pace fits your goal
 - Steps judged by the hours you're really up, sleep debt, and a wind-down screen at bedtime
 - A wake-up alarm that rings until you've solved a small task

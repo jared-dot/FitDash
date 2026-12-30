@@ -29,6 +29,10 @@ It takes a client ID of your own. [GOOGLE_DRIVE_SETUP.md](../GOOGLE_DRIVE_SETUP.
 
 An update installs over the version you have and keeps everything. When a newer version changes the database, the old data is brought along the first time it opens. Going back to an older version isn't possible without uninstalling, so make a backup first if you want to.
 
+Version 1.1.1 couldn't bring data along from 1.0.7 and older, and closed instead. Nothing was lost: the step is undone as a whole when it fails. Installing 1.1.2 or later over it opens everything as it was.
+
+If the file itself is damaged, Android would delete it and start with an empty one. FitDash keeps a copy first (`damaged-workouts.db`), which you can save under Settings, Updates & Setup, **Crash Log**.
+
 ## Database versions
 
 | Version | App | What changed |

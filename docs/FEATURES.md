@@ -60,6 +60,9 @@ The magnifying glass on Home finds foods, recipes, exercises, records, pages and
 - **An empty day** offers the workouts of your routine that come next, each with its muscles, sets and about how long it takes.
 - **Last and next.** Each exercise says what you did last time and what to aim for now, such as *115 × 10, 9, 10 → 115 × 10–12*. If you mark an exercise, a full dot means Primary, a main lift done fresh, and a ring means Secondary, done later and already tired. Only Secondary changes anything: it stays out of your strength level. FitDash never marks one by itself, and all marks can be cleared under Settings, Workouts.
 - **Rest timer.** It stays above the tabs wherever you go, in every look, with 30 seconds more, pause and skip. Swipe it down to put it away: the rest goes on, the time shows on the Workouts tab, and the hourglass in the log brings it back. At the end there are three strong buzzes and a chime at your alarm volume, so both get through with the screen off, media muted or headphones in. Under Settings, Workouts, **Workout Defaults**, you can try them, change them, and keep the screen on during a workout.
+  In your notifications the time left is large, closed and open, with +30 s, Pause and Stop. If you'd rather have it in the status bar on Android 16 and later, turn off **Large Countdown** on the same page: Android allows one or the other.
+- **An exercise's page** starts with the muscles it works, on the same body as everywhere, and your last, best and estimated one-rep max without warm-ups. Rest timer, records, plates and muscles are one tap away.
+- **Moving sets.** Drag a set by its handle, or tap it and use the arrows. Numbers follow: warm-ups are W, and the sets that count are 1, 2, 3. The fixed sets of a routine move the same way. Tap a set's number to turn it into a warm-up, and its hourglass to start a rest.
 - **Supersets.** Hold an exercise, tap the link, tap the others and confirm. Unlinking works the same way.
 - **RPE or RIR** and **warm-up** for each set, if you want them. Warm-ups don't count toward records, volume, your estimated max or your strength level.
 - **The next step.** When you open an exercise, FitDash suggests a weight and reps from your last workout with it, and says why. **Plates** shows what goes on each side of the bar.
@@ -109,6 +112,19 @@ Optional, right under your bedtime in Settings, **Sleep & Bedtime**. It goes wit
 - **Emergency Stop** is always there. It turns the alarm off without the task after 30 seconds.
 - Switching off the phone, force-stopping FitDash or uninstalling it always beats it. After a restart it can only go on once you've unlocked the phone. For something you can't miss, set a second alarm in your phone's clock.
 - HONOR, Huawei and Samsung phones close apps to save power. The page says which setting to change. Use Test Alarm once with the phone locked. More alarms, the sound and vibration are under Alarms & Sound.
+
+## RingConn
+
+Settings, **Apps & Devices**, RingConn. RingConn has no direct connection for other apps, so everything goes through Health Connect: sleep with its stages, steps, resting heart rate and blood oxygen. The page says what really arrived during the last week and what's still missing.
+
+- **Put RingConn First** makes it count for sleep, steps or heart rate, each by itself. A day always comes from one app, so nothing is added up twice, and other apps fill the days the ring has nothing for.
+- RingConn doesn't share heart rate variability or its own scores. You can type in readings yourself, there or under Health, Recovery.
+
+## If something goes wrong
+
+- **Crash Log**, under Settings, Updates & Setup, keeps what went wrong when FitDash closed by itself, with a button to copy it. On Android 11 and later it also lists what Android remembers. It stays on your phone and isn't in backups.
+- If FitDash can't open twice in a row, a plain page opens instead: try again, open in safe mode, save a backup, copy the crash log or get the latest version. Safe mode leaves out glass, syncing and background work until you close the app.
+- If a version can't read your data, it says so and leaves the data alone. You can save a copy of it there.
 
 ## Reminders
 
