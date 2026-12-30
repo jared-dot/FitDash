@@ -1215,6 +1215,8 @@ def workout_parts():
     tap('Save', scroll=False)
     time.sleep(1.5)
     expect(count("SetEntry WHERE exercise='Lat Pulldown' AND rpe=8.0") == 1, 'a set keeps its effort')
+    tap('Show more', scroll=False)
+    time.sleep(0.8)
     tap('Plates')
     expect(shows('Each side', False), 'the plates are worked out while logging')
     alive('training')
