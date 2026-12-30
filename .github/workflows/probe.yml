@@ -1,0 +1,60 @@
+name: Probe
+on:
+  push:
+    branches: [probe-android17]
+permissions:
+  contents: read
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    outputs:
+      api: ${{ steps.find.outputs.api }}
+      target: ${{ steps.find.outputs.target }}
+    steps:
+      - id: find
+        run: |
+          M=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | tail -1)
+          for c in 0 1 2 3; do $M --list --channel=$c 2>/dev/null | grep -oE "system-images;android-(36|37)[^ ]*" | grep x86_64 | sort -u | sed "s/^/channel $c /"; done | sort -u
+          I=$($M --list --channel=0 2>/dev/null | grep -oE "system-images;android-37[^ ]*;google_apis(_ps16k)?;x86_64" | sort -u | head -1)
+          [ -n "$I" ] || I=$($M --list --channel=3 2>/dev/null | grep -oE "system-images;android-37[^ ]*;google_apis[a-z_0-9]*;x86_64" | sort -u | head -1)
+          echo "picked $I"
+          echo "api=$(echo "$I" | cut -d';' -f2 | sed 's/android-//')" >> "$GITHUB_OUTPUT"
+          echo "target=$(echo "$I" | cut -d';' -f3)" >> "$GITHUB_OUTPUT"
+  try:
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [app, glass, setup, trackers, data, timer]
+        api: [new, 36]
+        exclude:
+          - { part: timer, api: 36 }
+          - { part: data, api: 36 }
+          - { part: setup, api: 36 }
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          pip install -q pillow
+          gh release download v1.1.1 --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output new.apk
+          gh release download v1.1.0 --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output old.apk
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api == 'new' && needs.images.outputs.api || matrix.api }}
+          target: ${{ matrix.api == 'new' && needs.images.outputs.target || 'google_apis' }}
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu ${{ matrix.part == 'glass' && 'swangle_indirect' || 'swiftshader_indirect' }} -no-snapshot -noaudio -no-boot-anim
+          script: |
+            adb shell getprop ro.build.version.release; adb shell getprop ro.build.version.sdk_full; adb shell getconf PAGE_SIZE
+            python3 ci/check.py new.apk ${{ matrix.part }} || touch failed
+            echo "==== CRASHES"; adb logcat -b crash -d | tail -120
+            [ ! -f failed ]
+        env:
+          OLD_APK: old.apk
