@@ -30,26 +30,27 @@ import org.json.JSONObject
 /** `locked` means the template has one faithful look: always dark, with its own accent. */
 enum class AppTemplate(val label: String, val detail: String, val locked: Boolean, val accent: AccentPreset) {
     GTA6("GTA 6", "Signature dark HUD", true, AccentPreset.BLUE),
-    LIQUID_GLASS("Liquid Glass", "Apple-inspired glass, light or dark", false, AccentPreset.BLUE),
+    LIQUID_GLASS("Liquid Glass", "The look of iOS, with real glass", false, AccentPreset.BLUE),
     SWISS("Swiss Editorial", "Big type, flat blocks, one color", false, AccentPreset.SCARLET),
-    WARM_PAPER("Warm Paper", "Soft paper tones and a serif", false, AccentPreset.CORAL)
+    WARM_PAPER("Warm Paper", "Soft paper tones and a serif", false, AccentPreset.CORAL),
+    MATERIAL_YOU("Material You", "Android's own style, in your wallpaper's colors", false, AccentPreset.BLUE)
 }
 
 enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
 
 /**
  * Each accent comes in a deeper shade for light screens and a brighter one for dark screens, so text in it stays readable on both. Glass lets light
- * through, which takes a brighter one still.
+ * through, which takes a brighter one still. Its blue is the one of iOS, in the stronger shades iOS has for people who ask it for more contrast.
  */
-enum class AccentPreset(val label: String, val onLight: Color, val onDark: Color, val onDarkGlass: Color) {
-    BLUE("Blue", Color(0xFF0A5BC8), Color(0xFF5EA8FF), Color(0xFF7DBBFF)),
+enum class AccentPreset(val label: String, val onLight: Color, val onDark: Color, val onDarkGlass: Color, val onLightGlass: Color = onLight) {
+    BLUE("Blue", Color(0xFF0A5BC8), Color(0xFF5EA8FF), Color(0xFF409CFF), Color(0xFF0062CC)),
     EMERALD("Emerald", Color(0xFF0A6E4C), Color(0xFF34CF8C), Color(0xFF45DB9B)),
     CORAL("Coral", Color(0xFFB2351F), Color(0xFFFF8266), Color(0xFFFFA592)),
     INDIGO("Indigo", Color(0xFF5146D9), Color(0xFFA39CFF), Color(0xFFB9B4FF)),
     AMBER("Amber", Color(0xFF7F5000), Color(0xFFFFB52E), Color(0xFFFFC04D)),
     SCARLET("Scarlet", Color(0xFFC0001A), Color(0xFFFF6464), Color(0xFFFF9E9E));
 
-    fun shade(dark: Boolean, glass: Boolean) = if (!dark) onLight else if (glass) onDarkGlass else onDark
+    fun shade(dark: Boolean, glass: Boolean) = if (!dark) { if (glass) onLightGlass else onLight } else if (glass) onDarkGlass else onDark
 }
 
 /**
@@ -137,12 +138,19 @@ data class Palette(
 ) {
     val glass get() = template == AppTemplate.LIQUID_GLASS
     val signature get() = template == AppTemplate.GTA6
+    /** Material You. */
+    val you get() = template == AppTemplate.MATERIAL_YOU
 }
 
 private val pastel = Hues(Color(0xFFF2A7C3), Color(0xFF7FE3CF), Color(0xFFB9A2FF), Color(0xFFF2D36B), Color(0xFF7FB8FF), Color(0xFFFFA76B), Color(0xFFFF6B6B), Color(0xFF7DDC8A))
 private val bright = Hues(Color(0xFFFFB3CE), Color(0xFF7FE3CF), Color(0xFFC9B8FF), Color(0xFFF7D774), Color(0xFF9ACAFF), Color(0xFFFFBB8A), Color(0xFFFFA0A0), Color(0xFF8FE69B))
 private val deep = Hues(Color(0xFFAE2C66), Color(0xFF006E62), Color(0xFF6242CF), Color(0xFF7F5900), Color(0xFF1A5DC4), Color(0xFF9F3F00), Color(0xFFB8242A), Color(0xFF196B33))
 private val lively = Hues(Color(0xFFDB3F80), Color(0xFF009C89), Color(0xFF7C5CF0), Color(0xFFBC8100), Color(0xFF2F7CF0), Color(0xFFDD6500), Color(0xFFDE363C), Color(0xFF2C984C))
+/** The colors of iOS itself. For text and icons they're the shades it has for more contrast, and for bars and rings the ones everybody knows, a little deeper where white would swallow them. */
+private val systemDark = Hues(Color(0xFFFF6482), Color(0xFF5DE6FF), Color(0xFFDA8FFF), Color(0xFFFFD426), Color(0xFF409CFF), Color(0xFFFFB340), Color(0xFFFF6961), Color(0xFF30DB5B))
+private val systemLight = Hues(Color(0xFFD30F45), Color(0xFF00798D), Color(0xFF8944AB), Color(0xFF9A5B00), Color(0xFF0062CC), Color(0xFFBF3100), Color(0xFFD70015), Color(0xFF1C7A33))
+private val systemDarkFills = Hues(Color(0xFFFF375F), Color(0xFF40C8E0), Color(0xFFBF5AF2), Color(0xFFFFD60A), Color(0xFF0A84FF), Color(0xFFFF9F0A), Color(0xFFFF453A), Color(0xFF30D158))
+private val systemLightFills = Hues(Color(0xFFFF2D55), Color(0xFF22A2BA), Color(0xFFAF52DE), Color(0xFFD08700), Color(0xFF007AFF), Color(0xFFEE7300), Color(0xFFFF3B30), Color(0xFF27AB49))
 private val earthLively = Hues(Color(0xFFC4527A), Color(0xFF3E8C7C), Color(0xFF8A68BD), Color(0xFFB8821E), Color(0xFF4479AE), Color(0xFFC46022), Color(0xFFC8453B), Color(0xFF5B8A40))
 private val earthLight = Hues(Color(0xFFA8325A), Color(0xFF2A675B), Color(0xFF6B4C9A), Color(0xFF7E5200), Color(0xFF2B5A8A), Color(0xFF9A430A), Color(0xFFA92B22), Color(0xFF3B6527))
 private val earthDark = Hues(Color(0xFFE79AAF), Color(0xFF8CC7B5), Color(0xFFC3AEE3), Color(0xFFE3BE72), Color(0xFF98BBDD), Color(0xFFE9A06B), Color(0xFFF08A7C), Color(0xFFA3C585))
@@ -174,7 +182,11 @@ fun Palette.wearing(p: PalettePreset): Palette {
         pick = if (glass) pick else strong, toggle = strong, focus = strong)
 }
 
-fun palette(a: Appearance, systemDark: Boolean): Palette = plain(a, systemDark).let { p -> a.palette?.let { p.wearing(it) } ?: p }
+fun palette(a: Appearance, systemDark: Boolean): Palette = plain(a, systemDark).let { p ->
+    val colors = a.palette ?: return p
+    // Here the whole screen was made out of the palette's first color already
+    if (p.you) p.wearing(colors).copy(accent = p.accent, accentDeep = p.accentDeep, pick = p.pick, toggle = p.toggle, focus = p.focus) else p.wearing(colors)
+}
 
 private fun plain(a: Appearance, systemDark: Boolean): Palette {
     val dark = a.isDark(systemDark)
@@ -185,20 +197,24 @@ private fun plain(a: Appearance, systemDark: Boolean): Palette {
         AppTemplate.LIQUID_GLASS -> glassPalette(dark, accent)
         AppTemplate.SWISS -> swissPalette(dark, accent)
         AppTemplate.WARM_PAPER -> paperPalette(dark, accent)
+        AppTemplate.MATERIAL_YOU -> (a.palette?.accent ?: AccentPreset.BLUE.onLight).let { seed -> materialPalette(dark, (if (a.palette == null) Wallpaper.roles(dark) else null) ?: rolesFrom(seed, dark)) }
     }
 }
 
-/** White or black, with plain gray cards. Everything that floats above them is real glass, and neutral, so it takes its color from what's behind it. */
+/**
+ * The grays of iOS: a black page with dark gray groups on it, or a light gray page with white ones. Text and icons are in its shades for more contrast. Everything that
+ * floats above is real glass, and neutral, so it takes its color from what's behind it.
+ */
 private fun glassPalette(dark: Boolean, accent: Color): Palette {
-    val hues = if (dark) bright else deep
-    val card = if (dark) Color(0xFF1C1C1F) else Color(0xFFF2F2F7)
-    return Palette(AppTemplate.LIQUID_GLASS, dark, bg = if (dark) Color.Black else Color.White, card = card, raised = if (dark) Color(0xFF29292D) else Color.White, section = Color.Transparent,
-        field = if (dark) Color(0xFF2B2B2F) else Color.White, well = if (dark) Color(0x52000000) else Color(0x0F101840),
-        track = if (dark) Color(0xFF46464C) else Color(0xFFD3D4DC), line = if (dark) Color(0x24FFFFFF) else Color(0x1F10183A), windowTrack = if (dark) Color(0x33FFFFFF) else Color(0x2410183A),
-        ink = if (dark) Color.White else Color(0xFF0E0F14), soft = if (dark) Color(0xFFE3E5EE) else Color(0xFF363B49), muted = if (dark) Color(0xFFC2C3CC) else Color(0xFF4A4F5E),
-        dim = if (dark) Color(0xFFABACB6) else Color(0xFF5A6070), faint = if (dark) Color(0xFF8E8F9A) else Color(0xFF767C8E),
-        main = hues, hues = hues, fills = if (dark) bright else lively, accent = accent, accentDeep = accent.copy(alpha = 0.2f).compositeOver(card),
-        pick = if (dark) Color(0xFF66666E) else Color.White, toggle = accent, focus = accent)
+    val hues = if (dark) systemDark else systemLight
+    val card = if (dark) Color(0xFF1C1C1E) else Color.White
+    return Palette(AppTemplate.LIQUID_GLASS, dark, bg = if (dark) Color.Black else Color(0xFFF2F2F7), card = card, raised = if (dark) Color(0xFF2C2C2E) else Color.White, section = Color.Transparent,
+        field = if (dark) Color(0xFF2C2C2E) else Color(0xFFEEEEF0), well = if (dark) Color(0x3D767680) else Color(0x1F767680),
+        track = if (dark) Color(0xFF444446) else Color(0xFFD8D8DC), line = if (dark) Color(0x24FFFFFF) else Color(0x1F3C3C43), windowTrack = if (dark) Color(0x5C787880) else Color(0x33787880),
+        ink = if (dark) Color.White else Color.Black, soft = if (dark) Color(0xFFE5E5EA) else Color(0xFF3A3A3C), muted = if (dark) Color(0xFFAEAEB2) else Color(0xFF636368),
+        dim = if (dark) Color(0xFF98989D) else Color(0xFF6C6C70), faint = if (dark) Color(0xFF7C7C80) else Color(0xFF8E8E93),
+        main = hues, hues = hues, fills = if (dark) systemDarkFills else systemLightFills, accent = accent, accentDeep = accent.copy(alpha = 0.2f).compositeOver(card),
+        pick = if (dark) Color(0xFF636366) else Color.White, toggle = accent, focus = accent)
 }
 
 /** One accent and shades of gray. Warnings keep their colors, because they have to stand out. */
@@ -283,5 +299,5 @@ fun onTint(color: Color): Color = if (Look.now.signature) color else lerp(color,
 val PinkSoft: Color get() = if (!Look.now.signature) onTint(Pink) else if (Pink == Night.main.pink) Color(0xFFFFD6E5) else lerp(Pink, Color.White, 0.45f)
 
 /** The rounding of cards and panels, and of what's inside them. */
-val cardRadius: Dp get() = when (Look.now.template) { AppTemplate.GTA6 -> 14.dp; AppTemplate.LIQUID_GLASS -> 24.dp; AppTemplate.SWISS -> 10.dp; AppTemplate.WARM_PAPER -> 20.dp }
-val smallRadius: Dp get() = when (Look.now.template) { AppTemplate.GTA6 -> 10.dp; AppTemplate.LIQUID_GLASS -> 15.dp; AppTemplate.SWISS -> 8.dp; AppTemplate.WARM_PAPER -> 12.dp }
+val cardRadius: Dp get() = when (Look.now.template) { AppTemplate.GTA6 -> 14.dp; AppTemplate.LIQUID_GLASS -> 24.dp; AppTemplate.SWISS -> 10.dp; AppTemplate.WARM_PAPER -> 20.dp; AppTemplate.MATERIAL_YOU -> 12.dp }
+val smallRadius: Dp get() = when (Look.now.template) { AppTemplate.GTA6 -> 10.dp; AppTemplate.LIQUID_GLASS -> 15.dp; AppTemplate.SWISS -> 8.dp; AppTemplate.WARM_PAPER -> 12.dp; AppTemplate.MATERIAL_YOU -> 8.dp }

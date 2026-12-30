@@ -85,7 +85,7 @@ fun AnalysisSection(w: World, from: LocalDate) {
                     MiniSide(!back, colors, 82.dp); Text(if (back) "Front" else "Back", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
             }
-            if (chosen != null) Row(Modifier.align(Alignment.TopStart).clip(ButtonShape).background(FieldBg).border(1.dp, Line, ButtonShape).clickable(role = Role.Button) { chosen = null }.heightIn(min = 38.dp).padding(start = 12.dp, end = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (chosen != null) Row(Modifier.align(Alignment.TopStart).clip(ButtonShape).background(FieldBg).border(1.dp, Line, ButtonShape).clickable(role = Role.Button) { chosen = null }.heightIn(min = 44.dp).padding(start = 12.dp, end = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("All Muscles", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium); Icon24(Ico.Close, null, Muted, 14.dp)
             }
         }

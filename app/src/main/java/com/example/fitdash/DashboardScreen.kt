@@ -117,7 +117,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(headline(name, minute / 60), color = Ink, fontSize = if (Look.now.signature) 25.sp else 30.sp, lineHeight = if (Look.now.signature) TextUnit.Unspecified else 36.sp, fontFamily = TitleFont, fontWeight = Heavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(headline(name, minute / 60), color = Ink, fontSize = if (Look.now.signature) 25.sp else fontSp(30, 34), lineHeight = if (Look.now.signature) TextUnit.Unspecified else fontSp(36, 41), fontFamily = TitleFont, fontWeight = Heavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(status.first, color = status.second, fontSize = 16.sp)
                 // Reading `minute` keeps "3 min ago" current. A sync that failed has its own banner below. A tap reads again, as pulling down does.
                 if (sync.live) Row(Modifier.clip(SmallShape).clickable(enabled = !sync.busy, onClickLabel = "Sync now", role = Role.Button, onClick = sync.now).semantics { contentDescription = "Sync now" }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -153,7 +153,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
         if (at == 0 || cards[at - 1].section != card.section) SectionBar(card.section)
         when (card) {
         DashCard.STRENGTH -> StatCard("Strength", "${s.weekSessions}/${t.gym} workouts this week",
-            if (s.ranked) "${s.rank} • Level ${s.level}/$topTier" else s.rank,
+            if (s.ranked) "${s.rank}, level ${s.level}/$topTier" else s.rank,
             Pink, s.within * 4, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, { tops[0] = it }, foldOf(0), go.log, info = { standards = true }, chip = true, way = s.way) {
             WeekWindow(remember(sets, t, today) { weekStrip(sets, t.gym, today) })
             Text(s.pr, color = Ink, fontSize = 14.sp)
@@ -193,7 +193,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             if (cardio) Activities(d.activities, today)
         }
         }
-        DashCard.SLEEP -> StatCard("Sleep", (if (d.sleepMin > 0) hm(d.sleepMin) else "No sleep recorded") + (d.sleepScore?.let { " • Score $it" } ?: ""),
+        DashCard.SLEEP -> StatCard("Sleep", (if (d.sleepMin > 0) hm(d.sleepMin) else "No sleep recorded") + (d.sleepScore?.let { ", score $it" } ?: ""),
             if (d.sleepStreak == 0) "No streak" else "${d.sleepStreak}-day streak",
             Violet, 4f * d.sleepMin / t.sleepMin, Glyph.Eye, sleepFlag(d, t), { tops[2] = it }, foldOf(2)) {
             GaugeWindow("Bedtime window", sleepGauge(t.sleepMin, t.bedTarget, t.wakeTarget, minute), Violet)
@@ -594,9 +594,10 @@ private fun CardTitle(title: String, accent: Color) = when (Look.now.template) {
     AppTemplate.LIQUID_GLASS -> Text(title, color = accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     AppTemplate.SWISS -> Text(title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
     AppTemplate.WARM_PAPER -> Text(title, color = accent, fontSize = 19.sp, fontFamily = TitleFont, fontWeight = FontWeight.SemiBold)
+    AppTemplate.MATERIAL_YOU -> Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
 }
 
-private val leading = Regex("""^\d[\d,.]*(?:h \d+m|h|m| min| lbs|/\d+)?(?= |$)""")
+private val leading = Regex("""^\d[\d,.]*(?:h \d+m|h|m| min| lbs|/\d+)?(?=[ ,]|$)""")
 
 /** The number a line starts with, and the rest. Nothing for a line that starts with a word. */
 fun leadOf(line: String): Pair<String, String>? = leading.find(line)?.value?.let { it to line.removePrefix(it) }

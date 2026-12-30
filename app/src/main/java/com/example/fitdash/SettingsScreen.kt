@@ -75,7 +75,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
     var query by rememberSaveable { mutableStateOf("") }
     val secretsChanged = { secretEdits++; changed() }
 
-    if (page == SettingsPage.MAIN) Page({ TopBar("Settings", back, "Back to dashboard"); Entry(query, { query = it }, null, Modifier.fillMaxWidth().padding(bottom = 10.dp), placeholder = "Search settings") }, main = true) {
+    if (page == SettingsPage.MAIN) Page({ TopBar("Settings", back, "Back to dashboard", large = true); SearchBar(query, "Search settings", Modifier.padding(bottom = 10.dp)) { query = it } }, main = true) {
         Column(Modifier.weight(1f).pageScroll(scroll).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val found = findSettings(query)
             if (query.isNotBlank()) { if (found.isEmpty()) Text("No setting found for \"${query.trim()}\".", color = Muted, fontSize = 15.sp) else Rows(*found.map { p -> @Composable { SettingRow(p.title, detail = if (p.parent == SettingsPage.MAIN) null else p.parent.title) { page = p } } }.toTypedArray()) }
@@ -194,9 +194,9 @@ private fun MainSettings(t: Targets, resumes: Int, edits: Int, granted: Set<Stri
     Rows({ Hub(SettingsPage.HUB_APP, Ico.Launch, Muted, if (AppUpdater.state.release != null) "Update ready" else AppUpdater.installed, if (AppUpdater.state.release != null) Green else Muted) }, { Hub(SettingsPage.ABOUT, Ico.Heart, Pink) })
 }
 
-/** A small colored square with a white sign in it, so a row is found by its color. */
+/** A small colored square with a white sign in it, so a row is found by its color. Material You has the sign alone. */
 @Composable
-private fun IconTile(icon: Ico, tint: Color) = fillOf(tint).let { ground -> Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(ground), contentAlignment = Alignment.Center) { Icon24(icon, null, textOn(ground), 18.dp, pen = 2.2f) } }
+private fun IconTile(icon: Ico, tint: Color) = if (Look.now.you) Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) { Icon24(icon, null, Muted) } else fillOf(tint).let { ground -> Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(ground), contentAlignment = Alignment.Center) { Icon24(icon, null, if (Look.now.glass) Color.White else textOn(ground), 18.dp, pen = 2.2f) } }
 
 /** What a row of the main list leads to. */
 @Composable
@@ -309,23 +309,24 @@ private fun DeletedExercises(dao: SetDao) {
 
 // ---- What the list is made of ----
 
-/** A card of rows with a thin line between them. Nulls are left out. */
+/** A card of rows with a thin line between them. Nulls are left out. In Material You the rows lie on the page itself, without lines. */
 @Composable
-fun Rows(vararg rows: (@Composable () -> Unit)?) = Column(Modifier.fillMaxWidth().card()) {
-    rows.filterNotNull().forEachIndexed { i, row -> if (i > 0) Box(Modifier.padding(start = 16.dp)) { Rule() }; row() }
+fun Rows(vararg rows: (@Composable () -> Unit)?) = Column(if (Look.now.you) Modifier.fillMaxWidth().clip(CardShape) else Modifier.fillMaxWidth().card()) {
+    rows.filterNotNull().forEachIndexed { i, row -> if (i > 0 && !Look.now.you) Box(Modifier.padding(start = 16.dp)) { Rule() }; row() }
 }
 
 /** What it's called, what it's set to, and an arrow if tapping it leads somewhere. */
 @Composable
 fun SettingRow(title: String, value: String? = null, detail: String? = null, color: Color = Muted, detailColor: Color = Muted, icon: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) =
-    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).heightIn(min = 54.dp).padding(start = 16.dp, end = if (onClick != null) 10.dp else 16.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).heightIn(min = if (Look.now.you) 60.dp else 54.dp).padding(start = 16.dp, end = if (onClick != null) 10.dp else 16.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { icon(); Spacer(Modifier.width(13.dp)) }
         Column(Modifier.weight(1f)) {
-            Text(title, color = Ink, fontSize = 16.sp, fontWeight = if (icon != null) FontWeight.SemiBold else null)
-            if (detail != null) Text(detail, color = detailColor, fontSize = 13.sp, lineHeight = 18.sp)
+            Text(title, color = Ink, fontSize = fontSp(16, 17), fontWeight = if (icon != null && !Look.now.glass && !Look.now.you) FontWeight.SemiBold else null)
+            if (detail != null) Text(detail, color = detailColor, fontSize = if (Look.now.you) 14.sp else 13.sp, lineHeight = 18.sp)
         }
-        if (value != null) Text(value, Modifier.padding(start = 12.dp).widthIn(max = 168.dp), color = color, fontSize = 14.sp, textAlign = TextAlign.End, maxLines = 2, lineHeight = 18.sp, overflow = TextOverflow.Ellipsis)
-        if (onClick != null) { Spacer(Modifier.width(5.dp)); Icon24(Ico.Right, null, Faint, 18.dp) }
+        if (value != null) Text(value, Modifier.padding(start = 12.dp).widthIn(max = 168.dp), color = color, fontSize = fontSp(14, 16), textAlign = TextAlign.End, maxLines = 2, lineHeight = fontSp(18, 20), overflow = TextOverflow.Ellipsis)
+        // Android's own settings do without the arrow
+        if (onClick != null && !Look.now.you) { Spacer(Modifier.width(5.dp)); Icon24(Ico.Right, null, Faint, if (Look.now.glass) 15.dp else 18.dp, pen = if (Look.now.glass) 2.6f else 1.9f) }
     }
 
 @Composable

@@ -79,9 +79,55 @@ class TemplateTest {
         compose.onNodeWithText("23 g over").assertExists(); compose.onNodeWithText("26 g left").assertExists()
         compose.onNodeWithContentDescription("Show Percent Share").performScrollTo().performClick()
         compose.waitUntil(5_000) { runBlocking { store.macroMode.first() } == MacroMode.SHARE }
-        compose.onNodeWithText("Protein • 38%").assertExists(); compose.onNodeWithContentDescription("Carbs 26%, Fat 36%, Protein 38%").assertExists()
+        compose.onNodeWithText("Protein 38%").assertExists(); compose.onNodeWithContentDescription("Carbs 26%, Fat 36%, Protein 38%").assertExists()
 
         compose.onNodeWithText("GTA 6").performScrollTo().performClick(); compose.waitUntil(5_000) { Look.now == Night }
+    }
+
+    @Test fun `Material You takes the wallpaper's colors until you pick others`() {
+        val store = lookStore(app)
+        runBlocking { store.setTemplate(AppTemplate.LIQUID_GLASS); store.setPalette(null); store.setMode(ThemeMode.LIGHT) }
+        compose.setContent { AppTheme { Column(Modifier.verticalScroll(rememberScrollState())) { AppearancePicker() } } }
+        compose.onNodeWithText("Material You").performScrollTo().performClick(); compose.waitUntil(5_000) { Look.now.you }
+        assertTrue("Android 14 has colors to give", Wallpaper.there); assertEquals(Wallpaper.roles(false)!!.surface, Look.now.bg)
+        compose.onNodeWithContentDescription("Wallpaper colors").performScrollTo().assertExists(); compose.onNodeWithContentDescription("Forest colors").performScrollTo().performClick()
+        compose.waitUntil(5_000) { Look.now.bg == rolesFrom(PalettePreset.FOREST.accent, false).surface }
+        compose.onNodeWithText("Dark").performScrollTo().performClick(); compose.waitUntil(5_000) { Look.now.dark && Look.now.you }
+        compose.onNodeWithContentDescription("Wallpaper colors").performScrollTo().performClick(); compose.waitUntil(5_000) { Look.now.bg == Wallpaper.roles(true)!!.surface }
+        runBlocking { store.setTemplate(AppTemplate.GTA6); store.setMode(ThemeMode.SYSTEM) }
+    }
+
+    @Test fun `a dialog says Cancel and Save in every look, and asks before something is lost`() {
+        var asked by mutableStateOf(0); val done = mutableListOf<String>()
+        compose.setContent { AppTheme {
+            if (asked == 1) Panel("Log Weight", { asked = 0 }, listOf("Cancel" to { asked = 0 }, "Delete" to { done += "deleted" }, "Save" to { done += "saved"; asked = 0 })) { MainButton("Inside") { done += "inside" } }
+            if (asked == 2) ConfirmPanel("Delete it?", "It's gone then.", "Delete", { asked = 0 }) { done += "confirmed" }
+            if (asked == 3) Panel("Read Only", { asked = 0 }) { MainButton("Inside") { } }
+        } }
+        for (t in AppTemplate.entries) {
+            runBlocking { lookStore(app).setTemplate(t) }; compose.waitUntil(5_000) { Look.now.template == t }; done.clear()
+            compose.runOnIdle { asked = 1 }; compose.waitForIdle()
+            compose.onNodeWithText("Inside").performClick(); compose.onNodeWithText("Delete").performClick(); compose.onNodeWithText("Save").performClick()
+            compose.waitUntil(5_000) { asked == 0 }; assertEquals("$t", listOf("inside", "deleted", "saved"), done.toList())
+            compose.runOnIdle { asked = 2 }; compose.waitForIdle(); compose.onNodeWithText("It's gone then.").assertExists(); compose.onNodeWithText("Delete").performClick()
+            compose.waitUntil(5_000) { asked == 0 }; assertEquals("$t", "confirmed", done.last())
+            compose.runOnIdle { asked = 3 }; compose.waitForIdle()
+            // A cross on an iPhone, and the word in the others
+            if (t == AppTemplate.LIQUID_GLASS) compose.onNodeWithContentDescription("Close", useUnmergedTree = true).performClick() else compose.onNodeWithText("Close").performClick()
+            compose.waitUntil(5_000) { asked == 0 }
+        }
+        runBlocking { lookStore(app).setTemplate(AppTemplate.GTA6) }
+    }
+
+    @Test fun `a row is deleted by a long swipe, and by the button of a short one`() {
+        var gone = 0
+        runBlocking { lookStore(app).setTemplate(AppTemplate.LIQUID_GLASS) }
+        compose.setContent { AppTheme { Box(Modifier.size(300.dp, 60.dp)) { SwipeAway("set 1", Modifier.testTag("row"), { gone++ }) { Box(Modifier.size(300.dp, 60.dp)) } } } }
+        fun swipe(share: Float) = compose.onNodeWithTag("row").performTouchInput { down(Offset(width * 0.95f, height / 2f)); repeat(10) { moveBy(Offset(-width * share / 10, 0f)); advanceEventTime(40) }; advanceEventTime(400); up() }
+        swipe(0.12f); compose.waitForIdle(); assertEquals("a nudge does nothing", 0, gone); compose.onNodeWithContentDescription("Delete set 1", useUnmergedTree = true).assertDoesNotExist()
+        swipe(0.35f); compose.waitForIdle(); assertEquals(0, gone); compose.onNodeWithContentDescription("Delete set 1", useUnmergedTree = true).performClick(); assertEquals("the button", 1, gone)
+        swipe(0.7f); compose.waitUntil(5_000) { gone == 2 }
+        runBlocking { lookStore(app).setTemplate(AppTemplate.GTA6) }
     }
 
     @Test fun `the lens follows a finger to the nearest tab, and a tap works as before`() {
@@ -113,13 +159,13 @@ class TemplateTest {
         runBlocking { lookStore(app).setTemplate(AppTemplate.GTA6) }
         compose.setContent { AppTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
             val folds = Look.now.signature
-            StatCard("Strength", "2/4 workouts this week", "Novice • Level 2/5", Pink, 2f, Glyph.Heart, null, {}, if (folds) Fold(open) { flips++; open = !open } else null, { doubles++ }, info = { standards++ }, chip = true, way = "45% to Intermediate") {
+            StatCard("Strength", "2/4 workouts this week", "Novice, level 2/5", Pink, 2f, Glyph.Heart, null, {}, if (folds) Fold(open) { flips++; open = !open } else null, { doubles++ }, info = { standards++ }, chip = true, way = "45% to Intermediate") {
                 MainButton("Open Workout Log") { log++ }
             }
             NavCard(Ico.Trend, "Progress", "Trends & Body Composition") { progress++ }
         } } }
         compose.waitUntil(5_000) { Look.now.signature }
-        compose.onNodeWithText("Open Workout Log").performClick(); compose.onNodeWithText("Novice • Level 2/5").performClick()
+        compose.onNodeWithText("Open Workout Log").performClick(); compose.onNodeWithText("Novice, level 2/5").performClick()
         compose.onNodeWithText("45% to Intermediate", useUnmergedTree = true).assertExists(); compose.onNodeWithContentDescription("Strength, 45% to Intermediate", useUnmergedTree = true).assertExists()
         assertEquals("the buttons do their own thing", listOf(1, 1, 0), listOf(log, standards, flips))
         compose.onNodeWithContentDescription("Collapse Strength", useUnmergedTree = true).performClick()

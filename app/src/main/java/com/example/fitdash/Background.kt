@@ -13,7 +13,7 @@ fun backgroundScope(on: CoroutineDispatcher): CoroutineScope =
     CoroutineScope(SupervisorJob() + on + CoroutineExceptionHandler { _, e -> Log.e("FitDash", "Work in the background failed", e); Crashes.note("Work in the background failed", e) })
 
 /** For a background job whose trouble has no message of its own. The details go to Android's log. */
-fun unexpected(e: Throwable): String { Log.e("FitDash", "Unexpected", e); Crashes.note("Something unexpected", e); return "Something went wrong. Try again." }
+fun unexpected(e: Throwable): String { Log.e("FitDash", "Unexpected", e); Crashes.note("Something unexpected", e); return "That didn't work, and FitDash doesn't know why. Try again. Settings, Updates & Setup, Crash Log has the details." }
 
 /**
  * Runs `work` and hands back what went wrong instead of throwing it, whatever it is: a permission that was taken away, Health Connect restarting, a database

@@ -1,11 +1,11 @@
 """Prints which parts of the app to try on emulators, from [emulator] or [emulator: ai scan] in the commit message, as the build's matrix."""
 import json, os, re
 
-PARTS = ['app', 'looks', 'glass', 'food', 'meals', 'data', 'scan', 'ai', 'setup', 'update', 'timer', 'trackers', 'training', 'places', 'alarm']
+PARTS = ['app', 'looks', 'glass', 'you', 'food', 'meals', 'data', 'scan', 'ai', 'setup', 'update', 'timer', 'trackers', 'training', 'places', 'alarm']
 # The timer lives by Android's rules for background work, and those change with every version
 VERSIONS = {'timer': [33, 34, 35, 36]}
 # Asked for with "wide", and before a release: what people do most, from Android 14 to 17
-WIDE = {'timer': [33, 34, 35, 36, '37.0'], 'app': [34, 35, 36, '37.0'], 'setup': [34, 35, 36, '37.0'], 'food': [34, '37.0'], 'training': [34, '37.0'], 'places': [34, '37.0'], 'trackers': [34, 36, '37.0'], 'glass': [34, 36, '37.0']}
+WIDE = {'timer': [33, 34, 35, 36, '37.0'], 'app': [34, 35, 36, '37.0'], 'setup': [34, 35, 36, '37.0'], 'food': [34, '37.0'], 'training': [34, '37.0'], 'places': [34, '37.0'], 'trackers': [34, 36, '37.0'], 'glass': [34, 36, '37.0'], 'you': [34, '37.0']}
 
 message = os.environ.get('MESSAGE', '')
 # Typed in when the workflow is started by hand

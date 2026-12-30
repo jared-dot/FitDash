@@ -2,6 +2,7 @@ package com.example.fitdash
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -44,12 +45,15 @@ class LookTest {
 
     @Test fun `the other templates follow the mode and the accent`() {
         for (t in AppTemplate.entries - AppTemplate.GTA6) {
+            val glass = t == AppTemplate.LIQUID_GLASS
             assertTrue(palette(Appearance(t, ThemeMode.SYSTEM), true).dark); assertFalse(palette(Appearance(t, ThemeMode.SYSTEM), false).dark)
             assertFalse("light stays light at night", palette(Appearance(t, ThemeMode.LIGHT), true).dark); assertTrue(palette(Appearance(t, ThemeMode.DARK), false).dark)
-            assertEquals("its own accent until you pick one", t.accent.onLight, palette(Appearance(t, ThemeMode.LIGHT), false).accent)
-            for (a in AccentPreset.entries) { assertEquals(a.onLight, palette(Appearance(t, ThemeMode.LIGHT, a), false).accent); assertEquals(if (t == AppTemplate.LIQUID_GLASS) a.onDarkGlass else a.onDark, palette(Appearance(t, ThemeMode.DARK, a), false).accent) }
+            // Material You takes its colors from the wallpaper or a palette, and has no accents
+            if (t == AppTemplate.MATERIAL_YOU) continue
+            assertEquals("its own accent until you pick one", if (glass) t.accent.onLightGlass else t.accent.onLight, palette(Appearance(t, ThemeMode.LIGHT), false).accent)
+            for (a in AccentPreset.entries) { assertEquals(if (glass) a.onLightGlass else a.onLight, palette(Appearance(t, ThemeMode.LIGHT, a), false).accent); assertEquals(if (t == AppTemplate.LIQUID_GLASS) a.onDarkGlass else a.onDark, palette(Appearance(t, ThemeMode.DARK, a), false).accent) }
         }
-        assertEquals("eight looks, none like another", 7, (listOf(Night) + (AppTemplate.entries - AppTemplate.GTA6).flatMap { t -> listOf(true, false).map { palette(Appearance(t), it) } }).map { listOf(it.bg, it.card, it.ink) }.distinct().size)
+        assertEquals("nine looks, none like another", 9, (listOf(Night) + (AppTemplate.entries - AppTemplate.GTA6).flatMap { t -> listOf(true, false).map { palette(Appearance(t), it) } }).map { listOf(it.bg, it.card, it.ink) }.distinct().size)
     }
 
     @Test fun `the choices are kept, and a locked template can't be changed`() {
@@ -92,8 +96,29 @@ class LookTest {
         }
     }
 
+    @Test fun `Material You makes a whole screen out of one color`() {
+        for (seed in PalettePreset.entries.map { it.accent } + AccentPreset.BLUE.onLight) for (dark in listOf(true, false)) {
+            val x = rolesFrom(seed, dark)
+            assertTrue("the page, a card and a dialog are three different surfaces", listOf(x.surface, x.container, x.high).let { l -> l.zipWithNext().all { (a, b) -> if (dark) a.luminance() < b.luminance() else a.luminance() > b.luminance() } })
+            for (ground in listOf(x.surface, x.container, x.high, x.secondaryContainer)) assertTrue("words on any of them", contrast(x.onSurface, ground) >= 7f)
+            assertTrue(contrast(x.primary, x.high) >= 4.5f && contrast(x.onVariant, x.high) >= 4.5f)
+        }
+        // A lightness means the same for every color, or one of them could end up unreadable
+        for (hue in listOf(0.0, 90.0, 180.0, 270.0)) for (tone in listOf(6, 40, 80, 94)) assertEquals("hue $hue at $tone", Tones(0.0, 0.0).at(tone).luminance(), Tones(hue, 0.13).at(tone).luminance(), 0.006f)
+        assertEquals(Color.Black, Tones(20.0, 0.1).at(0)); assertEquals(Color.White, Tones(20.0, 0.1).at(100))
+        val blue = Tones.of(Color(0xFF0A5BC8)); assertEquals("a blue stays blue when it gets lighter", blue.hue, Tones.of(blue.at(80)).hue, 3.0)
+        assertEquals("a warning hardly moves", 11.0, hueToward(26.0, 260.0), 0.01); assertEquals(5.0, hueToward(0.0, 10.0), 0.01); assertEquals("the short way round", 355.0, hueToward(350.0, 0.0), 0.01)
+        assertNotEquals("a palette of your own recolors all of it", palette(Appearance(AppTemplate.MATERIAL_YOU, ThemeMode.LIGHT, palette = PalettePreset.FOREST), false).card, palette(Appearance(AppTemplate.MATERIAL_YOU, ThemeMode.LIGHT, palette = PalettePreset.BERRY), false).card)
+    }
+
+    @Test fun `buttons on glass carry white words, as they do on an iPhone`() {
+        for (dark in listOf(true, false)) { val p = palette(Appearance(AppTemplate.LIQUID_GLASS, if (dark) ThemeMode.DARK else ThemeMode.LIGHT), dark); Look.show(p); assertEquals(Color.White, textOnButton(buttonFill(p.accent))) }
+        for (a in PalettePreset.entries) { val p = palette(Appearance(AppTemplate.LIQUID_GLASS, ThemeMode.DARK, palette = a), true); Look.show(p); val fill = buttonFill(p.accent); assertTrue("$a", contrast(textOnButton(fill), fill) >= 4.4f) }
+        Look.show(Night); assertEquals("and nowhere else", Pink, buttonFill(Pink))
+    }
+
     @Test fun `a card's number comes first`() {
-        assertEquals("5,204" to " / 6,500", leadOf("5,204 / 6,500")); assertEquals("7h 48m" to " • Score 82", leadOf("7h 48m • Score 82")); assertEquals("8h" to "", leadOf("8h")); assertEquals("25m" to "", leadOf("25m"))
+        assertEquals("5,204" to " / 6,500", leadOf("5,204 / 6,500")); assertEquals("7h 48m" to ", score 82", leadOf("7h 48m, score 82")); assertEquals("8h" to "", leadOf("8h")); assertEquals("25m" to "", leadOf("25m"))
         assertEquals("2/4" to " workouts this week", leadOf("2/4 workouts this week")); assertEquals("170.8 lbs" to " / 165 lbs", leadOf("170.8 lbs / 165 lbs")); assertEquals("0" to " / 1,700 kcal", leadOf("0 / 1,700 kcal"))
         assertNull(leadOf("No sleep recorded"))
     }

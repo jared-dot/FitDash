@@ -219,6 +219,10 @@ fun TimeRow(label: String, minutes: Int?, empty: String, open: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TimePanel(title: String, start: Int, canClear: Boolean, close: () -> Unit, save: (Int?) -> Unit) {
+    // The wheels of an iPhone, or Android's clock
+    if (Look.now.glass) { var at by remember { mutableIntStateOf(start) }
+        Panel(title, close, listOfNotNull("Cancel" to close, if (canClear) "Clear" to { save(null) } else null, "Save" to { save(at) })) { TimeWheels(start) { at = it } }
+        return }
     val state = rememberTimePickerState(start / 60, start % 60, false)
     Panel(title, close, listOfNotNull("Cancel" to close, if (canClear) "Clear" to { save(null) } else null, "Save" to { save(state.hour * 60 + state.minute) })) {
         TimePicker(state, Modifier.align(Alignment.CenterHorizontally), colors = TimePickerDefaults.colors(

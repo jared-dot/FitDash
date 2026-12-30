@@ -30,10 +30,10 @@ private val others = listOf(
     "Strava" to "If its app offers Health Connect in its settings, turn that on. A direct connection needs a secret that an app without a server can't keep safe.",
     "Mealie" to "There's no direct connection. In the Food Diary, import the recipe from its original web page under Recipes, From a Link.", "Tandoor" to "There's no direct connection. In the Food Diary, import the recipe from its original web page under Recipes, From a Link.")
 
-/** One app in the list, in the same card as everything else in the chosen look. */
+/** One app in the list. */
 @Composable
 private fun AppCard(name: String, color: Color, about: String, status: String, statusColor: Color, open: () -> Unit) =
-    Row(Modifier.fillMaxWidth().card().clickable(role = Role.Button, onClick = open).padding(start = 14.dp, end = 10.dp, top = 13.dp, bottom = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(start = 14.dp, end = 10.dp, top = 13.dp, bottom = 13.dp), verticalAlignment = Alignment.CenterVertically) {
         val fill = fillOf(color)
         Box(Modifier.size(44.dp).clip(SmallShape).background(fill), contentAlignment = Alignment.Center) { Text(name.take(1), color = textOn(fill), fontSize = 20.sp, fontWeight = FontWeight.Bold) }
         Column(Modifier.weight(1f).padding(horizontal = 13.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -60,18 +60,17 @@ fun AppsAndDevices(granted: Set<String>?, resumes: Int, changed: () -> Unit, ope
 
     Segments(listOf("All", "Connected"), tab) { tab = it }
     val all = tab == 0
-    if (all || localOn) AppCard("Health Connect", Teal, "Steps, sleep, food, weight and body fat from the apps on this phone",
-        when { !available -> "Unavailable"; granted == null -> "Checking…"; !localOn -> "Not connected"; missing.isEmpty() -> "Connected"; else -> "Connected, but not to ${missing.joinToString(" or ")}" },
-        if (localOn && missing.isEmpty()) Green else if (granted == null) Muted else Orange) { open(SettingsPage.HEALTH) }
-    if (all || googleOn) AppCard("Google Health", Blue, "Steps, sleep, activities, heart and recovery readings, weight and body fat straight from your Google account",
-        when { GoogleHealth.running -> "Syncing…"; googleOn && googleError != null -> "Connected, with a problem"; googleOn -> "Connected"; googleError != null -> "Needs a new sign-in"; else -> "Not connected" },
-        if (googleOn && googleError == null) Green else if (googleError != null) Orange else Muted) { open(SettingsPage.GOOGLE) }
-    if (all || renpho != null) AppCard("Renpho Health", Violet, "Weight and body fat from your scale, through Health Connect",
-        if (renpho != null) "Connected. Last weigh-in: ${dayTitle(renpho)}" else "Not set up", if (renpho != null) Green else Muted) { open(SettingsPage.RENPHO) }
     val latest = ring?.latest?.values?.maxOrNull()
-    if (all || latest != null) AppCard("RingConn", Green, "Sleep, steps, heart rate and blood oxygen from your ring, through Health Connect",
-        if (latest != null) "Connected. Last reading: ${dayTitle(latest.toLocalDate())}" else "Not set up", if (latest != null) Green else Muted) { open(SettingsPage.RINGCONN) }
-    if (!all && !localOn && !googleOn && renpho == null) Text("Nothing is connected yet. Health Connect is the quickest way to start.", Modifier.padding(horizontal = 4.dp, vertical = 8.dp), color = Muted, fontSize = 14.sp)
+    // One list, like every other list of rows in Settings
+    val connections = listOfNotNull<@Composable () -> Unit>(if (all || localOn) ({ AppCard("Health Connect", Teal, "Steps, sleep, food, weight and body fat from the apps on this phone",
+        when { !available -> "Unavailable"; granted == null -> "Checking…"; !localOn -> "Not connected"; missing.isEmpty() -> "Connected"; else -> "Connected, but not to ${missing.joinToString(" or ")}" },
+        if (localOn && missing.isEmpty()) Green else if (granted == null) Muted else Orange) { open(SettingsPage.HEALTH) } }) else null, if (all || googleOn) ({ AppCard("Google Health", Blue, "Steps, sleep, activities, heart and recovery readings, weight and body fat straight from your Google account",
+        when { GoogleHealth.running -> "Syncing…"; googleOn && googleError != null -> "Connected, with a problem"; googleOn -> "Connected"; googleError != null -> "Needs a new sign-in"; else -> "Not connected" },
+        if (googleOn && googleError == null) Green else if (googleError != null) Orange else Muted) { open(SettingsPage.GOOGLE) } }) else null, if (all || renpho != null) ({ AppCard("Renpho Health", Violet, "Weight and body fat from your scale, through Health Connect",
+        if (renpho != null) "Connected. Last weigh-in: ${dayTitle(renpho)}" else "Not set up", if (renpho != null) Green else Muted) { open(SettingsPage.RENPHO) } }) else null, if (all || latest != null) ({ AppCard("RingConn", Green, "Sleep, steps, heart rate and blood oxygen from your ring, through Health Connect",
+        if (latest != null) "Connected. Last reading: ${dayTitle(latest.toLocalDate())}" else "Not set up", if (latest != null) Green else Muted) { open(SettingsPage.RINGCONN) } }) else null)
+    if (connections.isNotEmpty()) Rows(*connections.toTypedArray())
+    if (connections.isEmpty()) Text("Nothing is connected yet. Health Connect is the quickest way to start.", Modifier.padding(horizontal = 4.dp, vertical = 8.dp), color = Muted, fontSize = 14.sp)
 
     val apps = HealthSources.shared.filter { a -> !Health.arrived[a.id]?.latest.isNullOrEmpty() || HealthKind.entries.any { HealthSources.chosen(context, it) == a.id } }
     if (googleOn || apps.isNotEmpty()) {

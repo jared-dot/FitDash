@@ -40,6 +40,7 @@ fun SegmentedRing(progress: Float, color: Color, glyph: Glyph, label: String, ma
     when (p.template) {
         AppTemplate.GTA6 -> Canvas(said.size(88.dp)) { ring(progress, color, glyph, mark, ink, p.track, p.card, segments) }
         AppTemplate.LIQUID_GLASS -> Canvas(said.size(80.dp)) { closedRing(progress / segments, fill, glyph, mark, ink, fill.copy(alpha = if (p.dark) 0.24f else 0.18f), null, 0.115f, p.bg) }
+        AppTemplate.MATERIAL_YOU -> Canvas(said.size(76.dp)) { closedRing(progress / segments, fill, glyph, mark, ink, p.track, p.card, 0.095f, p.card) }
         AppTemplate.WARM_PAPER -> Canvas(said.size(76.dp)) { closedRing(progress / segments, fill, glyph, mark, ink, p.track, p.card, 0.07f, p.card) }
         // A number here, and a wide bar along the bottom of the card
         AppTemplate.SWISS -> Text(if (segments == 4) "${(progress / segments * 100).roundToInt().coerceIn(0, 999)}%" else "%.1f / $segments".format(progress), said, color = if (mark != null) color else p.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -54,6 +55,7 @@ fun SmallRing(share: Float, color: Color, glyph: Glyph) {
     when (p.template) {
         AppTemplate.GTA6 -> Canvas(Modifier.size(42.dp)) { ring(share * 4, color, glyph, null, p.ink, p.track, p.card) }
         AppTemplate.LIQUID_GLASS -> Canvas(Modifier.size(40.dp)) { closedRing(share, fill, glyph, null, p.ink, fill.copy(alpha = if (p.dark) 0.24f else 0.18f), null, 0.115f, p.bg) }
+        AppTemplate.MATERIAL_YOU -> Canvas(Modifier.size(40.dp)) { closedRing(share, fill, glyph, null, p.ink, p.track, p.card, 0.10f, p.card) }
         AppTemplate.WARM_PAPER -> Canvas(Modifier.size(40.dp)) { closedRing(share, fill, glyph, null, p.ink, p.track, p.card, 0.08f, p.card) }
         AppTemplate.SWISS -> Canvas(Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(5.dp)) {
             drawRect(p.track)

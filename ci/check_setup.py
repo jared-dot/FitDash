@@ -31,7 +31,7 @@ def guide():
     # Closing the app halfway loses nothing
     fresh()
     expect(find('Step 3 of 7') and find('Choose Your Look'), 'the guide continues where it was, with the look')
-    expect(find('in Settings', False) and all(find(x) for x in ('GTA 6', 'Liquid Glass', 'Swiss Editorial', 'Warm Paper')), 'every look is there, and it says where to change it later')
+    expect(find('in Settings', False) and all(find(x) for x in ('GTA 6', 'Liquid Glass', 'Swiss Editorial', 'Warm Paper', 'Material You')), 'every look is there, and it says where to change it later')
     shot('43_guide_look', log=True)
     tap('Back', scroll=False)
     expect(find('Sam') and find('30') and find('155'), 'and the answers are still there')

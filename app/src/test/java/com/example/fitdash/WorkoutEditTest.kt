@@ -211,7 +211,7 @@ class WorkoutEditTest {
         val store = lookStore(app)
         runBlocking(Dispatchers.IO) { db.clearAllTables(); store.setTemplate(AppTemplate.WARM_PAPER) }
         compose.setContent { AppTheme { LogFixture(db.sets()) } }
-        for (t in listOf(AppTemplate.WARM_PAPER, AppTemplate.SWISS, AppTemplate.LIQUID_GLASS, AppTemplate.GTA6)) {
+        for (t in listOf(AppTemplate.WARM_PAPER, AppTemplate.SWISS, AppTemplate.LIQUID_GLASS, AppTemplate.MATERIAL_YOU, AppTemplate.GTA6)) {
             runBlocking { store.setTemplate(t) }
             compose.waitUntil(10_000) { Look.now.template == t }
             compose.onNodeWithText("Nothing logged yet").assertExists()

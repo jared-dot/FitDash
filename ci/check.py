@@ -454,8 +454,8 @@ def update():
     alive('the update prompt')
 
 
-def tour(looks):
-    """The main screens in each of these looks."""
+def tour(looks, log=False):
+    """The main screens in each of these looks. With `log` the pictures are in the job's log as well."""
     fresh()
     for label, mode in looks:
         name = label.split()[0].lower() + '_' + mode.lower()
@@ -465,12 +465,12 @@ def tour(looks):
         tap(label)
         tap(mode)
         time.sleep(1)
-        shot(f'50_{name}_settings')
+        shot(f'50_{name}_settings', log=log)
         back()
         back()
         time.sleep(1)
         up()
-        shot(f'51_{name}_home')
+        shot(f'51_{name}_home', log=log)
         expect(shows('Workout window') and shows('Protein window') and shows('4-week trend'), f'{label}, {mode}: every card is open')
         up()
         shows('Collapse Strength')
@@ -481,7 +481,7 @@ def tour(looks):
         shows('4-week trend')
         expect(shows('Log Weight') or shows('Open Weight & Body'), 'with its buttons')
         expect(not find('Trends & Body Composition') and not find('Recovery, Sleep & Vitals'), 'without the rows that stand in for the bar')
-        shot(f'52_{name}_home_end')
+        shot(f'52_{name}_home_end', log=log)
         for tab, title in (('Food', 'Diary'), ('Workouts', 'Log'), ('Progress', '7 days'), ('Health', 'Recovery')):
             tap_last(tab)
             time.sleep(1)
@@ -489,7 +489,7 @@ def tour(looks):
             # The emulator itself is light, so a page that asked Android instead of the app would show here
             light = ground()
             expect(light > 200 if mode == 'Light' else light < 60, f'{label}, {mode}: {tab} has the right ground: {light}')
-            shot(f'53_{name}_{tab.lower()}')
+            shot(f'53_{name}_{tab.lower()}', log=log)
         tap('Home', scroll=False)
         up()
         alive(name)
@@ -498,10 +498,107 @@ def tour(looks):
 def glass():
     """On its own, because an emulator draws glass without a graphics chip and takes its time."""
     small()
-    tour((('Liquid Glass', 'Light'),))
+    tour((('Liquid Glass', 'Light'),), log=True)
     glass_in_light()
+    sheets('light')
     tour((('Liquid Glass', 'Dark'),))
+    sheets('dark')
     drag()
+
+
+def sheets(mode):
+    """What an iPhone has: large titles that make room, sheets with Cancel and Save at the top, wheels, menus with a tick, and an alert."""
+    fresh()
+    tap('Settings')
+    time.sleep(1)
+    up()
+    shot(f'54j_{mode}_settings', log=True)
+    sh('input swipe 540 1500 540 700 500')
+    time.sleep(1)
+    shot(f'54k_{mode}_settings_scrolled', log=True)
+    back()
+    tap_last('Food')
+    time.sleep(1)
+    tap('Today', scroll=False)
+    time.sleep(0.8)
+    shot(f'54l_{mode}_calendar', log=True)
+    back()
+    tap_last('Progress')
+    time.sleep(1)
+    tap('Log Weight')
+    time.sleep(1.2)
+    shot(f'54m_{mode}_sheet', log=True)
+    cancel, save, title = find('Cancel'), find('Save'), find('Log Weight')
+    expect(cancel and save and title and cancel[2] < title[2] < save[2] and abs(cancel[3] - save[3]) < 30, 'Cancel is at the start of the sheet and Save at its end')
+    sh(f'input swipe 540 {title[3]} 540 {title[3] + 700} 250')
+    time.sleep(1.5)
+    expect(not find('Cancel'), 'a sheet can be pulled down to close it')
+    fresh()
+    settings_page('Sleep & Bedtime')
+    tap('Target bedtime' if find('Target bedtime') else 'Bedtime', scroll=False)
+    time.sleep(1.2)
+    shot(f'54n_{mode}_wheels', log=True)
+    back()
+    time.sleep(0.5)
+    fresh()
+    open_log()
+    tap('More options', scroll=False)
+    time.sleep(1)
+    shot(f'54o_{mode}_menu', log=True)
+    back()
+    time.sleep(0.5)
+    first = [x for x in nodes() if x[0] in LIFTS + ('Barbell Bench Press',)]
+    if first:
+        hold(first[0][0])
+        tap('Delete selected', scroll=False)
+        time.sleep(1)
+        shot(f'54p_{mode}_alert', log=True)
+        expect(find('Remove') and find('Cancel'), 'it asks before a workout loses an exercise')
+        tap('Cancel', scroll=False)
+        time.sleep(0.5)
+        back()
+    alive('sheets on glass')
+
+
+def material():
+    """Android's own style, in the wallpaper's colors: dialogs in the middle, sheets at the bottom and a pill on the bar."""
+    tour((('Material You', 'Light'), ('Material You', 'Dark')), log=True)
+    tap('Settings')
+    time.sleep(1)
+    up()
+    shot('57a_you_settings', log=True)
+    back()
+    tap_last('Progress')
+    time.sleep(1)
+    tap('Log Weight')
+    time.sleep(1.2)
+    shot('57b_you_dialog', log=True)
+    expect(find('Cancel') and find('Save'), 'a dialog has its answers')
+    tap('Cancel', scroll=False)
+    open_tab('Body')
+    time.sleep(1)
+    shot('57c_you_body', log=True)
+    tap_last('Workouts')
+    time.sleep(1)
+    tap('Add exercise', scroll=False)
+    time.sleep(1.5)
+    shot('57d_you_exercises', log=True)
+    tap('Options for ', exact=False, scroll=False)
+    time.sleep(1.2)
+    shot('57e_you_sheet', log=True)
+    back()
+    time.sleep(0.5)
+    back()
+    # Another wallpaper isn't needed to see the colors change
+    tap('Settings') if find('Settings') else (tap_last('Home'), up(), tap('Settings'))
+    up()
+    tap('Appearance')
+    tap('Forest colors')
+    time.sleep(1.5)
+    shot('57f_you_forest', log=True)
+    tap('Wallpaper colors')
+    time.sleep(1)
+    alive('Material You')
 
 
 def glass_in_light():
@@ -796,13 +893,13 @@ def macros():
     expect(shows(' g left', False), 'then what is left')
     shot('58_macros_left')
     tap('Show Percent Share')
-    expect(shows('Carbs • '), 'then the shares')
+    expect(shows('Carbs ', False) and find('%', False), 'then the shares')
     shot('59_macros_share')
     fresh()
     card('Nutrition')
     expect(shows('Percent Share'), 'and it stays that way after a restart')
     tap('Open Food Diary')
-    expect(shows('Fat • '), 'also in the diary')
+    expect(shows('Fat ', False) and find('%', False), 'also in the diary')
     shot('59b_macros_diary')
     tap('Show Consumed / Goal')
 
@@ -1231,14 +1328,14 @@ def exercises_and_muscles():
     expect(find('Exercises for Chest') and find('Exercises for Lats'), 'the body is there right away, front and back')
     tap('Abs', scroll=False)
     time.sleep(1)
-    expect(chip('Abs') and find('MAINLY ABS') and find('Cable Crunch'), 'a chip picks its muscles on the body and in the list')
+    expect(chip('Abs') and find('Mainly Abs') and find('Cable Crunch'), 'a chip picks its muscles on the body and in the list')
     shot('85_chip', log=True)
     tap('Abs', scroll=False, n=1)
     time.sleep(1)
-    expect(chip('All') and find('RECENT'), 'and the same chip again lets go')
+    expect(chip('All') and find('Recent'), 'and the same chip again lets go')
     tap('Exercises for Glutes', scroll=False)
     time.sleep(1.5)
-    expect(chip('Legs: Glutes') and find('MAINLY GLUTES'), 'a muscle on the body brings its chip into view')
+    expect(chip('Legs: Glutes') and find('Mainly Glutes'), 'a muscle on the body brings its chip into view')
     shot('85_body_tap', log=True)
     sh('input swipe 540 1700 540 900 400')
     time.sleep(1)
@@ -1246,7 +1343,7 @@ def exercises_and_muscles():
     shot('85_scrolled', log=True)
     tap('Exercises for Glutes', scroll=False)
     time.sleep(1)
-    expect(find('RECENT'), 'the same muscle again shows everything')
+    expect(find('Recent'), 'the same muscle again shows everything')
     tap('By Muscle', scroll=False)
     time.sleep(1)
     shot('85_by_muscle', log=True)
@@ -1831,6 +1928,15 @@ def set_order():
     tap('Move down', scroll=False)
     time.sleep(1.2)
     expect(order() == ['45', '185', '195', '190'], f'and buttons move it too: {order()}')
+    # Swiped away, and back again
+    last = find('190 lbs × 6')
+    sh(f'input swipe 900 {last[3]} 180 {last[3]} 500')
+    time.sleep(1.5)
+    shot('92_swiped', log=True)
+    expect(order() == ['45', '185', '195'] and find('Undo'), f'a long swipe deletes a set: {order()}')
+    tap('Undo', scroll=False)
+    time.sleep(1.5)
+    expect(order() == ['45', '185', '195', '190'], f'and it can be taken back: {order()}')
     alive('the order of the sets')
 
 
@@ -1844,6 +1950,7 @@ if __name__ == '__main__':
     parts = {'credits': (credits,), 'update': (update, credits), 'app': (seed, dashboard, strength, history, profile, settings, apps, widgets, reminder),
              'looks': (seed, macros, looks, exercises),
              'glass': (seed, glass, glass_log, glass_pages),
+             'you': (seed, material),
              'timer': (seed, timer),
              'food': (seed, check_food.diary, check_food.waste, check_food.over, check_food.quick, check_food.repair),
              'meals': (seed, check_food.diary, check_food.drafts, check_food.references, check_food.again),

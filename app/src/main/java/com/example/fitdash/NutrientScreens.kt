@@ -58,7 +58,7 @@ fun DrinksStrip(date: LocalDate, w: World) {
     var adding by remember { mutableStateOf(false) }
     @Composable fun Caffeine(modifier: Modifier = Modifier) = Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Drink("Caffeine", Gold, "${mg.roundToInt()} mg", if (mg > caffeineMost(context)) Orange else Ink) { w.go(Place.CAFFEINE) }
-        if (date <= LocalDate.now()) IconBtn(Ico.Plus, "Add caffeine", Accent, Modifier.size(38.dp)) { adding = true }
+        if (date <= LocalDate.now()) IconBtn(Ico.Plus, "Add caffeine", Accent, Modifier.size(44.dp)) { adding = true }
     }
     Column(Modifier.fillMaxWidth().card()) {
         if (large) Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) { Water(Modifier.fillMaxWidth()); Caffeine() }

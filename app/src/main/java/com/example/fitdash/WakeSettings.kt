@@ -116,7 +116,7 @@ fun AlarmSettings(resumes: Int, changed: () -> Unit) {
             Row(Modifier.clickable(role = Role.Button, onClickLabel = "Change this alarm") { editing = a }.padding(start = 16.dp, end = 14.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(clock(a.minute), color = if (a.active) Ink else Muted, fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Light)
-                    Text(listOf(a.label, a.daysText, a.task.label).filter { it.isNotBlank() }.joinToString(" • "), color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
+                    Text(listOf(a.label, a.daysText, a.task.label).filter { it.isNotBlank() }.joinToString(", "), color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
                 }
                 Switcher(a.active, "${clock(a.minute)} alarm") { on -> save(a.copy(active = on)) }
             }

@@ -20,11 +20,11 @@
 
 <br>
 
-## Four looks. One tap.
+## Five looks. One tap.
 
 <img src="docs/looks.webp" width="100%" alt="The same dashboard changing from GTA 6 to Liquid Glass in light and dark, Swiss Editorial and Warm Paper">
 
-Start with the phone from a certain neon-soaked city. Switch to glass, print or paper whenever you feel like it. Three of the four come in light and dark, and all of them wear any of eight palettes.
+Start with the phone from a certain neon-soaked city. Switch to glass that feels like an iPhone, to Android's own Material You in the colors of your wallpaper, to print or to paper whenever you feel like it. Four of the five come in light and dark, and all of them wear any of eight palettes.
 
 ## Glass that behaves like glass
 

@@ -83,7 +83,7 @@ fun MacroSection(protein: Double, carbs: Double, fat: Double, t: Targets, wide: 
             val parts = listOf(Triple("Carbs", share?.carbs ?: 0, Teal), Triple("Fat", share?.fat ?: 0, Violet), Triple("Protein", share?.protein ?: 0, Pink))
             StackedBar(parts.map { it.second to it.third }, parts.joinToString(", ") { "${it.first} ${it.second}%" })
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                parts.forEach { (name, percent, color) -> Text("$name • $percent%", color = color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+                parts.forEach { (name, percent, color) -> Text("$name $percent%", color = color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
             }
             Text(if (share == null) "Shares show up once something is logged." else "Share of the calories from macros", color = Muted, fontSize = 12.sp)
         } else if (wide) rows.forEach { (name, p, color) ->

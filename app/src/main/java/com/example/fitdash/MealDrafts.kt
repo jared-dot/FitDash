@@ -269,7 +269,7 @@ object DraftQueue {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val why = if (e is IOException) e.message ?: "Something went wrong. Try again." else unexpected(e)
+                val why = if (e is IOException) e.message ?: "The connection broke off. Try again." else unexpected(e)
                 // No connection, a refused key or a used-up limit would stop the next one as well. An answer that couldn't be read wouldn't.
                 val all = e is AiProblem && e.kind !in setOf(AiTrouble.UNREADABLE, AiTrouble.REFUSED, AiTrouble.BLIND, AiTrouble.TIMEOUT, AiTrouble.TOO_LONG)
                 val failed = (if (all) dao.askedDrafts().map { it.id } else emptyList()) + d.id

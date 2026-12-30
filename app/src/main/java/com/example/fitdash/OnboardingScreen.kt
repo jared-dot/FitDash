@@ -167,7 +167,7 @@ private fun ProfileStep(dao: SetDao, profile: BodyProfile, lastWeight: Double?, 
     }
     Glass {
         Text("Your daily targets", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-        if (result == null) Text("Fill in the boxes above and they're worked out here. Without them, FitDash starts with %,d kcal.".format(t.kcal), color = Muted, fontSize = 14.sp)
+        if (result == null) Text("They're worked out from your height, weight, age and activity. Without those, FitDash starts with %,d kcal.".format(t.kcal), color = Muted, fontSize = 14.sp)
         else {
             Text("%,d kcal".format(result.kcal), color = Gold, fontSize = 27.sp, fontWeight = FontWeight.SemiBold)
             Text("Protein ${result.protein} g, carbs ${result.carbs} g, fat ${result.fat} g", color = Ink, fontSize = 15.sp)

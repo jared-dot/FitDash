@@ -177,7 +177,7 @@ private fun SearchScreen(w: World, back: () -> Unit) {
             ).filter { it.second.isNotEmpty() }
         }
     }
-    Page({ TopBar("Search", back); Entry(query, { query = it }, null, Modifier.fillMaxWidth().padding(bottom = 10.dp), placeholder = "Foods, exercises, settings and more") }) {
+    Page({ TopBar("Search", back); SearchBar(query, "Foods, exercises, settings and more", Modifier.padding(bottom = 10.dp)) { query = it } }) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(top = pagePad.top, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (hits.isEmpty()) item { Text(if (q.length < 2) "Type at least two letters." else "Nothing found for \"$q\".", color = Muted, fontSize = 15.sp) }
             items(hits, key = { it.first }) { (group, list) -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { GroupTitle(group); Rows(*list.map { h -> @Composable { SettingRow(h.title, detail = h.detail, onClick = h.open) } }.toTypedArray()) } }

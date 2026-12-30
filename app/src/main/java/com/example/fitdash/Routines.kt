@@ -320,7 +320,7 @@ private fun PlanSetsPanel(plan: RoutineExercise, previous: List<SetEntry>, close
                     Text("${i + 1}", Modifier.width(18.dp), color = Muted)
                     Entry(row.weight, { change(row.copy(weight = it)) }, "lbs", Modifier.weight(1f), KeyboardType.Decimal)
                     Entry(row.reps, { change(row.copy(reps = it)) }, "Reps", Modifier.weight(1f), KeyboardType.Number)
-                    IconBtn(Ico.Close, "Remove set ${i + 1}", Muted, Modifier.size(36.dp)) { rows.removeAll { it.id == row.id } }
+                    IconBtn(Ico.Close, "Remove set ${i + 1}", Muted, Modifier.size(44.dp)) { rows.removeAll { it.id == row.id } }
                 }
             }
             QuietButton("Add Set", Modifier.fillMaxWidth(), icon = Ico.Plus) { rows.add((rows.lastOrNull() ?: PlanRow(0, "0", "10")).copy(id = (rows.maxOfOrNull { it.id } ?: 0) + 1)) }

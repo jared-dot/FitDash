@@ -15,7 +15,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -43,7 +45,7 @@ fun TrainingScreen(dao: SetDao, all: List<SetEntry>, lift: Lift, details: Exerci
     Page({
         // Changes the moment the last set is ticked off
         val done = remember(mine, date) { exerciseDone(mine.filter { it.date == date.toString() }) }
-        TopBar(lift.name, back, "Back to workout", if (done) "${dayTitle(date)} • Complete" else dayTitle(date)) {
+        TopBar(lift.name, back, "Back to workout", if (done) "${dayTitle(date)}, complete" else dayTitle(date)) {
             if (RestTimer.tucked) IconBtn(Ico.Hourglass, "Show the rest timer", Accent) { RestTimer.reveal() }
             IconBtn(Ico.Info, "Exercise details") { panel = Open.Info }
         }
@@ -72,12 +74,6 @@ private fun RowScope.Act(icon: Ico, label: String, said: String, tap: () -> Unit
     Text(label, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
-/** All of them on one line, without the warm-ups: "215 lbs × 10, 10, 8", or "205 × 10, 210 × 8" when the weight changed. */
-fun setsText(sets: List<SetEntry>): String = sets.filter { it.counts }.sortedBy { it.id }.let { l ->
-    if (l.isEmpty()) "" else if (l.all { it.weight == l.first().weight }) (if (l.first().weight > 0) "${fmt(l.first().weight)} lbs × " else "") + l.joinToString { "${it.reps}" } + if (l.first().weight > 0) "" else " reps"
-    else l.joinToString { "${fmt(it.weight)} × ${it.reps}" }
-}
-
 /** "185 lbs × 8", or only the reps when nothing was added to your own weight. */
 fun liftText(s: SetEntry): String = if (s.weight > 0) "${fmt(s.weight)} lbs × ${s.reps}" else plural(s.reps, "rep")
 
@@ -89,7 +85,8 @@ private fun ExerciseHead(lift: Lift, date: String, mine: List<SetEntry>, last: L
     val heavy = compareBy<SetEntry>({ it.weight }, { it.reps })
     val best = remember(counted) { counted.maxWithOrNull(heavy) }
     val strongest = remember(counted) { counted.filter { it.weight > 0 }.maxByOrNull { it.e1rm } }
-    val before = remember(last) { last.filter { it.counts }.maxWithOrNull(heavy) }
+    val worked = remember(last) { last.filter { it.counts }.sortedBy { it.id } }
+    val before = worked.firstOrNull()
     val main = works.primary.joinToString { it.label }.ifEmpty { categoryOf(lift.category, lift.name) }
     fun oneMax(s: SetEntry) = "${if (s.rough) "≈ " else ""}${Math.round(s.e1rm)} lbs"
     val folds = mine.any { it.date == date }
@@ -98,7 +95,7 @@ private fun ExerciseHead(lift: Lift, date: String, mine: List<SetEntry>, last: L
         MiniBody(workedColors(works), 62.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(main, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (before != null) Text("Last ${setsText(last)}", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (before != null) Text("Last ${setsText(worked)}", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (best != null) Text("Best ${liftText(best)}" + (strongest?.let { ", 1RM ${oneMax(it)}" } ?: ""), color = Muted, fontSize = 13.sp, lineHeight = 17.sp)
         }
         Icon24(Ico.Down, "Show more", Muted, 20.dp)
@@ -111,9 +108,9 @@ private fun ExerciseHead(lift: Lift, date: String, mine: List<SetEntry>, last: L
                 Spacer(Modifier.height(1.dp))
                 if (best == null) Text("Your last, best and estimated one-rep max show here after the first workout.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
                 else {
-                    if (before != null) Fact("Last, ${dayTitle(LocalDate.parse(before.date)).substringAfter(", ")}", setsText(last))
+                    if (before != null) Fact("Last, ${dayTitle(LocalDate.parse(before.date)).substringAfter(", ")}", setsText(worked))
                     Fact("Best", liftText(best))
-                    if (strongest != null) Fact("Est. 1RM", oneMax(strongest), Accent)
+                    if (strongest != null) Fact("Est. 1RM", oneMax(strongest))
                 }
             }
         }
@@ -155,6 +152,7 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
     val w = if (weight.isBlank()) 0.0 else weight.replace(',', '.').toDoubleOrNull()
     val r = reps.toIntOrNull()
     val valid = w != null && w >= 0 && r != null && r > 0
+    val haptics = LocalHapticFeedback.current
     val group = slots.firstOrNull { it.key == lift.name }?.superset ?: 0
     val partners = if (group == 0) emptyList() else slots.filter { it.superset == group }.map { it.key }
 
@@ -210,13 +208,14 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
                             dao.insert(listOf(SetEntry(date = date, exercise = lift.name, category = lift.category, weight = newWeight,
                                 reps = newReps, position = position, superset = slot?.superset ?: 0, at = setTime(date), rpe = rated.takeIf { effort != "off" }, warmup = warming,
                                 sessionRole = slot?.sessionRole ?: SessionRole.NONE, roleFrom = slot?.roleFrom ?: RoleFrom.AUTO)))
+                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                             finished(saved = true)
                         }
                     }
                     selectedId = null
                     rpe = null
                 }
-                if (selected != null) QuietButton("Delete", Modifier.heightIn(min = 48.dp), Red) { scope.launch { dao.delete(listOf(selected)) }; selectedId = null }
+                if (selected != null) QuietButton("Delete", Modifier.heightIn(min = 48.dp), Red) { selectedId = null; deleteSet(dao, selected) }
                 else QuietButton("Clear", Modifier.heightIn(min = 48.dp)) { weight = ""; reps = "" }
             }
         }
@@ -240,19 +239,19 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
             fun step(set: SetEntry, by: Int) { val i = today.indexOfFirst { it.id == set.id }; if (i >= 0 && i + by in today.indices) arrange(today.toMutableList().apply { add(i + by, removeAt(i)) }) }
             ReorderColumn(today, { it.id }, { arrange(it) }, hold = true) { set, handle ->
                 val i = today.indexOfFirst { it.id == set.id }.coerceAtLeast(0)
-                SetRow(set, numbers.getOrElse(i) { "" }, set.id in won, set.id == selectedId, handle, effort == "rir", if (i > 0) ({ step(set, -1) }) else null, if (i < today.lastIndex) ({ step(set, 1) }) else null,
+                SwipeAway("set ${numbers.getOrElse(i) { "" }}", delete = { if (selectedId == set.id) selectedId = null; deleteSet(dao, set) }) { SetRow(set, numbers.getOrElse(i) { "" }, set.id in won, set.id == selectedId, handle, effort == "rir", if (i > 0) ({ step(set, -1) }) else null, if (i < today.lastIndex) ({ step(set, 1) }) else null,
                     { commenting = set }, { keep { dao.update(set.copy(warmup = !set.warmup)) }; if (set.id == selectedId) warm = !set.warmup }, {
                         if (selectedId == set.id) selectedId = null
                         else { selectedId = set.id; weight = fmt(set.weight); reps = "${set.reps}"; rpe = set.rpe; warm = set.warmup }
                     }) {
                     scope.launch {
                         dao.update(set.copy(done = !set.done, at = if (set.done) null else setTime(date)))
-                        if (!set.done) finished(saved = false)
+                        if (!set.done) { haptics.performHapticFeedback(HapticFeedbackType.Confirm); finished(saved = false) }
                     }
-                }
+                } }
             }
         }
-        val hints = listOfNotNull(if (today.size > 1) "Hold a set to move it." else null, if (today.any { it.warmup }) "Warm-ups (W) don't count toward records or volume." else null, if (today.any { !it.done }) "Tick a set once it's done, or it isn't counted." else null)
+        val hints = listOfNotNull(if (today.size > 1) "Hold a set to move it, swipe it left to delete it." else "Swipe a set left to delete it.", if (today.any { it.warmup }) "Warm-ups (W) don't count toward records or volume." else null, if (today.any { !it.done }) "Tick a set once it's done, or it isn't counted." else null)
         if (hints.isNotEmpty()) Caption(hints.joinToString(" "))
     }
     if (tagging && today.isNotEmpty()) TagPanel(lift.name, role, { tagging = false }) { r -> keep { tag(dao, Session(today.first().exercise, today), r) } }
@@ -264,6 +263,9 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
         }
     }
 }
+
+/** Takes a set out, with a way back to exactly where it was. */
+private fun deleteSet(dao: SetDao, set: SetEntry) { keep { dao.delete(listOf(set)) }; Undo.offer("Deleted ${liftText(set)}") { dao.insert(listOf(set)) } }
 
 /** Marks what's in the fields as a warm-up. As tall as the buttons next to it. */
 @Composable

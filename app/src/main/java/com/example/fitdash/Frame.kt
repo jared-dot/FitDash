@@ -31,13 +31,15 @@ import java.time.format.DateTimeFormatter
 /*
  * What the parts of every tab have in common, so all of them start the same way: the tabs at the very top, under them the time a page is about, and next to that
  * what can be done there. There's no title, because the lit tabs say it already. A screen reader still hears one.
+ * Only Liquid Glass has a large one, the way an iPhone does, until you scroll.
  */
 
 /** The top of a part of a tab. The tabs stay where they are from one part to the next. `period` and `actions` share the row under them, on the parts that have them. */
 @Composable
 fun SectionTop(section: Section, open: (Section) -> Unit, back: () -> Unit, period: (@Composable () -> Unit)? = null, actions: (@Composable RowScope.() -> Unit)? = null) {
     val docked = LocalDocked.current
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp).semantics { paneTitle = section.title }, verticalAlignment = Alignment.CenterVertically) {
+    if (docked && Look.now.glass) { Spacer(Modifier.height(6.dp)); LargeTitle(section.tab.label) }
+    Row(Modifier.fillMaxWidth().padding(top = if (docked && Look.now.glass) 0.dp else 6.dp, bottom = 8.dp).semantics { paneTitle = section.title }, verticalAlignment = Alignment.CenterVertically) {
         // Where a bar at the bottom leads home, there's no need for a way back
         if (!docked) { LoneBtn(Ico.Left, "Back to dashboard", onClick = back); Spacer(Modifier.width(if (Look.now.glass) 8.dp else 2.dp)) }
         SectionTabs(section, Modifier.weight(1f), open)
@@ -133,7 +135,7 @@ fun SearchBar(query: String, hint: String, modifier: Modifier = Modifier, go: ((
 
 /** Leads to a page with more about a card. It's a line of text, so the buttons that do something stand out from the ways that lead on. */
 @Composable
-fun More(text: String, modifier: Modifier = Modifier, color: Color = Accent, open: () -> Unit) = Row(modifier.clip(SmallShape).clickable(role = Role.Button, onClick = open).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+fun More(text: String, modifier: Modifier = Modifier, color: Color = Accent, open: () -> Unit) = Row(modifier.clip(SmallShape).clickable(role = Role.Button, onClick = open).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
     Text(text, color = color, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis); Icon24(Ico.Right, null, color, 14.dp)
 }
 

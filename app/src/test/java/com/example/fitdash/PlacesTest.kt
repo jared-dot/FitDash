@@ -102,7 +102,7 @@ class PlacesTest {
         }
         compose.runOnIdle { world = world(sets, body) }
         tour("full, GTA 6")
-        for (look in listOf(AppTemplate.LIQUID_GLASS, AppTemplate.SWISS, AppTemplate.WARM_PAPER)) { runBlocking { lookStore(app).setTemplate(look); lookStore(app).setPalette(PalettePreset.OCEAN) }; compose.waitUntil(5_000) { Look.now.template == look }; tour("$look") }
+        for (look in listOf(AppTemplate.LIQUID_GLASS, AppTemplate.SWISS, AppTemplate.WARM_PAPER, AppTemplate.MATERIAL_YOU)) { runBlocking { lookStore(app).setTemplate(look); lookStore(app).setPalette(PalettePreset.OCEAN) }; compose.waitUntil(5_000) { Look.now.template == look }; tour("$look") }
     }
 
     @Test fun `everything new belongs to a tab, and drinks are one tap in the diary`() {
