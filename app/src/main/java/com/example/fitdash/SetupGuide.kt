@@ -3,9 +3,11 @@ package com.example.fitdash
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.time.LocalDate
@@ -35,7 +37,7 @@ class SetupStore(private val data: DataStore<Preferences>) {
     suspend fun finish() { data.edit { it[completed] = true; it[step] = 0 } }
 }
 
-private val Context.setupData: DataStore<Preferences> by preferencesDataStore("setup")
+private val Context.setupData: DataStore<Preferences> by preferencesDataStore("setup", ReplaceFileCorruptionHandler { emptyPreferences() })
 fun setupStore(c: Context) = SetupStore(c.applicationContext.setupData)
 
 /** Someone who's been using the app gets an update, not a welcome. They can still open the guide from Settings. */

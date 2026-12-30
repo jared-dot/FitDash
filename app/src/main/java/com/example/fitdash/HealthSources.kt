@@ -70,7 +70,22 @@ object HealthConnectSource : HealthSourceProvider {
     override suspend fun refresh(c: Context, force: Boolean): SourceData { Health.sync(c, "Refresh", force); return known(c) }
 }
 
+/**
+ * An app that hands its data over through Health Connect and can be put first there. It isn't a source of its own: its records lie in Health Connect with everyone else's, so
+ * reading them twice would only make it possible to count them twice.
+ */
+class SharedApp(val id: String, val name: String, val pkg: String, val kinds: Set<HealthKind>)
+val RINGCONN = SharedApp("ringconn", "RingConn", "com.gdjztech.ringconn", setOf(HealthKind.SLEEP, HealthKind.STEPS, HealthKind.HEART))
+
+/** A day from one app, so two of them never add up or mix: the one you put first if it has anything, and otherwise the one with the most. */
+fun <T> oneApp(apps: Map<String, T>, first: String?, much: (T) -> Long): T? = first?.let { apps[it] }?.takeIf { much(it) > 0 } ?: apps.values.maxByOrNull(much)
+
 object HealthSources {
+    val shared = listOf(RINGCONN)
+    /** The app whose records come first inside Health Connect, by its package. */
+    fun firstApp(c: Context, kind: HealthKind): String? = shared.firstOrNull { it.id == chosen(c, kind) && kind in it.kinds }?.pkg
+    /** Back to the usual order. */
+    fun unchoose(c: Context, kind: HealthKind) = prefs(c).edit().remove(kind.key).apply()
     /** Sources with an account of their own. */
     val direct: List<HealthSourceProvider> = listOf(GoogleHealth)
     /** Health Connect is first, and stays first for everything you don't change. */
@@ -79,7 +94,7 @@ object HealthSources {
 
     fun chosen(c: Context, kind: HealthKind): String? = prefs(c).getString(kind.key, null)
     fun choose(c: Context, kind: HealthKind, id: String) = prefs(c).edit().putString(kind.key, id).apply()
-    fun order(c: Context, kind: HealthKind): List<String> = sourceOrder(chosen(c, kind), all.filter { kind in it.kinds }.map { it.id })
+    fun order(c: Context, kind: HealthKind): List<String> = sourceOrder(if (firstApp(c, kind) != null) HealthConnectSource.id else chosen(c, kind), all.filter { kind in it.kinds }.map { it.id })
     fun name(id: String): String = all.firstOrNull { it.id == id }?.name ?: id
 
     /** The minute of the day a source's numbers run up to. */

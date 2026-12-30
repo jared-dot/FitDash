@@ -178,19 +178,19 @@ fun ColumnScope.BedtimeSettings(t: Targets, changed: () -> Unit) {
     ToggleRow("Bedtime reminder", if (t.bedTarget == null) "Set a target bedtime first" else "A notification ${duration(lead)} before ${clock(t.bedTarget)}",
         on && t.bedTarget != null, t.bedTarget != null) { want ->
         refused = false
-        if (want && !Bedtime.allowed(context) && Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else save(want)
+        if (want && !Bedtime.allowed(context) && Build.VERSION.SDK_INT >= 33) ask.go(context, Manifest.permission.POST_NOTIFICATIONS) else save(want)
     }
     if (on && t.bedTarget != null) {
         val leads = listOf(15, 30, 45, 60)
         Segments(leads.map { "$it min" }, leads.indexOf(lead)) { lead = leads[it]; p.edit().putInt("bed_lead", lead).apply(); changed() }
         var screen by remember { mutableStateOf(Bedtime.screen(p)) }
         ToggleRow("Wind-Down Screen", "A calm full screen when the phone is locked, with Remind Me in $BED_SNOOZE Minutes. In another app, it stays a notification.", screen) { screen = it; p.edit().putBoolean("bed_screen", it).apply() }
-        QuietButton("See It", Modifier.fillMaxWidth(), icon = Ico.Eye) { context.startActivity(WindDownActivity.intent(context)) }
+        QuietButton("See It", Modifier.fillMaxWidth(), icon = Ico.Eye) { context.go(WindDownActivity.intent(context)) }
     }
     if (refused || (on && !allowed)) {
         Text("Android is blocking notifications for FitDash, so the reminder can't show.", color = Orange, fontSize = 13.sp)
         QuietButton("Open notification settings", Modifier.fillMaxWidth(), icon = Ico.Launch) {
-            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+            context.go(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
         }
     }
     picking?.let { key ->

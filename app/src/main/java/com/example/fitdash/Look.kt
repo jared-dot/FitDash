@@ -11,8 +11,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -108,7 +110,7 @@ class LookStore(private val data: DataStore<Preferences>) {
     suspend fun restore(o: JSONObject) { data.edit { p -> listOf(template, mode, accent, macros, colors).forEach { k -> o.optString(k.name).let { if (it.isEmpty()) p.remove(k) else p[k] = it } } } }
 }
 
-private val Context.lookData: DataStore<Preferences> by preferencesDataStore("appearance")
+private val Context.lookData: DataStore<Preferences> by preferencesDataStore("appearance", ReplaceFileCorruptionHandler { emptyPreferences() })
 fun lookStore(c: Context) = LookStore(c.applicationContext.lookData)
 
 // ---- Colors ----

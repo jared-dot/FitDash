@@ -13,8 +13,11 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.view.View
+import android.widget.RemoteViews
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.runtime.Composable
@@ -54,21 +57,40 @@ object RestNotes {
     private fun act(c: Context, action: String) = PendingIntent.getBroadcast(c, action.hashCode(), Intent(c, RestReceiver::class.java).setAction(action), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     private fun base(c: Context, channel: String) = NotificationCompat.Builder(c, channel).setSmallIcon(R.drawable.ic_notify).setColor(0xFFF2A7C3.toInt()).setContentIntent(open(c)).setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
 
+    /** Large numbers of its own, or Android's usual layout, which can also keep the time in the status bar from Android 16 on. Android allows only one of the two. */
+    fun big(c: Context) = prefs(c).getBoolean(BIG, true)
+    const val BIG = "rest_big"
+
     /** The countdown. Android moves the numbers itself, so it's posted once and not every second. */
-    fun countdown(c: Context): Notification = base(c, RUNNING_CHANNEL)
-        .setContentTitle(RestTimer.label.ifEmpty { "Rest" })
-        .setContentText(if (RestTimer.running) "Resting for ${mmss(RestTimer.total * 1000L)}" else "Paused with ${mmss(RestTimer.left)} left")
-        .setOngoing(RestTimer.running).setOnlyAlertOnce(true).setCategory(NotificationCompat.CATEGORY_PROGRESS)
-        .setShowWhen(RestTimer.running).setUsesChronometer(RestTimer.running).setChronometerCountDown(RestTimer.running)
-        .apply { if (RestTimer.running) setWhen(RestTimer.endsAt) }
-        // Without this, Android 12 and later may wait ten seconds before showing it
-        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-        // From Android 16 on, the time can also stay in the status bar
-        .setRequestPromotedOngoing(RestTimer.running)
-        .addAction(0, "+30 s", act(c, RestReceiver.ADD))
-        .addAction(0, if (RestTimer.running) "Pause" else "Resume", act(c, if (RestTimer.running) RestReceiver.PAUSE else RestReceiver.RESUME))
-        .addAction(0, "Stop", act(c, RestReceiver.STOP))
-        .build()
+    fun countdown(c: Context): Notification {
+        val on = RestTimer.running
+        val big = big(c)
+        val name = RestTimer.label.ifEmpty { "Rest" }
+        val about = if (on) "Resting for ${mmss(RestTimer.total * 1000L)}" else "Paused with ${mmss(RestTimer.left)} left"
+        return base(c, RUNNING_CHANNEL).setContentTitle(name).setContentText(about)
+            .setOngoing(on).setOnlyAlertOnce(true).setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            // Without this, Android 12 and later may wait ten seconds before showing it
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .apply {
+                if (big) setShowWhen(false).setStyle(NotificationCompat.DecoratedCustomViewStyle()).setCustomContentView(numbers(c, R.layout.note_rest, name, if (on) about else "Paused")).setCustomBigContentView(numbers(c, R.layout.note_rest_big, name, if (on) about else "Paused"))
+                else { setShowWhen(on).setUsesChronometer(on).setChronometerCountDown(on).setRequestPromotedOngoing(on); if (on) setWhen(RestTimer.endsAt) }
+            }
+            .addAction(0, "+30 s", act(c, RestReceiver.ADD))
+            .addAction(0, if (on) "Pause" else "Resume", act(c, if (on) RestReceiver.PAUSE else RestReceiver.RESUME))
+            .addAction(0, "Stop", act(c, RestReceiver.STOP))
+            .build()
+    }
+
+    private fun numbers(c: Context, layout: Int, name: String, about: String) = RemoteViews(c.packageName, layout).apply {
+        val on = RestTimer.running
+        setTextViewText(R.id.rest_name, name)
+        setTextViewText(R.id.rest_about, about)
+        setViewVisibility(R.id.rest_ticking, if (on) View.VISIBLE else View.GONE)
+        setViewVisibility(R.id.rest_still, if (on) View.GONE else View.VISIBLE)
+        setTextViewText(R.id.rest_still, mmss(RestTimer.left))
+        setChronometerCountDown(R.id.rest_ticking, true)
+        setChronometer(R.id.rest_ticking, SystemClock.elapsedRealtime() + (RestTimer.endsAt - System.currentTimeMillis()), null, on)
+    }
 
     fun over(c: Context): Notification = base(c, DONE_CHANNEL).setContentTitle("Rest is over").setContentText(RestTimer.label.ifEmpty { "Time for your next set" }.let { if (RestTimer.label.isEmpty()) it else "Next set: $it" })
         .setPriority(NotificationCompat.PRIORITY_HIGH).setCategory(NotificationCompat.CATEGORY_ALARM).setAutoCancel(true).setTimeoutAfter(10 * 60_000L)
@@ -150,7 +172,7 @@ class RestService : Service() {
     }
 }
 
-fun openNotificationSettings(c: Context) = c.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, c.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+fun openNotificationSettings(c: Context) = c.go(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, c.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
 /** Asks for notifications, or opens Android's settings once it no longer lets the app ask. `answered` gets the result, also when nothing had to be asked. */
 @Composable
@@ -165,7 +187,7 @@ fun rememberNotificationRequest(answered: (Boolean) -> Unit = {}): () -> Unit {
         // After a second no, Android doesn't show its question any more
         val canAsk = Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
             (!prefs(context).getBoolean("notify_asked", false) || context.activity()?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true)
-        if (RestNotes.allowed(context)) answered(true) else if (canAsk) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else openNotificationSettings(context)
+        if (RestNotes.allowed(context)) answered(true) else if (canAsk) ask.go(context, Manifest.permission.POST_NOTIFICATIONS) else openNotificationSettings(context)
     }
 }
 
@@ -176,6 +198,6 @@ fun RestPermission() {
     val ask = rememberLauncherForActivityResult(RequestPermission()) { granted -> prefs(context).edit().putBoolean("notify_asked", true).apply(); if (granted) RestService.sync(context) }
     LaunchedEffect(RestTimer.running) {
         if (RestTimer.running && Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && !prefs(context).getBoolean("notify_asked", false))
-            ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+            ask.go(context, Manifest.permission.POST_NOTIFICATIONS)
     }
 }

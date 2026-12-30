@@ -138,7 +138,7 @@ fun PhotosPlace(w: World) {
         Segments(poses, pose, compact = true) { pose = it }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MainButton("Take Photo", Modifier.weight(1f)) { if (context.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) runCatching { camera.launch(target) }.onFailure { toast(context, "There's no camera app") } else allowed.launch(android.Manifest.permission.CAMERA) }
-            QuietButton("Choose Photo", Modifier.weight(1f)) { gallery.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+            QuietButton("Choose Photo", Modifier.weight(1f)) { gallery.go(context, PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Icon24(Ico.Lock, null, Muted, 16.dp); Caption("Only in FitDash on this phone. They aren't in your gallery or in any backup, and never go to the AI. Uninstalling FitDash deletes them.") }
     }
@@ -362,6 +362,22 @@ private val vitals = listOf(
     Vital(TrackKind.SPO2, "Blood Oxygen", "%", true, "Wrist sensors are easily off by a few points. If you feel short of breath, get medical help whatever it says.", null),
     Vital(TrackKind.BREATHING, "Breathing Rate", "a minute", true, "Usually steady from night to night.", null))
 
+/** For what a ring or watch only shows in its own app. A reading that arrives by itself for the same day takes its place. */
+@Composable
+fun ReadingPanel(close: () -> Unit) {
+    val track = rememberTrack()
+    val kinds = remember { listOf(Triple(TrackKind.HRV, "ms", 5.0..300.0), Triple(TrackKind.RESTING, "bpm", 25.0..130.0), Triple(TrackKind.SPO2, "%", 60.0..100.0), Triple(TrackKind.BREATHING, "a minute", 5.0..40.0)) }
+    var kind by remember { mutableIntStateOf(0) }; var value by remember { mutableStateOf("") }; var date by remember { mutableStateOf(LocalDate.now()) }
+    val (key, unit, range) = kinds[kind]
+    val n = number(value)?.takeIf { it in range }
+    Panel("Type In a Reading", close, listOf("Cancel" to close, "Save" to if (n == null) null else ({ keep { track.saveDaily(listOf(DailyMetric("$date", key, n, at = System.currentTimeMillis()))) }; close() }))) {
+        Chips(kinds.map { k -> vitals.first { it.kind == k.first }.title }, { it == kind }) { kind = it; value = "" }
+        Entry(value, { value = it }, "${vitals.first { it.kind == key }.title} ($unit)", keyboard = KeyboardType.Decimal)
+        if (n == null && number(value) != null) Text("Between ${fmt(range.start)} and ${fmt(range.endInclusive)} $unit.", color = Orange, fontSize = 13.sp)
+        DayBar(date) { date = it }
+    }
+}
+
 /** One thing that speaks for or against a hard day, next to what's usual for you. */
 @Composable
 private fun Sign(title: String, value: String, usual: String, good: Boolean?) = Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -405,7 +421,10 @@ private fun RecoveryPlace(w: World, rows: Map<String, List<DailyMetric>>) {
         Text("No readings from a watch or ring yet", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         Text("These need a watch, band or ring that measures them and shares them with Health Connect or Google Health. FitDash keeps every day it sees, so your baseline grows from now on.", color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
     }
-    if (Health.available(context)) QuietButton("Allow Recovery Readings", Modifier.fillMaxWidth(), icon = Ico.Link) { ask.launch(Health.recoveryPermissions) }
+    if (Health.available(context)) QuietButton("Allow Recovery Readings", Modifier.fillMaxWidth(), icon = Ico.Link) { ask.go(context, Health.recoveryPermissions) }
+    var typing by remember { mutableStateOf(false) }
+    QuietButton("Type In a Reading", Modifier.fillMaxWidth(), icon = Ico.Plus) { typing = true }
+    if (typing) ReadingPanel { typing = false }
     shown.forEach { v ->
         val l = rows.getValue(v.kind)
         val points = remember(l) { l.map { Point(LocalDate.parse(it.date), it.value) } }
@@ -438,7 +457,7 @@ private fun FromHealthConnect(what: String, permission: String, bring: suspend (
     val scope = rememberCoroutineScope()
     fun run() { scope.launch { attempt { bring(context) }.onSuccess { toast(context, if (it == 0) "Nothing new in Health Connect" else "Added $it ${if (it == 1) "reading" else "readings"}") }.onFailure { toast(context, "Health Connect couldn't be read") } } }
     val ask = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { if (permission in it) run() else toast(context, "$what isn't allowed in Health Connect") }
-    if (Health.available(context)) QuietButton("Import from Health Connect", Modifier.fillMaxWidth(), icon = Ico.Link) { scope.launch { if (permission in attempt { Health.granted(context) }.getOrDefault(emptySet())) run() else ask.launch(setOf(permission)) } }
+    if (Health.available(context)) QuietButton("Import from Health Connect", Modifier.fillMaxWidth(), icon = Ico.Link) { scope.launch { if (permission in attempt { Health.granted(context) }.getOrDefault(emptySet())) run() else ask.go(context, setOf(permission)) } }
 }
 
 /** Where a reading came from. What you typed in and what an app shared never look the same. */

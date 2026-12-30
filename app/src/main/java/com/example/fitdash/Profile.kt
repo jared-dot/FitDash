@@ -3,6 +3,7 @@ package com.example.fitdash
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -28,11 +29,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.health.connect.client.HealthConnectClient
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
 
-fun prefs(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
+fun prefs(c: Context): SharedPreferences = Lenient(c.getSharedPreferences("settings", Context.MODE_PRIVATE))
+
+/** Android closes the app when a setting was saved as another kind of value than it's read as, which a backup from another version can cause. This reads it as well as it can. */
+class Lenient(private val p: SharedPreferences) : SharedPreferences by p {
+    override fun equals(other: Any?) = other is Lenient && other.p === p
+    override fun hashCode() = p.hashCode()
+    private inline fun <T> safe(key: String?, ifNot: T, read: () -> T, other: (Any) -> T?): T = try { read() } catch (e: ClassCastException) { p.all[key]?.let(other) ?: ifNot }
+    override fun getInt(key: String?, ifNot: Int) = safe(key, ifNot, { p.getInt(key, ifNot) }) { "$it".toDoubleOrNull()?.toInt() }
+    override fun getLong(key: String?, ifNot: Long) = safe(key, ifNot, { p.getLong(key, ifNot) }) { "$it".toLongOrNull() ?: "$it".toDoubleOrNull()?.toLong() }
+    override fun getFloat(key: String?, ifNot: Float) = safe(key, ifNot, { p.getFloat(key, ifNot) }) { "$it".toFloatOrNull() }
+    override fun getBoolean(key: String?, ifNot: Boolean) = safe(key, ifNot, { p.getBoolean(key, ifNot) }) { "$it".toBooleanStrictOrNull() }
+    override fun getString(key: String?, ifNot: String?) = safe(key, ifNot, { p.getString(key, ifNot) }) { if (it is Set<*>) null else "$it" }
+    override fun getStringSet(key: String?, ifNot: Set<String>?) = safe(key, ifNot, { p.getStringSet(key, ifNot) }) { null }
+}
 
 /** What you've typed in, or nothing. There's no built-in name, so a copy shared with a friend never shows someone else's. */
 fun displayName(c: Context): String = cleanName(prefs(c).getString("name", null))
@@ -99,16 +113,16 @@ fun openApp(c: Context, id: String) {
     for (intent in tries) try {
         c.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         return
-    } catch (e: ActivityNotFoundException) { /* try the next one */ }
+    } catch (e: RuntimeException) { /* try the next one */ }
     toast(c, "Couldn't open that app")
 }
 
 /** Opens a web page. A phone without a browser gets to see the address. */
 fun openLink(c: Context, url: String) {
     try { c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-    catch (e: ActivityNotFoundException) { toast(c, "No browser found. The address is ${url.removePrefix("https://")}") }
+    catch (e: RuntimeException) { toast(c, "No browser found. The address is ${url.removePrefix("https://")}") }
 }
 
 fun openHealthConnect(c: Context) = try {
     c.startActivity(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-} catch (e: ActivityNotFoundException) { openApp(c, "com.google.android.apps.healthdata") }
+} catch (e: RuntimeException) { openApp(c, "com.google.android.apps.healthdata") }

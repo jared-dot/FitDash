@@ -852,9 +852,14 @@ def timer():
     def ends():
         return int((re.search(r'rest_ends" value="(\d+)', sh(f'cat {DATA}/shared_prefs/settings.xml')) or [0, 0])[1])
 
+    def receiver(action):
+        """What a button in the notification sends. Only for getting to where the buttons can be read."""
+        sh(f'am broadcast -n {PKG}/.RestReceiver -a com.example.fitdash.REST_{action}')
+        time.sleep(2)
+
     def press(x):
-        """A button in the notification. While the seconds tick, the screen can't be read as text, so these are places: the same on all four versions."""
-        sh(f'input tap {x} 906')
+        """A button in the notification. While the seconds tick, the screen can't be read as text, so these are the places from when it was paused."""
+        sh(f'input tap {x} {row}')
         time.sleep(2)
 
     def length(seconds):
@@ -865,7 +870,6 @@ def timer():
         time.sleep(3)
         tap('Rest')
 
-    add, pause, stop = 222, 392, 554
     fresh()
     settings_page('Workout Defaults')
     expect(shows('Notifications are off'), 'the settings say that notifications are off')
@@ -888,10 +892,19 @@ def timer():
         time.sleep(2.5)
         if 'NotificationShade' in sh('dumpsys window | grep mCurrentFocus'):
             break
-    shot('62_shade')
+    shot('62_shade', log=True)
+    receiver('PAUSE')
+    spots = {x[0]: x for x in nodes() if x[0] in ('+30 s', 'Resume', 'Stop')}
+    expect(len(spots) == 3, f'its three buttons are there: {list(spots)}')
+    row, add, pause, stop = spots['Stop'][3], spots['+30 s'][2], spots['Resume'][2], spots['Stop'][2] - 20
+    tall = max((x[5][3] - x[5][1] for x in nodes() if re.fullmatch(r'\d+:\d\d', x[0])), default=0)
+    expect(tall > 120, f'the time left is large: {tall} pixels tall, next to {row}')
+    shot('63_paused_big', log=True)
+    press(pause)
+    expect(RUNNING in notes() and service(), 'it goes on from there')
     press(pause)
     expect(RUNNING in notes() and not service(), f'it can be paused from there, which stays in the shade with nothing running: {notes()}')
-    expect(shows('Paused with', False), 'and says so')
+    expect(find('Paused'), 'and says so')
     shot('63_paused')
     press(pause)
     expect(RUNNING in notes() and service(), 'and resumed')
@@ -1662,6 +1675,8 @@ def older():
             launch()
             print(f"note: the last release {'opens' if sh(f'pidof {PKG}').strip() else 'closes'} after {name}, with version {sql('PRAGMA user_version')} of the data")
             sh(f'am force-stop {PKG}')
+            # That was the last release's own crash. From here on, every crash is this version's.
+            adb('logcat', '-c')
         expect('Success' in adb('install', '-r', sys.argv[1]), f'this version installs over {name}')
         launch()
         expect(find('Settings'), f'and opens after {name}')
@@ -1669,6 +1684,102 @@ def older():
         launch()
         alive(f'the update from {name}')
         sh('svc wifi enable; svc data enable')
+
+
+
+def crash_log():
+    """What happens after FitDash closed by itself. The trouble is made up here, because the app has no button for it."""
+    fresh()
+    settings_page('Crash Log')
+    expect(shows('No crash', False), 'with no crash, the log says so')
+    sh(f'am force-stop {PKG}')
+    folder = f'{DATA}/files/crashes'
+    now = int(sh('date +%s%3N').strip() or 0)
+    sh(f"mkdir -p {folder}; printf 'Closed 2 s after it was opened\\nFitDash 1.1.1\\nTest phone\\nThread main\\n\\njava.lang.IllegalStateException: Made up for this check' > {folder}/{now}.crash; printf '{now}\\n{now}\\n' > {folder}/early")
+    sh(f'chown -R $(stat -c %u:%g {DATA}/files) {folder}')
+    launch()
+    expect(find("FitDash couldn't open") and find('Open in Safe Mode') and find('Save a Backup') and find('Copy Crash Log'), f'after failing to open twice, a plain page comes instead: {texts()[:12]}')
+    shot('90_recovery', log=True)
+    tap('Open in Safe Mode', scroll=False)
+    time.sleep(4)
+    expect(find('Settings'), 'safe mode opens the app')
+    shot('90_safe', log=True)
+    settings_page('Crash Log')
+    expect(find('Closed 2 s after it was opened') and shows('Safe mode is on', False), 'with what went wrong in the log')
+    tap('Closed 2 s after it was opened', scroll=False)
+    expect(shows('Made up for this check', False), 'and its details')
+    shot('90_crash_log', log=True)
+    sh(f'am force-stop {PKG}')
+    launch()
+    expect(find('Settings') and not find("FitDash couldn't open"), 'and the next start is an ordinary one')
+    # Data nothing can open, which is what a failed update looks like
+    sh(f'am force-stop {PKG}')
+    sql('DROP TABLE SavedRecipe')
+    sql('CREATE TABLE SavedRecipe (id INTEGER PRIMARY KEY)')
+    sql('PRAGMA user_version = 13')
+    sh(f'chown $(stat -c %u:%g {DATA}/databases) {DB}*')
+    launch()
+    expect(find("FitDash can't read your data") and find('Save a Copy of My Data') and sh(f'pidof {PKG}').strip(), f'data that can\'t be opened gets a page that says so: {texts()[:12]}')
+    shot('90_data', log=True)
+    adb('uninstall', PKG)
+    adb('install', sys.argv[1])
+
+
+def rings():
+    """RingConn's page, as far as it goes without a ring."""
+    fresh()
+    settings_page('RingConn')
+    expect(shows('Nothing from RingConn', False) or shows('Health Connect', False), 'without a ring it says that nothing came')
+    expect(find('Open RingConn') and shows('Put RingConn First'.upper(), False) and shows('RingConn has no direct connection', False), 'and how to connect, and what does not exist')
+    shot('91_ring', log=True)
+    tap('Type In a Reading')
+    time.sleep(1)
+    fill(0, '62')
+    hide_keyboard()
+    tap('Save', scroll=False)
+    time.sleep(1)
+    expect(sql("SELECT value FROM DailyMetric WHERE kind='" + sql("SELECT kind FROM DailyMetric ORDER BY at DESC LIMIT 1") + "' ORDER BY at DESC LIMIT 1").startswith('62'), 'a reading can be typed in')
+
+
+def set_order():
+    """The page of an exercise: what it works, and moving its sets."""
+    fresh()
+    sh(f'am force-stop {PKG}')
+    day = check_food.today()
+    sql(f"DELETE FROM SetEntry WHERE date='{day}'")
+    for i, (w, r, warm) in enumerate([(45, 10, 1), (185, 8, 0), (190, 6, 0), (195, 5, 0)]):
+        sql(f"INSERT INTO SetEntry(date,exercise,category,weight,reps,notes,position,superset,done,sessionRole,roleFrom,warmup) VALUES('{day}','Lat Pulldown','Back',{w},{r},'',1,0,1,'NONE','AUTO',{warm})")
+    sh(f'chown $(stat -c %u:%g {DATA}/databases) {DB}*')
+    launch()
+    open_log()
+    tap('Lat Pulldown', scroll=False)
+    time.sleep(1.5)
+    expect(find('Lats') and find('Personal records') and find('Rest timer') and find('Best') and find('Est. 1RM'), f'the exercise opens with what it works and where you stand: {texts()[:20]}')
+    shot('92_exercise', log=True)
+    up_a_bit = lambda: sh('input swipe 540 1700 540 1000 450')
+    up_a_bit()
+    time.sleep(1)
+    expect(find('W') and find('Move warm-up') and find('Move set 3'), 'a warm-up is W, and the first real set is number 1')
+    order = lambda: sql(f"SELECT CAST(weight AS INTEGER) FROM SetEntry WHERE date='{day}' ORDER BY id").split()
+    a, z = find('Move set 3'), find('Move set 1')
+    # The last one, dragged above the first real one
+    sh(f'input motionevent DOWN {a[2]} {a[3]}')
+    steps = 14
+    for i in range(1, steps + 1):
+        sh(f'input motionevent MOVE {a[2]} {a[3] + (z[3] - 60 - a[3]) * i // steps}')
+    shot('92_dragging')
+    sh(f'input motionevent UP {a[2]} {z[3] - 60}')
+    time.sleep(1.5)
+    expect(order() == ['45', '195', '185', '190'], f'a set is dragged to another place: {order()}')
+    shot('92_moved', log=True)
+    tap('195 lbs × 5', scroll=False)
+    time.sleep(0.8)
+    expect(find('Update') and find('Move down'), 'a tap opens it for changes')
+    shot('92_selected', log=True)
+    tap('Move down', scroll=False)
+    time.sleep(1.2)
+    expect(order() == ['45', '185', '195', '190'], f'and buttons move it too: {order()}')
+    alive('the order of the sets')
 
 
 if __name__ == '__main__':
@@ -1689,9 +1800,9 @@ if __name__ == '__main__':
              'ai': (seed, check_food.angles, check_food.pieces, check_food.background),
              'setup': (check_setup.guide,),
              'trackers': (older, upgraded, superset, home_day, food_parts, health_parts),
-             'training': (seed, workout_parts, exercises_and_muscles, program, progress_parts),
+             'training': (seed, workout_parts, exercises_and_muscles, program, progress_parts, set_order),
              'alarm': (seed, alarm, drive),
-             'places': (seed, dashboard_cards, check_food.plates, meals_and_recipes, sideways)}
+             'places': (seed, dashboard_cards, check_food.plates, meals_and_recipes, sideways, rings, crash_log)}
     for step in parts[sys.argv[2]] if len(sys.argv) > 2 else dict.fromkeys(sum((parts[p] for p in ('app', 'looks', 'glass', 'food', 'meals', 'data')), ())):
         try:
             step()

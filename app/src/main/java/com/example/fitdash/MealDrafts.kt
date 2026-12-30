@@ -216,7 +216,7 @@ fun sharePhotos(c: Context, files: List<File>, prompt: String) {
     val intent = if (photos.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, photos[0]) else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList<Uri>(photos))
     intent.setType("image/jpeg").putExtra(Intent.EXTRA_TEXT, prompt).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     intent.clipData = ClipData.newRawUri("Meal", photos[0]).apply { photos.drop(1).forEach { addItem(ClipData.Item(it)) } }
-    c.startActivity(Intent.createChooser(intent, "Send to your AI app"))
+    c.go(Intent.createChooser(intent, "Send to your AI app"))
 }
 
 // ---- Asking the AI ----

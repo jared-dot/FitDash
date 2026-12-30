@@ -13,20 +13,43 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.lifecycleScope
 import java.time.LocalDate
 import java.time.LocalTime
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var resumes by mutableIntStateOf(0)
     // An answer that comes in while the app is on its way out counts as one you didn't see. `onStop` can be a second later than that.
     override fun onPause() { super.onPause(); RestTimer.visible = false; Front.visible = false }
-    override fun onResume() { super.onResume(); RestTimer.visible = true; Front.visible = true; Wake.front(this); DraftQueue.open?.let { AiNotes.seen(this, it) }; RestNotes.cancel(this, RestNotes.DONE); RestTimer.tick(); CoachJob.onOpen(this); AppUpdater.onOpen(this); tidyPhotos(); resumes++ }
+    override fun onResume() { super.onResume(); RestTimer.visible = true; Front.visible = true; RestTimer.tick(); resumes++
+        Crashes.guard(this, "What runs on opening") { Wake.front(this); DraftQueue.open?.let { AiNotes.seen(this, it) }; RestNotes.cancel(this, RestNotes.DONE); if (!Crashes.safe) CoachJob.onOpen(this); AppUpdater.onOpen(this); tidyPhotos() } }
     /** The day the photos of earlier days were last cleared out. */
     private var tidied: LocalDate? = null
     private fun tidyPhotos() { LocalDate.now().let { if (it != tidied) { tidied = it; HealthSync.scope.launch { runCatching { DraftPhotos.tidy(applicationContext) } } } } }
-    override fun onStop() { super.onStop(); CoachJob.onLeave(); AppUpdater.onLeave(); Widgets.refresh(this); HealthSync.later(this) }
+    override fun onStop() { super.onStop(); CoachJob.onLeave(); AppUpdater.onLeave(); if (!Crashes.safe && ready) Crashes.guard(this, "What runs on leaving") { Widgets.refresh(this); HealthSync.later(this) } }
+    /** Whether the data could be opened. Until then only the background shows. */
+    private var ready by mutableStateOf(false)
+    /** A plain page instead of this one, because this one can't open. */
+    private fun recover(data: Boolean) { startActivity(Intent(this, RecoveryActivity::class.java).putExtra(RecoveryActivity.DATA, data)); finish() }
+
+    /** An update that can't bring the data along must never close the app each time it's opened, which is what 1.1.1 did. So the data is opened on its own first, and nothing asks for it before that. */
+    private fun openData() = lifecycleScope.launch {
+        val app = applicationContext
+        val trouble = withContext(Dispatchers.IO) { attempt { database(app).openHelper.writableDatabase }.exceptionOrNull() }
+        if (trouble != null) { Crashes.note(app, "The data couldn't be opened", trouble); recover(data = true); return@launch }
+        ready = true
+        if (Crashes.safe) { toast(app, "Safe mode: glass, syncing and background work are off."); return@launch }
+        withContext(Dispatchers.IO) {
+            attempt { Wake.restore(app) }.onFailure { Crashes.note(app, "Alarms", it) }
+            Crashes.guard(app, "Drive backup") { DriveSync.watch(app) }
+        }
+        // Estimates that were asked for before the app was closed
+        Crashes.guard(app, "Waiting estimates") { DraftQueue.run(app) }
+    }
     /** The card a widget asked for, until the dashboard has shown it. */
     private var wantedCard by mutableStateOf<Int?>(null)
     /** The draft a notification leads to, and whether it leads to the coach. */
@@ -53,17 +76,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // It closed while it was opening the last times, so something simpler opens now
+        if (!Crashes.safe && Crashes.failing(this)) { recover(data = false); return }
+        Crashes.opening()
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
-        RestTimer.init(this)
-        RestNotes.channels(this)
-        // Brings the countdown back into the shade after an update or a crash
-        if (RestTimer.running || RestTimer.paused) RestService.sync(this)
+        Crashes.guard(this, "The rest timer") {
+            RestTimer.init(this)
+            RestNotes.channels(this)
+            // Brings the countdown back into the shade after an update or a crash
+            if (RestTimer.running || RestTimer.paused) RestService.sync(this)
+        }
         if (savedInstanceState == null) readCard(intent)
-        Widgets.schedule(this)
-        Reminders.schedule(this)
+        if (!Crashes.safe) { Crashes.guard(this, "Widgets") { Widgets.schedule(this) }; Crashes.guard(this, "Reminders") { Reminders.schedule(this) } }
         if (madeByNewer(this)) { setContent { AppTheme { NewerData() } }; return }
-        HealthSync.scope.launch { attempt { Wake.restore(applicationContext) } }
-        DriveSync.watch(this)
+        openData()
         val dao = database(applicationContext).sets()
         val allSets = dao.all()
         val allBody = dao.body()
@@ -74,11 +100,12 @@ class MainActivity : ComponentActivity() {
         val myDetails = database(applicationContext).sync().details()
         val p = prefs(this)
         val setup = setupStore(this)
-        AiSetup.join(this)
-        // Estimates that were asked for before the app was closed
-        DraftQueue.run(this)
+        Crashes.guard(this, "AI settings") { AiSetup.join(this) }
         setContent {
             AppTheme {
+                if (!ready) { Box(Modifier.fillMaxSize().backdrop()); return@AppTheme }
+                // It has stayed open, so this version gets along with what's here
+                LaunchedEffect(Unit) { delay(20_000); Crashes.stayed(applicationContext) }
                 RestTicker()
                 RestPermission()
                 val scope = rememberCoroutineScope()
@@ -105,9 +132,9 @@ class MainActivity : ComponentActivity() {
                 val aiReady = remember(edits) { AiSetup.first(this) != null }
                 val cardio = remember(edits) { p.getBoolean("cardio", false) }
                 // A name nobody knows is asked about once, when it first shows up. Every later look uses the saved answer.
-                LaunchedEffect(sets, mappings, aiReady, resumes) { if (mappings != null && aiReady && namesToAsk(sets, me.mapping).isNotEmpty()) NameCheck.start(applicationContext, dao) }
+                LaunchedEffect(sets, mappings, aiReady, resumes) { if (!Crashes.safe && mappings != null && aiReady && namesToAsk(sets, me.mapping).isNotEmpty()) NameCheck.start(applicationContext, dao) }
                 // Keeps the bedtime reminder in step with the settings
-                LaunchedEffect(edits) { Bedtime.schedule(applicationContext) }
+                LaunchedEffect(edits) { Crashes.guard(applicationContext, "The bedtime reminder") { Bedtime.schedule(applicationContext) } }
                 val mock = remember(edits) { p.getInt("mock", 0) }
                 var health by remember { mutableStateOf(HealthNow()) }
                 val insights = CoachJob.insights
@@ -120,6 +147,7 @@ class MainActivity : ComponentActivity() {
                         if (asked) { delay(500); asked = false; toast(this@MainActivity, "Mock data is on. Turn on live data in Settings.") }
                         return@LaunchedEffect
                     }
+                    if (Crashes.safe) return@LaunchedEffect
                     // Going to another tab isn't a reason to read again. What's there is at most 2 minutes old.
                     if (!atHome && !asked) delay((health.syncedAt + 120_000 - System.currentTimeMillis()).coerceIn(0L, 120_000L))
                     var opened = false
@@ -164,16 +192,16 @@ class MainActivity : ComponentActivity() {
                 // The coach's label counts for the day it was made. After that the app's own score takes over.
                 val coached = insights.filterKeys { it.general }.values.filter { it.date == LocalDate.now().toString() && it.live == live }.maxByOrNull { it.at }
                 val label = coached?.status ?: status(day, t, if (live) LocalTime.now().hour else 22)
-                val problem = health.note
+                val problem = if (Crashes.safe) "Safe mode" else health.note
                 val shown = when {
                     !live -> "$label (mock data)" to statusColor(label)
                     problem != null -> problem to statusColor("")
                     else -> label to statusColor(label)
                 }
                 // Workouts, settings and synced data all end up on the widgets
-                LaunchedEffect(sets, body, edits, health, food) { Widgets.refresh(applicationContext) }
+                LaunchedEffect(sets, body, edits, health, food) { if (!Crashes.safe) Widgets.refresh(applicationContext) }
                 // Meals and workouts go to Health Connect shortly after they change. The repeat catches a workout ending.
-                LaunchedEffect(stored, food, details, edits, resumes) { delay(1500); while (true) { HealthSync.push(applicationContext); delay(300_000) } }
+                LaunchedEffect(stored, food, details, edits, resumes) { delay(1500); while (!Crashes.safe) { HealthSync.push(applicationContext); delay(300_000) } }
                 // The guide opens once, for new users. Until that's known, only the background shows.
                 val guide by setup.state.collectAsState(null)
                 LaunchedEffect(guide) {
@@ -218,6 +246,9 @@ class MainActivity : ComponentActivity() {
                     return@AppTheme
                 }
                 UpdatePanel()
+                var startedOver by remember { mutableStateOf(damagedCopy(applicationContext).exists() && !p.getBoolean("damaged_told", false)) }
+                if (startedOver) ConfirmPanel("FitDash had to start over", "The file with your data was damaged, so Android cleared it away. A copy was kept: you can save it under Settings, Updates & Setup, Crash Log. If you have a backup, restore it under Backup & Sync.", "Open Backup & Sync",
+                    { p.edit().putBoolean("damaged_told", true).apply(); startedOver = false }) { p.edit().putBoolean("damaged_told", true).apply(); startedOver = false; settingsPage = SettingsPage.BACKUP; screen = "settings" }
                 AwakeWhileTraining(sets)
                 val settings = { page: SettingsPage -> settingsPage = page; screen = "settings" }
                 val analyze: (Mode) -> String? = { mode ->

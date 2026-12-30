@@ -68,6 +68,25 @@ object Health {
     private val vo2Perm = HealthPermission.getReadPermission(Vo2MaxRecord::class)
     /** Asked for along with the rest, but never counted as missing, because most phones have nothing to measure these with. */
     val recoveryPermissions = setOf(restingPerm, hrvPerm, spo2Perm, breathingPerm, vo2Perm)
+    /** What RingConn can share that FitDash has a use for, by plain name. */
+    private val ringTypes: Map<String, Pair<KClass<out Record>, String>> = linkedMapOf("sleep" to (SleepSessionRecord::class to sleepPerm), "steps" to (StepsRecord::class to stepsPerm),
+        "resting heart rate" to (RestingHeartRateRecord::class to restingPerm), "blood oxygen" to (OxygenSaturationRecord::class to spo2Perm), "heart rate variability" to (HeartRateVariabilityRmssdRecord::class to hrvPerm),
+        "weight" to (WeightRecord::class to weightPerm))
+    /** What FitDash isn't allowed to read yet, out of what comes from a ring. */
+    fun missingFromRing(granted: Set<String>): List<String> = ringTypes.filter { (name, t) -> t.second !in granted && name != "weight" && name != "heart rate variability" }.keys.toList()
+    /** What each app shared during the last week, and when the latest of each was. Looked up when its page is opened. */
+    var arrived by mutableStateOf<Map<String, Map<String, LocalDateTime>>>(emptyMap())
+        private set
+    suspend fun lookFor(c: Context, app: SharedApp) {
+        if (!available(c)) return
+        val have = granted(c)
+        val zone = ZoneId.systemDefault()
+        val range = TimeRangeFilter.between(LocalDate.now().minusDays(7).atStartOfDay(zone).toInstant(), Instant.now().plusSeconds(60))
+        val found = linkedMapOf<String, LocalDateTime>()
+        for ((name, t) in ringTypes) if (t.second in have) attempt { connected(c) { it.readRecords(ReadRecordsRequest(t.first, range, setOf(DataOrigin(app.pkg)), ascendingOrder = false, pageSize = 1)).records.firstOrNull() } }.getOrNull()?.let { r ->
+            found[name] = (when (r) { is SleepSessionRecord -> r.endTime; is StepsRecord -> r.endTime; is RestingHeartRateRecord -> r.time; is OxygenSaturationRecord -> r.time; is HeartRateVariabilityRmssdRecord -> r.time; is WeightRecord -> r.time; else -> r.metadata.lastModifiedTime }).atZone(zone).toLocalDateTime() }
+        arrived = arrived + (app.id to found)
+    }
     const val HISTORY = HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY
     /** Whether this phone's Health Connect can share data from more than 30 days before you first connected it. */
     fun historyOffered(c: Context): Boolean = available(c) && runCatching {
@@ -190,7 +209,7 @@ object Health {
         }
     }
 
-    private class Steps(val days: Map<LocalDate, Int>, val sources: List<StepSource>, val from: String?, val combined: Int, val toNow: Int, val records: Int)
+    private class Steps(val days: Map<LocalDate, Int>, val sources: List<StepSource>, val from: String?, val combined: Int, val toNow: Int, val records: Int, /** You put that app first, so there's nothing to explain about it. */ val chosen: Boolean)
 
     /** Today's steps are asked for directly, from midnight to now on this phone's clock and with no filter on apps, then checked against the records themselves. */
     private suspend fun readSteps(c: Context, client: HealthConnectClient, today: LocalDate, zone: ZoneId, trouble: (Exception) -> Unit): Steps {
@@ -204,9 +223,11 @@ object Health {
         val totals = month + (today to combined)
         val recorded = recordedSteps(client, today, zone, trouble)
         fun apps(day: LocalDate) = recorded.days[day].orEmpty()
-        val picked = (totals.keys + recorded.days.keys).associateWith { day -> pickSteps(totals[day] ?: 0, apps(day).mapValues { it.value.first }) }
+        val first = HealthSources.firstApp(c, HealthKind.STEPS)
+        val picked = (totals.keys + recorded.days.keys).associateWith { day -> pickSteps(totals[day] ?: 0, apps(day).mapValues { it.value.first }, first) }
+        val chosen = first != null && picked[today]?.second == first
         return Steps(picked.mapValues { it.value.first }, apps(today).map { (id, s) -> StepSource(appName(c, id), s.first, s.second) }.sortedByDescending { it.steps },
-            picked[today]?.second?.let { appName(c, it) }, combined, toNow, recorded.today)
+            picked[today]?.second?.let { appName(c, it) }, combined, toNow, recorded.today, chosen)
     }
 
     // ---- Reading only what changed ----
@@ -274,7 +295,7 @@ object Health {
                 BodyFatRecord::class to fatPerm, ExerciseSessionRecord::class to activityPerm, RestingHeartRateRecord::class to restingPerm,
                 HeartRateVariabilityRmssdRecord::class to hrvPerm, OxygenSaturationRecord::class to spo2Perm, RespiratoryRateRecord::class to breathingPerm, Vo2MaxRecord::class to vo2Perm)
             val types: Set<KClass<out Record>> = needs.filter { (type, permission) -> permission in have && (cardio || type != ExerciseSessionRecord::class) }.map { it.first }.toSet()
-            val key = listOf(zone, have, cardio, t)
+            val key = listOf(zone, have, cardio, t, HealthKind.entries.map { HealthSources.firstApp(c, it) })
             val base = prior?.takeIf { !fresh && it.key == key }
             val news = if (base?.token == null) null else attempt { connected(c) { changesSince(it, base.token, types) } }.getOrNull()
             // A new place in the list is marked before reading, so whatever arrives meanwhile counts as a change next time. Without one, everything is read, as always.
@@ -294,12 +315,12 @@ object Health {
                 data = data.copy(steps = steps.days)
                 val met = lastMonth { on(it) >= t.steps }
                 day = day.copy(steps = on(today), stepStreak = currentStreak(met), bestStepStreak = longestStreak(met), stepDays = last(8) { on(it) },
-                    stepSources = steps.sources, stepsFrom = steps.from, stepsCombined = steps.combined, stepsAllowed = true, stepsFailed = false)
+                    stepSources = steps.sources, stepsFrom = steps.from.takeIf { !steps.chosen }, stepsDirect = steps.from.takeIf { steps.chosen }, stepsCombined = steps.combined, stepsAllowed = true, stepsFailed = false)
                 log = log.copy(toNow = steps.toNow, wholeDay = steps.combined, records = steps.records, shown = day.steps, sources = steps.sources.joinToString { "${it.app} ${it.steps}" })
             } else if (same) {
                 read++
                 log = base!!.log.copy(at = log.at, why = why, error = "")
-            } else if (!stepsAllowed) { data = data.copy(steps = emptyMap()); day = day.copy(steps = 0, stepStreak = 0, bestStepStreak = 0, stepDays = emptyList(), stepSources = emptyList(), stepsFrom = null, stepsCombined = 0, stepsAllowed = false, stepsFailed = false) }
+            } else if (!stepsAllowed) { data = data.copy(steps = emptyMap()); day = day.copy(steps = 0, stepStreak = 0, bestStepStreak = 0, stepDays = emptyList(), stepSources = emptyList(), stepsFrom = null, stepsDirect = null, stepsCombined = 0, stepsAllowed = false, stepsFailed = false) }
             else day = day.copy(stepsAllowed = true, stepsFailed = true)
 
             // Runs to midnight tonight, so an entry that covers the whole day is counted in full
@@ -323,10 +344,11 @@ object Health {
                     foodDaysAgo = (0..29).filter { kcal(today.minusDays(it.toLong())) > 0 })
             }
             if (sleepPerm !in have) data = data.copy(sleep = emptyMap()) else if (current(SleepSessionRecord::class)) read++ else part("sleep") { client ->
-                // Sleep counts toward the day you woke up. If two apps logged a night, use the one with more sleep.
+                // Sleep counts toward the day you woke up. If two apps logged a night, it's the one you put first, or else the one with more sleep.
+                val app = HealthSources.firstApp(c, HealthKind.SLEEP)
                 val sleep = client.readRecords(ReadRecordsRequest(SleepSessionRecord::class, TimeRangeFilter.between(from.atStartOfDay(zone).toInstant(), Instant.now()))).records
                     .groupBy { it.endTime.atZone(zone).toLocalDate() }
-                    .mapValues { (_, night) -> night.groupBy { it.metadata.dataOrigin.packageName }.values.sortedByDescending { list -> list.sumOf { asleep(it) } }.first() }
+                    .mapValues { (_, night) -> oneApp(night.groupBy { it.metadata.dataOrigin.packageName }, app) { list -> list.sumOf { asleep(it) } }.orEmpty() }
                 fun on(d: LocalDate): Int = sleep[d].orEmpty().sumOf { asleep(it) }.toInt()
                 // Bedtimes come from each day's longest session, so naps don't skew them
                 val main = (0L..6L).mapNotNull { sleep[today.minusDays(it)]?.maxByOrNull { s -> asleep(s) } }
@@ -344,7 +366,8 @@ object Health {
                     beds = main.map { minute(it.startTime) }, bed = averageClock(main.map { minute(it.startTime) }, 12 * 60), wake = averageClock(main.map { minute(it.endTime) }, 18 * 60))
             }
             if (activityPerm in have && cardio && !current(ExerciseSessionRecord::class)) part("activities") { day = day.copy(activities = readActivities(c, it, zone)); readAt[ExerciseSessionRecord::class] = now }
-            // Each day's average of one kind of reading, over the last 30 days
+            // Each day's average of one kind of reading from one app, over the last 30 days. A ring and a watch measure differently, so their readings aren't mixed.
+            val heartApp = HealthSources.firstApp(c, HealthKind.HEART)
             suspend fun <T : Record> vital(type: KClass<T>, permission: String, name: String, at: (T) -> Instant, value: (T) -> Double, put: (Recovery, Double?) -> Recovery) {
                 if (permission in have && current(type)) return
                 val found = if (permission !in have) emptyMap() else part(name) { client ->
@@ -355,7 +378,7 @@ object Health {
                         records += page.records
                         next = page.pageToken
                     } while (!next.isNullOrEmpty())
-                    records.groupBy { at(it).atZone(zone).toLocalDate() }.mapValues { (_, l) -> l.map(value).average() }
+                    records.groupBy { at(it).atZone(zone).toLocalDate() }.mapValues { (_, l) -> oneApp(l.groupBy { it.metadata.dataOrigin.packageName }, heartApp) { it.size.toLong() }.orEmpty().map(value).average() }
                 } ?: return
                 if (permission in have) readAt[type] = now
                 data = data.copy(recovery = (data.recovery.keys + found.keys).associateWith { put(data.recovery[it] ?: Recovery(), found[it]) }.filterValues { !it.empty })
@@ -405,7 +428,7 @@ object Health {
     }
 
     private val knownApps = mapOf("com.fitbit.FitbitMobile" to "Google Health", "com.google.android.apps.fitness" to "Google Fit", "com.renpho.health" to "Renpho Health",
-        "com.hihonor.health" to "HONOR Health", "com.sec.android.app.shealth" to "Samsung Health", "com.myfitnesspal.android" to "MyFitnessPal")
+        "com.hihonor.health" to "HONOR Health", "com.sec.android.app.shealth" to "Samsung Health", "com.myfitnesspal.android" to "MyFitnessPal", RINGCONN.pkg to RINGCONN.name)
     /** The app's own name. Android hides apps this one doesn't list, so well-known ones have a name here too. */
     private fun appName(c: Context, id: String): String = if (isPhone(id)) "This phone" else
         runCatching { c.packageManager.run { getApplicationLabel(getApplicationInfo(id, 0)).toString() } }.getOrNull() ?: knownApps[id] ?: id

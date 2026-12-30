@@ -59,8 +59,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.ExperimentalTextApi
@@ -137,18 +139,18 @@ fun AppTheme(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val store = remember { lookStore(context) }
     // Read once before anything is drawn. It's one tiny file, and otherwise a light screen would open with a dark flash.
-    val first = remember { runBlocking { store.appearance.first() } }
+    val first = remember { runCatching { runBlocking { store.appearance.first() } }.getOrDefault(Appearance()) }
     val chosen by store.appearance.collectAsState(first)
     val system = isSystemInDarkTheme()
     // Set right here, ahead of the content below that reads it
-    val p = remember(chosen, system) { palette(chosen, system).also { Look.show(it) } }
+    val p = remember(chosen, system) { palette(if (Crashes.safe && chosen.template == AppTemplate.LIQUID_GLASS) chosen.copy(template = AppTemplate.GTA6) else chosen, system).also { Look.show(it) } }
     val activity = remember { context.activity() }
     LaunchedEffect(p.dark, p.bg) {
         val bar = if (p.dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT) else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         activity?.enableEdgeToEdge(bar, bar)
         activity?.window?.setBackgroundDrawable(ColorDrawable(p.bg.toArgb()))
         // The next start opens on the right color too
-        if (Build.VERSION.SDK_INT >= 31) activity?.splashScreen?.setSplashScreenTheme(if (p.dark) R.style.FitDash else R.style.FitDash_Light)
+        if (Build.VERSION.SDK_INT >= 31) Crashes.guard(context, "The opening screen") { activity?.splashScreen?.setSplashScreenTheme(if (p.dark) R.style.FitDash else R.style.FitDash_Light) }
     }
     MaterialTheme(colorScheme = remember(p) { material(p) }, typography = remember(p.template) { typography(p) }) {
         // Measured here because some phones report no bars inside a dialog's own window
@@ -636,7 +638,9 @@ fun <T> ReorderColumn(items: List<T>, id: (T) -> Any, save: (List<T>) -> Unit, s
                 val active = dragging == k
                 Box(Modifier.zIndex(if (active) 1f else 0f).graphicsLayer { translationY = if (active) offset else 0f }
                     .onSizeChanged { heights[k] = it.height }.background(if (active) Raised else Color.Transparent, SmallShape).padding(bottom = spacing)) {
-                    row(item, Modifier.pointerInput(k) {
+                    // TalkBack and switch access can't drag, so the handle offers the same as actions
+                    fun step(by: Int): Boolean { val i = order.indexOfFirst { id(it) == k }; if (i < 0 || i + by !in order.indices) return false; order = order.toMutableList().apply { add(i + by, removeAt(i)) }; saveNow(order); return true }
+                    row(item, Modifier.semantics { customActions = listOf(CustomAccessibilityAction("Move up") { step(-1) }, CustomAccessibilityAction("Move down") { step(1) }) }.pointerInput(k) {
                         detectVerticalDragGestures(
                             onDragStart = { dragging = k; offset = 0f },
                             onDragEnd = { dragging = null; offset = 0f; saveNow(order) },
@@ -677,7 +681,7 @@ fun rememberOpen(use: suspend (String) -> String): () -> Unit {
             toast(context, message)
         }
     }
-    return { picker.launch(arrayOf("*/*")) }
+    return { picker.go(context, arrayOf("*/*")) }
 }
 
 @Composable

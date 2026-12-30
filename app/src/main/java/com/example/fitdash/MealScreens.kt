@@ -138,7 +138,7 @@ fun ScanMealScreen(dao: FoodDao, date: String, meal: Meal, aiReady: Boolean, pas
     }
     var shooting by rememberSaveable { mutableStateOf(false) }
     val gallery = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> if (uri != null) use(listOf(uri)) }
-    val choose = { gallery.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+    val choose = { gallery.go(context, PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
     if (shooting) { MealCameraScreen({ shooting = false }, { shooting = false; choose() }, several = true, have = if (adding) 1 + angles.size else 0) { files -> shooting = false; use(files.map { Uri.fromFile(it) }) }; return }
 
     BackHandler(onBack = leave)

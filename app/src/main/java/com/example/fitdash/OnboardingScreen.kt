@@ -64,7 +64,7 @@ fun OnboardingScreen(dao: SetDao, profile: BodyProfile, lastWeight: Double?, t: 
                     SetupStep.BACKUP -> BackupStep(resumes, changed, { move(step + 1) }, finish)
                     SetupStep.PROFILE -> ProfileStep(dao, profile, lastWeight, t, changed)
                     SetupStep.LOOK -> LookStep()
-                    SetupStep.HEALTH -> HealthStep(granted, Health.available(context)) { connect.launch(Health.permissions(context) + Health.recoveryPermissions + HealthSync.permissions.values) }
+                    SetupStep.HEALTH -> HealthStep(granted, Health.available(context)) { connect.go(context, Health.permissions(context) + Health.recoveryPermissions + HealthSync.permissions.values) }
                     SetupStep.WEARABLE -> WearableStep(connected, cardio) { cardio = it; prefs(context).edit().putBoolean("cardio", it).apply(); changed() }
                     SetupStep.EXTRAS -> CameraStep(changed)
                     SetupStep.SUMMARY -> SummaryStep(t, connected, resumes)

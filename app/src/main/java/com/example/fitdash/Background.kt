@@ -10,10 +10,10 @@ import kotlinx.coroutines.ensureActive
 
 /** For work that goes on apart from the screens. Trouble in it is logged and ends only that piece of work. Without this, it would close the whole app. */
 fun backgroundScope(on: CoroutineDispatcher): CoroutineScope =
-    CoroutineScope(SupervisorJob() + on + CoroutineExceptionHandler { _, e -> Log.e("FitDash", "Work in the background failed", e) })
+    CoroutineScope(SupervisorJob() + on + CoroutineExceptionHandler { _, e -> Log.e("FitDash", "Work in the background failed", e); Crashes.note("Work in the background failed", e) })
 
 /** For a background job whose trouble has no message of its own. The details go to Android's log. */
-fun unexpected(e: Throwable): String { Log.e("FitDash", "Unexpected", e); return "Something went wrong. Try again." }
+fun unexpected(e: Throwable): String { Log.e("FitDash", "Unexpected", e); Crashes.note("Something unexpected", e); return "Something went wrong. Try again." }
 
 /**
  * Runs `work` and hands back what went wrong instead of throwing it, whatever it is: a permission that was taken away, Health Connect restarting, a database

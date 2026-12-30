@@ -54,6 +54,8 @@ dependencies {
     implementation("androidx.health.connect:connect-client:1.1.0")
     implementation("androidx.room:room-runtime:2.8.5")
     implementation("androidx.room:room-ktx:2.8.5")
+    // Room brings it along. Named here because the app wraps it, to keep a copy of a damaged data file.
+    implementation("androidx.sqlite:sqlite-framework:2.6.0")
     ksp("androidx.room:room-compiler:2.8.5")
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
     implementation("androidx.compose.ui:ui")

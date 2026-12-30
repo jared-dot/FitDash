@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -15,16 +16,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 import java.time.LocalDate
+import kotlinx.coroutines.launch
 
-private enum class Open { None, Rest, Records, Info }
+private enum class Open { None, Rest, Records, Info, Muscles }
 
 @Composable
 fun TrainingScreen(dao: SetDao, all: List<SetEntry>, lift: Lift, details: Exercise?, date: LocalDate, won: Set<Long>,
@@ -40,14 +43,13 @@ fun TrainingScreen(dao: SetDao, all: List<SetEntry>, lift: Lift, details: Exerci
         // Changes the moment the last set is ticked off
         val done = remember(mine, date) { exerciseDone(mine.filter { it.date == date.toString() }) }
         TopBar(lift.name, back, "Back to workout", if (done) "${dayTitle(date)} • Complete" else dayTitle(date)) {
-            if (RestTimer.tucked) IconBtn(Ico.Hourglass, "Show the rest timer", Accent) { RestTimer.reveal() } else IconBtn(Ico.Clock, "Rest timer") { panel = Open.Rest }
-            IconBtn(Ico.Trophy, "Personal records") { panel = Open.Records }
+            if (RestTimer.tucked) IconBtn(Ico.Hourglass, "Show the rest timer", Accent) { RestTimer.reveal() }
             IconBtn(Ico.Info, "Exercise details") { panel = Open.Info }
         }
         Segments(listOf("Track", "History", "Graph"), tab) { tab = it }
     }, rest = true) {
         when (tab) {
-            0 -> TrackTab(dao, all, mine, lift, date.toString(), won, saved.increment ?: t.increment, rest, slots, saved, open)
+            0 -> TrackTab(dao, all, mine, lift, date.toString(), won, saved.increment ?: t.increment, rest, slots, saved, open) { panel = it }
             1 -> HistoryTab(dao, all, mine, won, saved.increment ?: t.increment)
             else -> GraphTab(all, won, mine, movements, { s, role -> keep { tag(dao, s, role) } }, Metric.entries.firstOrNull { it.name == saved.graph } ?: Metric.E1rm)
         }
@@ -56,24 +58,69 @@ fun TrainingScreen(dao: SetDao, all: List<SetEntry>, lift: Lift, details: Exerci
         Open.Rest -> RestPanel(rest, plainName(lift.name), { scope.launch { dao.saveExercise(saved.copy(rest = it)) } }) { panel = Open.None }
         Open.Records -> RecordsPanel(mine) { panel = Open.None }
         Open.Info -> InfoPanel(dao, all, saved, { panel = Open.None }, back)
+        Open.Muscles -> MusclesPanel(dao, lift.name, categoryOf(lift.category, lift.name)) { panel = Open.None }
         Open.None -> {}
+    }
+}
+
+/** One thing to open for this exercise. */
+@Composable
+private fun RowScope.Act(icon: Ico, label: String, said: String, tap: () -> Unit) = Column(Modifier.weight(1f).clip(SmallShape).background(FieldBg).clickable(role = Role.Button, onClick = tap).semantics(mergeDescendants = true) { contentDescription = said }
+    .padding(vertical = 8.dp, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Icon24(icon, null, Ink, 19.dp)
+    Text(label, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+/** "185 lbs × 8", or only the reps when nothing was added to your own weight. */
+fun liftText(s: SetEntry): String = if (s.weight > 0) "${fmt(s.weight)} lbs × ${s.reps}" else plural(s.reps, "rep")
+
+/** What the exercise works, on the same body as everywhere else, and where you stand with it. Warm-ups don't count for any of these. */
+@Composable
+private fun ExerciseHead(lift: Lift, mine: List<SetEntry>, last: List<SetEntry>, rest: Int, show: (Open) -> Unit, plates: () -> Unit) {
+    val works = musclesOf(lift.name, categoryOf(lift.category, lift.name))
+    val counted = remember(mine) { mine.filter { it.counts } }
+    val heavy = compareBy<SetEntry>({ it.weight }, { it.reps })
+    val best = remember(counted) { counted.maxWithOrNull(heavy) }
+    val strongest = remember(counted) { counted.filter { it.weight > 0 }.maxByOrNull { it.e1rm } }
+    val before = remember(last) { last.filter { it.counts }.maxWithOrNull(heavy) }
+    Column(Modifier.card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            MiniBody(workedColors(works), 112.dp, Modifier.clip(SmallShape).clickable(role = Role.Button, onClickLabel = "Change the muscles") { show(Open.Muscles) })
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(works.primary.joinToString { it.label }.ifEmpty { categoryOf(lift.category, lift.name) }, color = Ink, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (works.secondary.isNotEmpty()) Text("Helped by ${(works.secondary - works.primary).joinToString { it.label.lowercase() }}", color = Muted, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(1.dp))
+                if (best == null) Text("Your last, best and estimated one-rep max show here after the first workout.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
+                else {
+                    if (before != null) Fact("Last", liftText(before))
+                    Fact("Best", liftText(best))
+                    if (strongest != null) Fact("Est. 1RM", "${if (strongest.rough) "≈ " else ""}${Math.round(strongest.e1rm)} lbs", Accent)
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Act(Ico.Clock, mmss(rest * 1000L), "Rest timer") { show(Open.Rest) }
+            Act(Ico.Trophy, "Records", "Personal records") { show(Open.Records) }
+            Act(Ico.Dumbbell, "Plates", "Plate calculator") { plates() }
+            Act(Ico.Person, "Muscles", "Muscles worked") { show(Open.Muscles) }
+        }
     }
 }
 
 @Composable
 private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lift: Lift, date: String, won: Set<Long>,
-    increment: Double, rest: Int, slots: List<Slot>, saved: Exercise, open: (String) -> Unit) {
+    increment: Double, rest: Int, slots: List<Slot>, saved: Exercise, open: (String) -> Unit, show: (Open) -> Unit) {
     val scope = rememberCoroutineScope()
     val p = prefs(LocalContext.current)
     // "off", "rpe" or "rir", from the settings
     val effort = p.getString("effort", "off") ?: "off"
-    var plates by remember { mutableStateOf(false) }
     val today = mine.filter { it.date == date }.sortedBy { it.id }
     // With a tag, a tired set is compared with other tired ones
     val role = remember(all, date) { roleOn(date, lift.name, all) }
     val last = remember(mine, date, role) { previousSets(mine, lift.name, date, role) }
     var tagging by remember { mutableStateOf(false) }
     val tip = remember(last, saved, increment, mine) { if (!p.getBoolean("next_target", true)) null else usualRange(mine).let { (low, high) -> nextTarget(last, saved.repLow ?: low, maxOf(saved.repHigh ?: high, saved.repLow ?: low), increment) } }
+    var plates by remember { mutableStateOf(false) }
     // Start from the next planned set, then the last one logged today, then the previous workout
     val start = today.firstOrNull { !it.done && it.reps > 0 } ?: today.lastOrNull { it.reps > 0 } ?: last.firstOrNull { !it.warmup } ?: last.firstOrNull()
     var weight by rememberSaveable(lift.name, date) { mutableStateOf(start?.let { fmt(it.weight) }.orEmpty()) }
@@ -116,18 +163,15 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
                 }
             }
         }
-        Column(Modifier.card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        ExerciseHead(lift, mine, last, rest, show) { plates = true }
+        Column(Modifier.card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Stepper("Weight (lbs)", weight, { weight = it }, KeyboardType.Decimal) { up ->
                 weight = fmt(((w ?: 0.0) + if (up) increment else -increment).coerceAtLeast(0.0))
             }
             Stepper("Reps", reps, { reps = it }, KeyboardType.Number) { up -> reps = "${((r ?: 0) + if (up) 1 else -1).coerceAtLeast(0)}" }
             if (effort != "off") EffortPick(rpe, effort == "rir") { rpe = it }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Chips(listOf("Warm-up"), { warm }) { warm = !warm }
-                Spacer(Modifier.weight(1f))
-                Chips(listOf("Plates")) { plates = true }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 MainButton(if (selected != null) "Update" else "Save", Modifier.weight(1f), Teal, valid) {
                     val target = selected
                     val newWeight = w ?: 0.0
@@ -147,8 +191,8 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
                     selectedId = null
                     rpe = null
                 }
-                if (selected != null) QuietButton("Delete", Modifier.weight(1f), Red) { scope.launch { dao.delete(listOf(selected)) }; selectedId = null }
-                else QuietButton("Clear", Modifier.weight(1f)) { weight = ""; reps = "" }
+                if (selected != null) QuietButton("Delete", color = Red) { scope.launch { dao.delete(listOf(selected)) }; selectedId = null }
+                else QuietButton("Clear") { weight = ""; reps = "" }
             }
         }
         if (tip != null && today.none { it.done && !it.warmup }) Row(Modifier.fillMaxWidth().card().padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -164,28 +208,33 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
         if (role != SessionRole.NONE && today.any { it.roleFrom != RoleFrom.AUTO || it.sessionRole.tired }) TagChip(role, today.any { it.sessionRole != role }) { tagging = true }
         if (today.isEmpty()) Text("No sets yet. Enter weight and reps, then tap Save.", color = Muted, fontSize = 14.sp)
         else Column(Modifier.card()) {
-            today.forEachIndexed { i, set ->
-                if (i > 0) Rule()
-                Box(Modifier.fillMaxWidth().padding(3.dp).clip(SmallShape).background(if (set.id == selectedId) AccentDeep else Color.Transparent)
-                    .clickable(onClickLabel = "Select set to edit") {
+            val numbers = setNumbers(today)
+            fun arrange(order: List<SetEntry>) {
+                // What's selected goes along with its set
+                selectedId = selectedId?.let { id -> order.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { order.map { s -> s.id }.sorted()[it] } }
+                keep { dao.arrangeSets(date, order.map { it.id }) }
+            }
+            fun step(set: SetEntry, by: Int) { val i = today.indexOfFirst { it.id == set.id }; if (i >= 0 && i + by in today.indices) arrange(today.toMutableList().apply { add(i + by, removeAt(i)) }) }
+            ReorderColumn(today, { it.id }, { arrange(it) }) { set, handle ->
+                val i = today.indexOfFirst { it.id == set.id }.coerceAtLeast(0)
+                SetRow(set, numbers.getOrElse(i) { "" }, set.id in won, set.id == selectedId, handle, effort == "rir", if (i > 0) ({ step(set, -1) }) else null, if (i < today.lastIndex) ({ step(set, 1) }) else null,
+                    { commenting = set }, { keep { dao.update(set.copy(warmup = !set.warmup)) }; if (set.id == selectedId) warm = !set.warmup }, { RestTimer.start(rest, plainName(lift.name)) }, {
                         if (selectedId == set.id) selectedId = null
                         else { selectedId = set.id; weight = fmt(set.weight); reps = "${set.reps}"; rpe = set.rpe; warm = set.warmup }
-                    }.padding(start = 2.dp, end = 4.dp)) {
-                    SetLine(set, set.id in won, i + 1, { commenting = set }) {
-                        scope.launch {
-                            dao.update(set.copy(done = !set.done, at = if (set.done) null else setTime(date)))
-                            if (!set.done) finished(saved = false)
-                        }
+                    }) {
+                    scope.launch {
+                        dao.update(set.copy(done = !set.done, at = if (set.done) null else setTime(date)))
+                        if (!set.done) finished(saved = false)
                     }
                 }
             }
         }
-        if (today.any { it.warmup }) Text("Warm-ups are kept here, but never count toward records, your strength level or volume.", color = Muted, fontSize = 13.sp)
+        if (today.any { it.warmup }) Text("W is a warm-up. They're kept here, but never count toward records, your strength level or volume.", color = Muted, fontSize = 13.sp)
         if (today.any { !it.done }) Text("Tick each set when you finish it. Unticked sets don't count toward records, streaks or the coach.",
             color = Muted, fontSize = 13.sp)
     }
     if (tagging && today.isNotEmpty()) TagPanel(lift.name, role, { tagging = false }) { r -> keep { tag(dao, Session(today.first().exercise, today), r) } }
-    if (plates) Panel("Plate Calculator", { plates = false }) { PlatesPlace(w ?: 45.0) }
+    if (plates) Panel("Plate Calculator", { plates = false }) { PlatesPlace(w?.takeIf { it > 0 } ?: 45.0) }
     commenting?.let { set ->
         NamePanel("Set comment", "Comment", set.notes, allowBlank = true, close = { commenting = null }) { text ->
             commenting = null
@@ -194,25 +243,53 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
     }
 }
 
-/** One set in fixed columns, so weights, reps, trophies and ticks line up on every screen. */
+/** A set you're working on: drag it, turn it into a warm-up, start a rest after it, tick it off. A tap opens it for changes, with what's needed less often right under it. */
 @Composable
-fun SetLine(set: SetEntry, pr: Boolean, number: Int? = null, onComment: (() -> Unit)? = null, onTick: (() -> Unit)? = null) {
+private fun SetRow(set: SetEntry, number: String, pr: Boolean, chosen: Boolean, handle: Modifier, inReserve: Boolean, up: (() -> Unit)?, down: (() -> Unit)?, comment: () -> Unit, warm: () -> Unit, rest: () -> Unit, tap: () -> Unit, tick: () -> Unit) {
+    val name = if (set.warmup) "warm-up" else "set $number"
+    Column(Modifier.fillMaxWidth().padding(3.dp).clip(SmallShape).background(if (chosen) AccentDeep else Color.Transparent)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(handle.size(34.dp, 50.dp).semantics { contentDescription = "Move $name" }, contentAlignment = Alignment.Center) { Icon24(Ico.Drag, null, Faint, 20.dp) }
+            Box(Modifier.size(40.dp, 50.dp).clip(SmallShape).clickable(role = Role.Button, onClickLabel = if (set.warmup) "Make it a set that counts" else "Make it a warm-up", onClick = warm), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(28.dp).clip(CircleShape).background(if (set.warmup) Gold.copy(alpha = 0.18f) else FieldBg).border(1.dp, if (set.warmup) Gold else Line, CircleShape), contentAlignment = Alignment.Center) {
+                    Text(number, color = if (set.warmup) Gold else Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Column(Modifier.weight(1f).heightIn(min = 50.dp).clip(SmallShape).clickable(onClickLabel = "Select set to edit", onClick = tap).padding(horizontal = 6.dp, vertical = 5.dp), verticalArrangement = Arrangement.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(liftText(set), color = if (set.done) Ink else Muted, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    if (pr) Icon24(Ico.Trophy, "Personal record", Gold, 18.dp)
+                }
+                set.rpe?.let { Text(effortText(it, inReserve), color = Violet, fontSize = 12.sp) }
+                if (set.notes.isNotBlank()) Text(set.notes, color = Muted, fontSize = 13.sp, lineHeight = 17.sp)
+            }
+            IconBtn(Ico.Hourglass, "Rest after $name", Faint, Modifier.size(40.dp, 48.dp), rest)
+            Box(Modifier.size(48.dp).padding(3.dp).clip(SmallShape).clickable(onClickLabel = if (set.done) "Mark not done" else "Mark done", role = Role.Checkbox, onClick = tick), contentAlignment = Alignment.Center) { Tick(set.done) }
+        }
+        if (chosen) Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            QuietButton(if (set.notes.isBlank()) "Comment" else "Edit Comment", Modifier.weight(1f), onClick = comment)
+            for ((icon, said, go) in listOf(Triple(Ico.Up, "Move up", up), Triple(Ico.Down, "Move down", down)))
+                Box(Modifier.size(52.dp, 44.dp).clip(SmallShape).background(FieldBg).clickable(enabled = go != null, role = Role.Button, onClickLabel = said) { go?.invoke() }, contentAlignment = Alignment.Center) { Icon24(icon, said, if (go != null) Ink else Faint, 20.dp) }
+        }
+    }
+}
+
+/** One set in fixed columns, so weights, reps and trophies line up on every screen. */
+@Composable
+fun SetLine(set: SetEntry, pr: Boolean, number: String? = null) {
     val color = if (set.done) Ink else Muted
     Column {
-        Row(Modifier.fillMaxWidth().heightIn(min = if (onTick != null) 48.dp else 34.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (onComment != null) IconBtn(Ico.Comment, "Comment", if (set.notes.isBlank()) Faint else Blue, Modifier.size(44.dp), onComment)
-            if (number != null) Text("$number", Modifier.width(22.dp), color = Muted, fontSize = 15.sp, textAlign = TextAlign.Center)
+        Row(Modifier.fillMaxWidth().heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (number != null) Text(number, Modifier.width(22.dp), color = if (set.warmup) Gold else Muted, fontSize = 15.sp, textAlign = TextAlign.Center)
             Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) { if (pr) Icon24(Ico.Trophy, "Personal record", Gold, 20.dp) }
             Text(fmt(set.weight), Modifier.weight(1f), color = color, fontSize = 17.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End)
             Text("lbs", Modifier.width(34.dp).padding(start = 5.dp), color = Muted, fontSize = 13.sp)
             Text("${set.reps}", Modifier.width(42.dp), color = color, fontSize = 17.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End)
             Text("reps", Modifier.width(42.dp).padding(start = 5.dp), color = Muted, fontSize = 13.sp)
-            if (onTick != null) Box(Modifier.size(48.dp).padding(3.dp).clip(SmallShape).clickable(onClickLabel = if (set.done) "Mark not done" else "Mark done", role = Role.Checkbox, onClick = onTick),
-                contentAlignment = Alignment.Center) { Tick(set.done) }
         }
         val also = listOfNotNull(if (set.warmup) "Warm-up" else null, set.rpe?.let { effortText(it, prefs(LocalContext.current).getString("effort", "off") == "rir") }).joinToString(", ")
-        if (also.isNotEmpty()) Text(also, Modifier.padding(start = if (onComment != null) 12.dp else 0.dp, bottom = 4.dp), color = if (set.warmup) Gold else Violet, fontSize = 12.sp)
-        if (set.notes.isNotBlank()) Text(set.notes, Modifier.padding(start = if (onComment != null) 12.dp else 0.dp, bottom = 8.dp), color = Muted, fontSize = 13.sp)
+        if (also.isNotEmpty()) Text(also, Modifier.padding(bottom = 4.dp), color = if (set.warmup) Gold else Violet, fontSize = 12.sp)
+        if (set.notes.isNotBlank()) Text(set.notes, Modifier.padding(bottom = 8.dp), color = Muted, fontSize = 13.sp)
     }
 }
 
@@ -234,9 +311,10 @@ private fun HistoryTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, w
                 val work = sets.filter { !it.warmup }
                 Text(if (work.isEmpty()) "Only warm-ups" else "%,d lbs volume, %d reps".format(volume(work).toLong(), work.sumOf { it.reps }) + if (work.size < sets.size) ", plus ${plural(sets.size - work.size, "warm-up")}" else "", color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(4.dp))
-                sets.sortedBy { it.id }.forEachIndexed { i, set ->
+                val inOrder = sets.sortedBy { it.id }; val numbers = setNumbers(inOrder)
+                inOrder.forEachIndexed { i, set ->
                     Box(Modifier.clip(SmallShape).clickable(onClickLabel = "Set details") { chosen = set }.heightIn(min = 44.dp), contentAlignment = Alignment.CenterStart) {
-                        SetLine(set, set.id in won, i + 1)
+                        SetLine(set, set.id in won, numbers[i])
                     }
                 }
             }
@@ -324,7 +402,7 @@ fun DayPanel(date: LocalDate, all: List<SetEntry>, won: Set<Long>, viewing: Stri
                 }
                 if (showsRole(s, movements)) TagChip(s.role, s.mixed) { tagging = s }
                 Box(Modifier.padding(top = 5.dp, bottom = 2.dp).fillMaxWidth().height(2.dp).background(groupColor(categoryOf(s.sets.first().category, s.name))))
-                s.sets.forEachIndexed { i, set -> SetLine(set, set.id in won, i + 1) }
+                setNumbers(s.sets).let { numbers -> s.sets.forEachIndexed { i, set -> SetLine(set, set.id in won, numbers[i]) } }
             }
         }
     }

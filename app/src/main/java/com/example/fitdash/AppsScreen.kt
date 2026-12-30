@@ -50,6 +50,7 @@ fun AppsAndDevices(granted: Set<String>?, resumes: Int, changed: () -> Unit, ope
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val updates = GoogleHealth.updates
     val renpho = renphoSeen(granted, resumes)
+    val ring = ringSeen(granted, resumes)
     val available = Health.available(context)
     val missing = remember(granted) { Health.missing(context, granted.orEmpty()) }
     val localOn = available && !granted.isNullOrEmpty()
@@ -66,11 +67,15 @@ fun AppsAndDevices(granted: Set<String>?, resumes: Int, changed: () -> Unit, ope
         if (googleOn && googleError == null) Green else if (googleError != null) Orange else Muted) { open(SettingsPage.GOOGLE) }
     if (all || renpho != null) AppCard("Renpho Health", Violet, "Weight and body fat from your scale, through Health Connect",
         if (renpho != null) "Connected. Last weigh-in: ${dayTitle(renpho)}" else "Not set up", if (renpho != null) Green else Muted) { open(SettingsPage.RENPHO) }
+    val latest = ring?.values?.maxOrNull()
+    if (all || latest != null) AppCard("RingConn", Green, "Sleep, steps, heart rate and blood oxygen from your ring, through Health Connect",
+        if (latest != null) "Connected. Last reading: ${dayTitle(latest.toLocalDate())}" else "Not set up", if (latest != null) Green else Muted) { open(SettingsPage.RINGCONN) }
     if (!all && !localOn && !googleOn && renpho == null) Text("Nothing is connected yet. Health Connect is the quickest way to start.", Modifier.padding(horizontal = 4.dp, vertical = 8.dp), color = Muted, fontSize = 14.sp)
 
-    if (googleOn) {
+    val apps = HealthSources.shared.filter { a -> !Health.arrived[a.id].isNullOrEmpty() || HealthKind.entries.any { HealthSources.chosen(context, it) == a.id } }
+    if (googleOn || apps.isNotEmpty()) {
         GroupTitle("What Comes First")
-        SourceOrder(changed)
+        SourceOrder(googleOn, apps, changed)
     }
     if (all) {
         GroupTitle("Other Apps")
@@ -81,19 +86,21 @@ fun AppsAndDevices(granted: Set<String>?, resumes: Int, changed: () -> Unit, ope
     }
 }
 
-/** For each kind of data, the source that counts. Heart rate only has one so far, so there's nothing to choose. */
+/** For each kind of data, the source that counts. An app that shares through Health Connect stands next to it, and then its records come first in there. */
 @Composable
-private fun SourceOrder(changed: () -> Unit) = Group {
+private fun SourceOrder(google: Boolean, apps: List<SharedApp>, changed: () -> Unit) = Group {
     val context = LocalContext.current
     HealthKind.entries.forEach { kind ->
-        val from = remember(kind) { HealthSources.all.filter { kind in it.kinds } }
+        val from = listOf(HealthConnectSource.id to HealthConnectSource.name) + apps.filter { kind in it.kinds }.map { it.id to it.name } + HealthSources.direct.filter { google && kind in it.kinds }.map { it.id to it.name }
         if (from.size > 1) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            var first by remember(kind) { mutableStateOf(HealthSources.order(context, kind).first()) }
+            var first by remember(kind) { mutableStateOf(HealthSources.chosen(context, kind) ?: HealthConnectSource.id) }
             Text(kind.label, color = Ink, fontSize = 15.sp)
-            Segments(from.map { it.name }, from.indexOfFirst { it.id == first }.coerceAtLeast(0), compact = true) { first = from[it].id; HealthSources.choose(context, kind, first); changed() }
+            fun pick(i: Int) { first = from[i].first; HealthSources.choose(context, kind, first); changed() }
+            val on = from.indexOfFirst { it.first == first }.coerceAtLeast(0)
+            if (from.size == 2) Segments(from.map { it.second }, on, compact = true) { pick(it) } else Chips(from.map { it.second }, { it == on }) { pick(it) }
         }
     }
-    Text("Each day counts from one source only, so nothing is added up twice. The other one fills days the first has nothing for. Food comes from your diary and Health Connect.",
+    Text("Each day counts from one source only, so nothing is added up twice. The others fill days the first has nothing for. Food comes from your diary and Health Connect.",
         color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
 }
 
@@ -190,4 +197,46 @@ fun RenphoPage(granted: Set<String>?, resumes: Int, ask: (Set<String>) -> Unit) 
         Text("3. Weigh yourself. It shows up with the next sync.", color = Ink, fontSize = 15.sp, lineHeight = 21.sp)
     }
     Group { Text("Renpho has no official sign-in for other apps. The unofficial one needs your password and signs you out of Renpho Health on your phone, so FitDash doesn't use it.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp) }
+}
+
+/** What RingConn put into Health Connect during the last week, by name. Null until it was looked up. */
+@Composable
+private fun ringSeen(granted: Set<String>?, resumes: Int): Map<String, java.time.LocalDateTime>? {
+    val context = LocalContext.current
+    LaunchedEffect(granted, resumes) { if (!granted.isNullOrEmpty()) attempt { Health.lookFor(context, RINGCONN) } }
+    return Health.arrived[RINGCONN.id]
+}
+
+/** RingConn has no way in for other apps, so this is about the one that does work: Health Connect. It says what really arrived, and what never will. */
+@Composable
+fun RingConnPage(granted: Set<String>?, resumes: Int, changed: () -> Unit, ask: (Set<String>) -> Unit) {
+    val context = LocalContext.current
+    val seen = ringSeen(granted, resumes)
+    val available = remember(resumes) { Health.available(context) }
+    val missing = remember(granted) { Health.missingFromRing(granted.orEmpty()) }
+    var typing by remember { mutableStateOf(false) }
+    Group {
+        Text(when { !available -> "Health Connect isn't available on this phone"; granted == null -> "Checking…"; seen.isNullOrEmpty() -> "Nothing from RingConn in Health Connect yet"; else -> "Connected through Health Connect" },
+            color = if (seen.isNullOrEmpty()) Muted else Green, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        seen?.forEach { (name, at) -> Fact(name.replaceFirstChar { it.uppercase() }, dayTitle(at.toLocalDate())) }
+        Text("1. In RingConn, tap Me, then Data Management, then Connect to Health Connect. Tap Sync to Health Connect and allow what you want to share.", color = Ink, fontSize = 15.sp, lineHeight = 21.sp)
+        MainButton("Open RingConn", Modifier.fillMaxWidth()) { openApp(context, RINGCONN.pkg) }
+        Text(if (missing.isEmpty() && granted != null) "2. FitDash may already read what the ring sends." else "2. Let FitDash read ${missing.joinToString(", ").ifEmpty { "sleep, steps and heart rate" }}.", color = Ink, fontSize = 15.sp, lineHeight = 21.sp)
+        if (missing.isNotEmpty() && available) QuietButton("Allow in Health Connect", Modifier.fillMaxWidth()) { ask(Health.permissions(context) + Health.recoveryPermissions + HealthSync.permissions.values) }
+        else QuietButton("Open Health Connect", Modifier.fillMaxWidth(), icon = Ico.Launch) { openHealthConnect(context) }
+        Text("3. Open RingConn once after you wake up, so the ring hands over the night. It shows up here with the next sync.", color = Ink, fontSize = 15.sp, lineHeight = 21.sp)
+    }
+    GroupTitle("Put RingConn First")
+    Rows(*RINGCONN.kinds.map { kind -> @Composable {
+        var on by remember { mutableStateOf(HealthSources.chosen(context, kind) == RINGCONN.id) }
+        SettingSwitch(if (kind == HealthKind.HEART) "Heart Rate & Blood Oxygen" else kind.label, if (on) "RingConn counts. Other apps fill the days it has nothing for." else "Whichever app has the most for a day counts.", on) {
+            on = it; if (it) HealthSources.choose(context, kind, RINGCONN.id) else HealthSources.unchoose(context, kind); changed() }
+    } }.toTypedArray())
+    GroupTitle("What Doesn't Come Along")
+    Group {
+        Text("RingConn has no direct connection for other apps, so FitDash can't talk to the ring or to a RingConn account. Health Connect is the only way.", color = Ink, fontSize = 14.sp, lineHeight = 20.sp)
+        Text("RingConn doesn't share heart rate variability or its own scores, such as wellness and stress. You can type in what it shows, and it counts toward your baseline.", color = Ink, fontSize = 14.sp, lineHeight = 20.sp)
+        QuietButton("Type In a Reading", Modifier.fillMaxWidth(), icon = Ico.Plus) { typing = true }
+    }
+    if (typing) ReadingPanel { typing = false }
 }

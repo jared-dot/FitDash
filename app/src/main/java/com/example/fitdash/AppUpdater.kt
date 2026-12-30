@@ -289,7 +289,7 @@ object AppUpdater {
             p.edit().remove("update_waiting").apply()
             val uri = FileProvider.getUriForFile(c, "${c.packageName}.files", ready.file)
             c.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (e: ActivityNotFoundException) { toast(c, "Android's installer couldn't be opened") }
+        } catch (e: RuntimeException) { Crashes.note(c, "Android's installer didn't open", e); toast(c, "Android's installer couldn't be opened") }
     }
 
     private fun folder(c: Context) = File(c.cacheDir, "updates")

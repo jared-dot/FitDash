@@ -38,9 +38,9 @@ enum class SettingsPage(val title: String) {
     PROFILE("Profile"), GOALS("Calories & Macros"), WEIGHT("Target Weight"), BODY("Body Profile & DEXA"), STRENGTH("Strength Level"),
     ACTIVITY("Daily & Weekly Goals"), ACTIVE_DAY("Active Day"), SLEEP("Sleep & Bedtime"), WORKOUT("Workout Defaults"), PORTIONS("Portion References"),
     AI("AI Provider"), NO_KEY("Without an API Key"), FOODS("Food Databases"),
-    APPS("Apps & Devices"), HEALTH("Health Connect"), GOOGLE("Google Health"), RENPHO("Renpho Health"), SHORTCUTS("App Shortcuts"), WIDGETS("Home Screen Widgets"), BACKUP("Backup & Sync"),
+    APPS("Apps & Devices"), HEALTH("Health Connect"), GOOGLE("Google Health"), RENPHO("Renpho Health"), RINGCONN("RingConn"), SHORTCUTS("App Shortcuts"), WIDGETS("Home Screen Widgets"), BACKUP("Backup & Sync"),
     MEALS("Meals"), NUTRIENTS("Nutrient Goals"), DIET("Allergies & Diet"), REMINDERS("Reminders"), DASHBOARD("Dashboard Cards"), AUTOMATION("Quick Logging & Automation"), UNITS("Units"),
-    ALARM("Alarms & Sound"), TAGS("Main Lift or Done Tired"), MUSCLES("Exercise Muscles"), DELETED("Deleted Exercises");
+    ALARM("Alarms & Sound"), TAGS("Main Lift or Done Tired"), MUSCLES("Exercise Muscles"), DELETED("Deleted Exercises"), CRASHES("Crash Log");
 
     /** The page this one is on, which is where back leads. */
     val parent: SettingsPage get() = when (this) {
@@ -51,7 +51,8 @@ enum class SettingsPage(val title: String) {
         DASHBOARD, WIDGETS, UNITS -> HUB_LOOK
         REMINDERS, AUTOMATION -> HUB_NOTES
         AI, NO_KEY -> HUB_AI
-        HEALTH, GOOGLE, RENPHO, SHORTCUTS -> APPS
+        HEALTH, GOOGLE, RENPHO, RINGCONN, SHORTCUTS -> APPS
+        CRASHES -> HUB_APP
         else -> MAIN
     }
 }
@@ -86,7 +87,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                 when (page) {
                     SettingsPage.MAIN -> {}
                     SettingsPage.HUB_GOALS, SettingsPage.HUB_WORKOUTS, SettingsPage.HUB_FOOD, SettingsPage.HUB_LOOK, SettingsPage.HUB_NOTES, SettingsPage.HUB_AI, SettingsPage.HUB_APP, SettingsPage.ABOUT ->
-                        HubPage(page, dao, sets, me, t, resumes, restored + secretEdits, granted, { connect.launch(it) }, { page = it }, changed, openSetup)
+                        HubPage(page, dao, sets, me, t, resumes, restored + secretEdits, granted, { connect.go(context, it) }, { page = it }, changed, openSetup)
                     SettingsPage.ALARM -> AlarmSettings(resumes, changed)
                     SettingsPage.TAGS -> Group { TagSettings(dao, sets) }
                     SettingsPage.MUSCLES -> Group { MuscleSettings(dao, sets) }
@@ -125,6 +126,10 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                     }
                     GroupTitle("When a Rest Ends")
                     Group { RestAlerts(); NotificationNote() }
+                    GroupTitle("In Your Notifications")
+                    Group { var big by remember { mutableStateOf(RestNotes.big(context)) }
+                        ToggleRow("Large Countdown", if (android.os.Build.VERSION.SDK_INT >= 36) "Big numbers you can read at a glance. Turn it off to have the time in the status bar instead: Android allows one or the other." else "Big numbers you can read at a glance. Turn it off for Android's usual layout.", big) {
+                            big = it; prefs(context).edit().putBoolean(RestNotes.BIG, it).apply(); if (RestTimer.running || RestTimer.paused) RestService.sync(context) } }
                     GroupTitle("Screen")
                     Group { var awake by remember { mutableStateOf(prefs(context).getBoolean(AWAKE, false)) }
                         ToggleRow("Keep Screen On", "While you rest and between the sets of a workout", awake) { awake = it; prefs(context).edit().putBoolean(AWAKE, it).apply() } }
@@ -145,8 +150,10 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                     SettingsPage.FOODS -> { Group { FoodSourceSettings(remember(secretEdits) { AiSetup.first(context) != null }, secretsChanged) }; FoodSharingCard() }
                     SettingsPage.APPS -> { AppsAndDevices(granted, resumes, changed) { page = it }; AppLinks(granted, changed) { page = it } }
                     SettingsPage.GOOGLE -> GoogleHealthPage(resumes, changed)
-                    SettingsPage.RENPHO -> RenphoPage(granted, resumes) { connect.launch(it) }
-                    SettingsPage.HEALTH -> Group { Connections(granted, { connect.launch(it) }, changed, back) }
+                    SettingsPage.CRASHES -> CrashLogPage()
+                    SettingsPage.RINGCONN -> RingConnPage(granted, resumes, changed) { connect.go(context, it) }
+                    SettingsPage.RENPHO -> RenphoPage(granted, resumes) { connect.go(context, it) }
+                    SettingsPage.HEALTH -> Group { Connections(granted, { connect.go(context, it) }, changed, back) }
                     SettingsPage.SHORTCUTS -> AppLaunchers()
                     SettingsPage.WIDGETS -> Group { WidgetSettings(resumes) }
                     SettingsPage.MEALS -> Group { MealSettings() }
@@ -267,6 +274,8 @@ private fun HubPage(hub: SettingsPage, dao: SetDao, sets: List<SetEntry>, me: Me
                 { var auto by remember { mutableStateOf(AppUpdater.onStartup(context)) }; SettingSwitch("Check on Startup", "When you open FitDash, at most once an hour", auto) { auto = it; AppUpdater.setOnStartup(context, it) } },
                 { SettingRow("Version", "${AppUpdater.installed} (${BuildConfig.VERSION_CODE})") })
             Rows({ SettingRow("Re-run Setup Guide", detail = "Nothing you've logged is lost", onClick = openSetup) })
+            GroupTitle("Diagnostics")
+            Rows({ val last = remember(resumes) { Crashes.all(context).firstOrNull { it.closed } }; SettingRow("Crash Log", if (last == null) "None" else null, detail = if (last == null) "What went wrong, if FitDash ever closes by itself" else "Last one: ${Crashes.stamp(last.at)}") { open(SettingsPage.CRASHES) } })
         }
         else -> {
             var thanks by remember { mutableStateOf(false) }
@@ -353,7 +362,7 @@ private fun ProfileSettings(restored: Int, changed: () -> Unit) {
         Avatar(name, 64.dp)
         val hasPhoto = remember(Photo.version) { Photo.file(context).exists() }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            QuietButton(if (hasPhoto) "Change photo" else "Choose photo", Modifier.fillMaxWidth()) { photo.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+            QuietButton(if (hasPhoto) "Change photo" else "Choose photo", Modifier.fillMaxWidth()) { photo.go(context, PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
             if (hasPhoto) QuietButton("Remove photo", Modifier.fillMaxWidth(), Muted) { Photo.remove(context) }
         }
     }

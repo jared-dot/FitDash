@@ -55,4 +55,4 @@ fun ShoppingPlace() {
     }
 }
 
-fun shareText(c: android.content.Context, title: String, text: String) = c.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_SUBJECT, title).putExtra(android.content.Intent.EXTRA_TEXT, text), title))
+fun shareText(c: android.content.Context, title: String, text: String) = c.go(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_SUBJECT, title).putExtra(android.content.Intent.EXTRA_TEXT, text), title))

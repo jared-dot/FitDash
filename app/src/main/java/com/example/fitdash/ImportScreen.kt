@@ -139,7 +139,7 @@ private fun HistoryImport(saved: Int, done: () -> Unit) {
             scope.launch {
                 val granted = runCatching { Health.granted(context) }.getOrDefault(emptySet())
                 val need = Health.importPermissions(context, food, workouts, from < today.minusDays(29))
-                if (granted.containsAll(need)) read(granted) else ask.launch(need)
+                if (granted.containsAll(need)) read(granted) else ask.go(context, need)
             }
         }
         problem?.let { Text(it, color = Orange, fontSize = 14.sp) }
@@ -195,7 +195,7 @@ private fun FileImport(saved: Int, done: () -> Unit) {
     }
     Section("CSV or JSON File") {
         Text("Food, workouts and weight, one row each. The zip file MyFitnessPal emails you works as it is. For a FitNotes export, either this or its own button is fine.", color = Muted, fontSize = 13.sp)
-        MainButton(if (busy) "Reading…" else "Choose Files", Modifier.fillMaxWidth(), enabled = !busy) { picker.launch(arrayOf("*/*")) }
+        MainButton(if (busy) "Reading…" else "Choose Files", Modifier.fillMaxWidth(), enabled = !busy) { picker.go(context, arrayOf("*/*")) }
         problem?.let { Text(it, color = Red, fontSize = 14.sp) }
         have?.let { e -> tables.forEach { o -> key(o.number, o.table) {
             Rule()

@@ -133,7 +133,7 @@ fun ReEstimateScreen(dao: FoodDao, e: FoodLogEntry, aiReady: Boolean, left: Wast
         }
     }
     val gallery = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> if (uri != null) use(listOf(uri)) }
-    val choose = { gallery.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+    val choose = { gallery.go(context, PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
     if (shooting) { MealCameraScreen({ shooting = false }, { shooting = false; choose() }, several = !forRest, have = if (adding && !forRest) 1 + angles.size else 0) { files -> shooting = false; use(files.map { Uri.fromFile(it) }) }; return }
 
     val weights = fields.weights

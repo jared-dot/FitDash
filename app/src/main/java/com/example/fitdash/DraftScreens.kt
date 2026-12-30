@@ -175,7 +175,7 @@ fun DraftScreen(dao: FoodDao, d: MealDraft, aiReady: Boolean, back: () -> Unit) 
     val angles = remember(d.photo, version) { DraftPhotos.angles(context, d.photo) }
     fun add(uris: List<Uri>) { d.photo?.let { name -> scope.launch { try { DraftPhotos.addAngles(context, name, uris) } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(context, "That photo couldn't be used") } finally { version++ } } } }
     val gallery = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> if (uri != null) add(listOf(uri)) }
-    if (shooting) { MealCameraScreen({ shooting = false }, { shooting = false; gallery.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, have = 1 + angles.size) { files -> shooting = false; add(files.map { Uri.fromFile(it) }) }; return }
+    if (shooting) { MealCameraScreen({ shooting = false }, { shooting = false; gallery.go(context, PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, have = 1 + angles.size) { files -> shooting = false; add(files.map { Uri.fromFile(it) }) }; return }
     val prompt = { d.prompt(angles.size) }
     val several = angles.isNotEmpty() || d.photo != null && d.afterPhoto != null
     val image = draftImage(d.photo, 2)

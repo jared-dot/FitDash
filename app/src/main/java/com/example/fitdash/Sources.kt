@@ -52,7 +52,9 @@ fun stepsByDay(records: List<StepRecord>, zone: ZoneId): Map<LocalDate, Map<Stri
  * Health Connect's combined total follows its priority list, so a phone lying on a desk can outrank the tracker on your wrist.
  * When that total misses a good part of what one app counted, that app's own count is used. The second value names the app.
  */
-fun pickSteps(combined: Int, sources: Map<String, Int>): Pair<Int, String?> {
+fun pickSteps(combined: Int, sources: Map<String, Int>, first: String? = null): Pair<Int, String?> {
+    // One you put first yourself counts whatever the others say
+    if (first != null) sources[first]?.takeIf { it > 0 }?.let { return it to first }
     val best = sources.maxByOrNull { it.value } ?: return combined to null
     return if (combined < best.value * 0.75) best.value to best.key else combined to null
 }

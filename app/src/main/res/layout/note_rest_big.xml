@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same with the notification open, above its buttons. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+    <Chronometer android:id="@+id/rest_ticking" style="@style/RestTime" android:textSize="56dp" />
+    <TextView android:id="@+id/rest_still" style="@style/RestTime" android:textSize="56dp" android:visibility="gone" />
+    <TextView android:id="@+id/rest_name" style="@style/RestName" android:layout_marginTop="2dp" />
+    <TextView android:id="@+id/rest_about" style="@style/RestAbout" android:layout_marginBottom="6dp" />
+</LinearLayout>
