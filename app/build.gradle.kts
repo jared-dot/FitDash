@@ -13,8 +13,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // Above 20, which is the DEXA build 1.0.1, so this installs over either of them
-        versionCode = 28
-        versionName = "1.1.1"
+        versionCode = 29
+        versionName = "1.1.2"
         // Phones have been ARM for years, and x86_64 is for the emulator. Leaving out 32-bit Intel keeps the scanner from adding more than it has to.
         // The web client ID for Google Drive backups, if this build comes with one. It isn't a secret. Without it, the button stays off until one is typed in the app.
         val googleClient = (providers.gradleProperty("googleWebClientId").orNull ?: System.getenv("GOOGLE_WEB_CLIENT_ID")).orEmpty().filter { it.isLetterOrDigit() || it in ".-" }

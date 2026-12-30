@@ -1,5 +1,5 @@
 """Installs the built APK on an emulator, adds sample workouts and walks through the app."""
-import datetime, json, random, sys, time, traceback
+import datetime, glob, json, random, sys, time, traceback
 from xml.etree import ElementTree
 from phone import *
 import check_food, check_setup
@@ -1635,6 +1635,42 @@ def upgraded():
     alive('the upgrade')
 
 
+def older():
+    """People don't install every release. This one also has to open what much older ones left behind."""
+    apks = sorted(glob.glob('older/*.apk'))
+    expect(len(apks) >= 2, f'there are older releases to start from: {apks}')
+    for old in apks:
+        name = os.path.basename(old)[:-4]
+        adb('uninstall', PKG)
+        time.sleep(15)
+        adb('wait-for-device')
+        expect('Success' in adb('install', old), f'{name} installs')
+        # Without a network it can't offer an update on top of everything
+        sh('svc wifi disable; svc data disable')
+        launch()
+        skip_setup()
+        before = sql('PRAGMA user_version')
+        sh(f'am force-stop {PKG}')
+        day = check_food.today()
+        sh(f"sqlite3 {DB} \"INSERT INTO SetEntry(date,exercise,category,weight,reps,notes,position,superset,done,sessionRole,roleFrom) VALUES('{day}','Old Row','Back',100,5,'',1,0,1,'PRIMARY','YOU')\"")
+        sh(f"sqlite3 {DB} \"INSERT INTO SavedRecipe(name,servings,lastUsed,uses) VALUES('Old Stew',2,1,1)\"")
+        expect(count("SetEntry WHERE exercise='Old Row'") == 1 and count("SavedRecipe WHERE name='Old Stew'") == 1, f'{name} has a workout and a recipe, in version {before} of the data')
+        if old == apks[-1]:
+            # Someone may have been through the last release on the way here. 1.1.1 couldn't open this data, and closed each time.
+            expect('Success' in adb('install', '-r', os.environ['OLD_APK']), f'the last release installs over {name}')
+            launch()
+            launch()
+            print(f"note: the last release {'opens' if sh(f'pidof {PKG}').strip() else 'closes'} after {name}, with version {sql('PRAGMA user_version')} of the data")
+            sh(f'am force-stop {PKG}')
+        expect('Success' in adb('install', '-r', sys.argv[1]), f'this version installs over {name}')
+        launch()
+        expect(find('Settings'), f'and opens after {name}')
+        expect(sql('PRAGMA user_version') == '14' and count("SetEntry WHERE exercise='Old Row' AND roleFrom='YOU'") == 1 and count("SavedRecipe WHERE name='Old Stew' AND kind='RECIPE'") == 1, f'with everything {name} had')
+        launch()
+        alive(f'the update from {name}')
+        sh('svc wifi enable; svc data enable')
+
+
 if __name__ == '__main__':
     boot()
     print(adb('install', sys.argv[1]))
@@ -1652,7 +1688,7 @@ if __name__ == '__main__':
              'scan': (seed, dexa_data, check_food.labels, check_food.usda),
              'ai': (seed, check_food.angles, check_food.pieces, check_food.background),
              'setup': (check_setup.guide,),
-             'trackers': (upgraded, superset, home_day, food_parts, health_parts),
+             'trackers': (older, upgraded, superset, home_day, food_parts, health_parts),
              'training': (seed, workout_parts, exercises_and_muscles, program, progress_parts),
              'alarm': (seed, alarm, drive),
              'places': (seed, dashboard_cards, check_food.plates, meals_and_recipes, sideways)}

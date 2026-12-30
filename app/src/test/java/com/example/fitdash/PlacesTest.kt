@@ -290,18 +290,46 @@ class PlacesTest {
         compose.onNodeWithText("Heart rate variability").getBoundsInRoot().let { assertTrue("the name is two lines at most", it.height < 50.dp && it.width > 80.dp) }
     }
 
+    /** Every table of 1.0.7 with its columns, copied from that release. */
+    private val twelve = mapOf(
+        "SetEntry" to "id date exercise category weight reps notes position superset done sessionRole roleFrom rawName at",
+        "Exercise" to "name category favorite notes increment rest graph",
+        "Routine" to "id name position",
+        "RoutineDay" to "id routineId name position",
+        "RoutineExercise" to "id dayId exercise category position superset sets role",
+        "BodyEntry" to "date weight fat source",
+        "BodyScan" to "id date weight fat lean notes",
+        "BodyProfile" to "id height sex since phase",
+        "ExerciseMapping" to "name lift variant source movement",
+        "ExerciseAlias" to "rawName canonicalName role source",
+        "MergeChoice" to "id source target merged at undo",
+        "FoodItem" to "id name brand barcode source sourceId kcal protein carbs fat perServing servingGrams servingText ml mine note lastUsed uses lastAmount lastUnit servings",
+        "FoodLogEntry" to "id date meal name brand source foodId recipeId amount unit amountText grams kcal protein carbs fat note at run basis confidence originalGrams wasteGrams wasteNote inedibleGrams wasteKind mealNote localImageUri servings counted",
+        "SavedRecipe" to "id name servings lastUsed uses basis",
+        "RecipeIngredient" to "id recipeId position foodId name amountText grams kcal protein carbs fat",
+        "MealDraft" to "id date meal photo meatGrams vegGrams sauceGrams reference basis note status answer source error createdAt loggedAt asked entryId food leftover afterPhoto",
+        "WorkoutDetail" to "date start end rpe notes finished",
+        "PastActivity" to "id date name start minutes kcal notes app run",
+        "HealthWrite" to "id kind date content at",
+        "ImportedRecord" to "id run",
+        "ImportRun" to "id at label summary undo")
+
     @Test fun `version 12 opens with everything in it, and sync writes a day once`() {
         app.deleteDatabase("twelve.db")
         openDatabase(app, "twelve.db").run { runBlocking { food().log(listOf(entryOf(rice, 280.0, FoodUnit.GRAM, "2026-12-01", Meal.Snacks, 5))); sets().insert(listOf(SetEntry(date = "2026-12-01", exercise = "Row", category = "Back", weight = 100.0, reps = 5, superset = 2))); food().saveRecipe(SavedRecipe(name = "Old"), listOf(ingredientOf(rice, 1.0, FoodUnit.GRAM))); sync().addActivities(listOf(PastActivity(date = "2026-12-01", name = "Walk", minutes = 20))) }; close() }
         android.database.sqlite.SQLiteDatabase.openDatabase(app.getDatabasePath("twelve.db").path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use { old ->
-            listOf("Tracked", "DailyMetric", "Med", "Fast", "ProgressPhoto", "Program", "ProgramDay", "PlannedMeal", "ShoppingItem", "MuscleMap", "WakeAlarm").forEach { old.execSQL("DROP TABLE `$it`") }
-            // Rebuilt without the new columns, because this SQLite may not know DROP COLUMN
-            (versionThirteenColumns + versionFourteenColumns).groupBy({ it.first }, { it.second }).forEach { (table, gone) ->
-                val make = old.rawQuery("SELECT sql FROM sqlite_master WHERE name = '$table'", null).use { q -> q.moveToFirst(); q.getString(0) }
-                val keep = old.rawQuery("PRAGMA table_info(`$table`)", null).use { q -> generateSequence { if (q.moveToNext()) q.getString(1) else null }.toList() } - gone.toSet()
-                val body = gone.fold(make) { s, c -> s.replace(Regex(", `$c` [A-Z]+( NOT NULL DEFAULT (0|'RECIPE')| NOT NULL)?"), "") }
+            fun list(sql: String, column: Int) = old.rawQuery(sql, null).use { q -> generateSequence { if (q.moveToNext()) q.getString(column) else null }.toList() }
+            val now = list("SELECT name FROM sqlite_master WHERE type = 'table'", 0).filter { it[0].isUpperCase() }
+            assertTrue("every table of 1.0.7 is still here", now.containsAll(twelve.keys))
+            // Only what 1.0.7 had stays. What the upgrade has to add isn't asked here, so a column it forgets makes this fail.
+            for (table in now) {
+                val had = twelve[table]?.split(" ") ?: run { old.execSQL("DROP TABLE `$table`"); null } ?: continue
+                val gone = list("PRAGMA table_info(`$table`)", 1) - had.toSet()
+                if (gone.isEmpty()) continue
+                val body = gone.fold(list("SELECT sql FROM sqlite_master WHERE name = '$table'", 0).single()) { s, c -> s.replace(Regex(", `$c` [A-Z]+( NOT NULL DEFAULT ('[A-Z]+'|[0-9]+)| NOT NULL)?"), "") }
                 assertTrue("$table: $body", gone.none { "`$it`" in body })
-                old.execSQL("ALTER TABLE `$table` RENAME TO `Newer$table`"); old.execSQL(body); keep.joinToString { "`$it`" }.let { old.execSQL("INSERT INTO `$table` ($it) SELECT $it FROM `Newer$table`") }; old.execSQL("DROP TABLE `Newer$table`")
+                val keep = had.joinToString { "`$it`" }
+                old.execSQL("ALTER TABLE `$table` RENAME TO `Newer$table`"); old.execSQL(body); old.execSQL("INSERT INTO `$table` ($keep) SELECT $keep FROM `Newer$table`"); old.execSQL("DROP TABLE `Newer$table`")
             }
             old.version = 12
         }

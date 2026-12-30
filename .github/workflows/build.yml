@@ -117,7 +117,11 @@ jobs:
           pip install -q pillow
       # What people have now, to install this build over it
       - if: matrix.part == 'trackers'
-        run: gh release download --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output old.apk
+        run: |
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output old.apk
+          # And two from long before, because people skip releases
+          mkdir older
+          for v in v0.9.1 v1.0.7; do gh release download $v --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output older/$v.apk; done
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: reactivecircus/android-emulator-runner@v2

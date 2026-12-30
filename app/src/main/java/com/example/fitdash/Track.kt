@@ -153,7 +153,7 @@ val versionThirteenColumns = listOf(
     Triple("FoodItem", "nutrients", "TEXT"), Triple("FoodItem", "ingredients", "TEXT"), Triple("FoodItem", "allergens", "TEXT"),
     Triple("FoodLogEntry", "nutrients", "TEXT"), Triple("FoodLogEntry", "scan", "TEXT"),
     Triple("RecipeIngredient", "nutrients", "TEXT"),
-    Triple("SavedRecipe", "prep", "INTEGER"), Triple("SavedRecipe", "cook", "INTEGER"), Triple("SavedRecipe", "tags", "TEXT"), Triple("SavedRecipe", "link", "TEXT"),
+    Triple("SavedRecipe", "prep", "INTEGER"), Triple("SavedRecipe", "cook", "INTEGER"), Triple("SavedRecipe", "steps", "TEXT"), Triple("SavedRecipe", "tags", "TEXT"), Triple("SavedRecipe", "link", "TEXT"),
     Triple("PastActivity", "distance", "REAL"), Triple("PastActivity", "climb", "REAL"), Triple("PastActivity", "pulse", "INTEGER"))
 
 /** Everything version 14 adds. */
