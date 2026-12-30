@@ -1484,7 +1484,8 @@ def alarm():
         a, b = (int(x) for x in re.findall(r'\d+', text)[:2]) if re.findall(r'\d+', text) else (0, 0)
         expect(find(f'{n + 1} of 3') and a > 0, f'sum {n + 1}: {text}')
         for k in str(a + b):
-            tap(k, scroll=False)
+            # The key and not the answer above it, which reads the same when a digit comes twice
+            tap_last(k)
         tap('OK', scroll=False)
         time.sleep(1)
     time.sleep(1.5)

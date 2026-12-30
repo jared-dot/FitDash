@@ -346,10 +346,15 @@ def ground():
 
 
 def skip_setup():
-    """A new install opens with the setup guide."""
-    if find('Skip Setup'):
-        tap('Skip Setup', scroll=False)
-        time.sleep(1.5)
+    """A new install opens with the setup guide. Its first start can take a busy emulator a while."""
+    for _ in range(15):
+        if find('Skip Setup'):
+            tap('Skip Setup', scroll=False)
+            time.sleep(1.5)
+            return
+        if find('Settings'):
+            return
+        time.sleep(2)
 
 
 def launch():
