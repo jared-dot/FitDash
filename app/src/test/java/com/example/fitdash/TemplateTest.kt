@@ -119,6 +119,23 @@ class TemplateTest {
         runBlocking { lookStore(app).setTemplate(AppTemplate.GTA6) }
     }
 
+    @Test fun `a sheet is pulled down by its title, and a nudge lets it come back`() {
+        var open by mutableStateOf(false)
+        compose.setContent { AppTheme { if (open) Panel("Log Weight", { open = false }, sheet = true) { MainButton("Inside") { } } } }
+        fun pull(steps: Int, each: Float) { compose.onNodeWithText("Log Weight").performTouchInput { down(center); repeat(steps) { moveBy(Offset(0f, each)); advanceEventTime(30) }; advanceEventTime(300); up() }; compose.waitForIdle() }
+        for (t in listOf(AppTemplate.LIQUID_GLASS, AppTemplate.MATERIAL_YOU)) {
+            runBlocking { lookStore(app).setTemplate(t) }; compose.waitUntil(5_000) { Look.now.template == t }
+            compose.runOnIdle { open = true }; compose.waitForIdle()
+            pull(4, 10f); assertTrue("$t, a nudge", open)
+            pull(10, 40f); compose.waitUntil(5_000) { !open }
+            compose.runOnIdle { open = true }; compose.waitForIdle()
+            // A slow phone sees one step, or only where the finger left
+            compose.onNodeWithText("Log Weight").performTouchInput { down(center); moveBy(Offset(0f, 60f)); updatePointerBy(0, Offset(0f, 340f)); advanceEventTime(300); up() }
+            compose.waitUntil(5_000) { !open }
+        }
+        runBlocking { lookStore(app).setTemplate(AppTemplate.GTA6) }
+    }
+
     @Test fun `a row is deleted by a long swipe, and by the button of a short one`() {
         var gone = 0
         runBlocking { lookStore(app).setTemplate(AppTemplate.LIQUID_GLASS) }

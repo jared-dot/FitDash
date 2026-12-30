@@ -8,6 +8,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -38,9 +41,13 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -187,16 +194,17 @@ private fun loses(label: String) = losing.any { label.startsWith(it) }
 
 /** What can be pulled down to close it. `follow` is for what scrolls in it: pulled past its start, it takes the sheet along. */
 @Stable
-class Pull(private val scope: CoroutineScope, private val far: Float, private val close: () -> Unit) {
+class Pull(private val scope: CoroutineScope, private val far: Float, private val quick: Float, private val close: () -> Unit) {
     var y by mutableFloatStateOf(0f)
         private set
     private var over = false
     private var going: Job? = null
-    fun by(d: Float) { if (over) return; going?.cancel(); y = (y + d).coerceAtLeast(0f) }
+    fun by(d: Float) = to(y + d)
+    fun to(place: Float) { if (over) return; going?.cancel(); y = place.coerceAtLeast(0f) }
     /** Back up again, or away. */
     fun letGo(speed: Float) {
         if (over || y == 0f) return
-        over = y > far || speed > 1800f
+        over = y > far || speed > quick
         going?.cancel()
         going = scope.launch { if (over) { animate(y, y + far * 5, animationSpec = tween(170)) { v, _ -> y = v }; close() } else animate(y, 0f, animationSpec = spring(0.86f, 420f)) { v, _ -> y = v } }
     }
@@ -217,14 +225,34 @@ class Pull(private val scope: CoroutineScope, private val far: Float, private va
 @Composable
 fun rememberPull(close: () -> Unit): Pull {
     val scope = rememberCoroutineScope()
-    val far = with(LocalDensity.current) { 120.dp.toPx() }
+    val (far, quick) = with(LocalDensity.current) { 120.dp.toPx() to 600.dp.toPx() }
     val latest by rememberUpdatedState(close)
-    return remember { Pull(scope, far) { latest() } }
+    return remember { Pull(scope, far, quick) { latest() } }
 }
 
-/** The part of a sheet that it can be held by. */
+/**
+ * The part of a sheet that it can be held by. The sheet moves along under the finger, so the way is measured on the window and up to the very end.
+ * Counted in steps on the sheet itself, a slow phone lost the last of them, and the sheet went back up.
+ */
 @Composable
-fun Modifier.grip(pull: Pull): Modifier = draggable(rememberDraggableState { pull.by(it) }, Orientation.Vertical, onDragStopped = { pull.letGo(it) })
+fun Modifier.grip(pull: Pull): Modifier {
+    val sheet = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    return onPlaced { sheet[0] = it }.pointerInput(pull) {
+        fun at(c: PointerInputChange) = sheet[0]?.takeIf { it.isAttached }?.localToRoot(c.position)?.y ?: c.position.y
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val speed = VelocityTracker().apply { addPosition(down.uptimeMillis, Offset(0f, at(down))) }
+            val from = at(down) + viewConfiguration.touchSlop - pull.y
+            var c = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+            if (c == null) return@awaitEachGesture
+            while (c != null) {
+                val now = at(c); speed.addPosition(c.uptimeMillis, Offset(0f, now)); pull.to(now - from); c.consume()
+                c = if (c.pressed) awaitPointerEvent().changes.firstOrNull { it.id == down.id } else null
+            }
+            pull.letGo(speed.calculateVelocity().y)
+        }
+    }
+}
 
 /** Cancel at the start, what it's called in the middle, and the one thing it's for at the end. Whatever else can be done is at the bottom. */
 @Composable

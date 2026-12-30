@@ -153,7 +153,7 @@ private val lively = Hues(Color(0xFFDB3F80), Color(0xFF009C89), Color(0xFF7C5CF0
 private val richDark = Hues(Color(0xFFFB808F), Color(0xFF42C3B7), Color(0xFFAD97FA), Color(0xFFE9AB47), Color(0xFF69A8FC), Color(0xFFF58A48), Color(0xFFFB8277), Color(0xFF5FC576))
 private val richLight = Hues(Color(0xFFC21646), Color(0xFF136F67), Color(0xFF7149CA), Color(0xFF865B07), Color(0xFF0D62BF), Color(0xFFA04B06), Color(0xFFC31B1F), Color(0xFF00732F))
 private val richDarkFills = Hues(Color(0xFFF44F6D), Color(0xFF07AEA2), Color(0xFF9874F8), Color(0xFFE5A123), Color(0xFF398BF4), Color(0xFFF17A29), Color(0xFFF5524A), Color(0xFF36B159))
-private val richLightFills = Hues(Color(0xFFDE395C), Color(0xFF11968C), Color(0xFF8761E4), Color(0xFFC98907), Color(0xFF2479DF), Color(0xFFDF6A0A), Color(0xFFDF3D38), Color(0xFF0B9842))
+private val richLightFills = Hues(Color(0xFFDE395C), Color(0xFF11968C), Color(0xFF8761E4), Color(0xFFBA800C), Color(0xFF2479DF), Color(0xFFDF6A0A), Color(0xFFDF3D38), Color(0xFF0B9842))
 /** The same idea in natural dyes, for Warm Paper: madder, pine, plum, ochre and indigo. */
 private val earthDark = Hues(Color(0xFFFC8999), Color(0xFF6CBAA2), Color(0xFFCE97DF), Color(0xFFE5AC57), Color(0xFF77B0EA), Color(0xFFF19462), Color(0xFFFE8A78), Color(0xFF83B977))
 private val earthLight = Hues(Color(0xFFA72646), Color(0xFF0E6551), Color(0xFF7C428D), Color(0xFF7B5100), Color(0xFF1A5C97), Color(0xFF944104), Color(0xFFAA271A), Color(0xFF2C661E))

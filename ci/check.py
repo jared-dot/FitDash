@@ -533,7 +533,11 @@ def sheets(mode):
     expect(cancel and save and title and cancel[2] < title[2] < save[2] and abs(cancel[3] - save[3]) < 30, 'Cancel is at the start of the sheet and Save at its end')
     sh(f'input swipe 540 {title[3]} 540 {title[3] + 700} 420')
     time.sleep(2)
-    expect(not find('Cancel'), 'a sheet can be pulled down to close it')
+    if find('Cancel'):
+        shot(f'54m_{mode}_sheet_still_there', log=True)
+        fail('a sheet can be pulled down to close it')
+    else:
+        print('ok: a sheet can be pulled down to close it')
     fresh()
     settings_page('Sleep & Bedtime')
     tap('Target bedtime' if find('Target bedtime') else 'Bedtime', scroll=False)
