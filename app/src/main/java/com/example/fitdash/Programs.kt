@@ -137,7 +137,8 @@ fun ProgramsScreen(w: World, back: () -> Unit) {
                 }
             }
             if (loaded?.isEmpty() == true) Empty(Ico.Dumbbell, "Start with a routine", "A routine is a set of workouts you repeat, such as push, pull and legs. Start one of its days whenever you like, or plan it over several weeks as a program.", "Create a Routine") { naming = true }
-            else {
+            // Nothing yet while they're still being read, or the page would jump from one to the other
+            else if (loaded != null) {
                 AreaTitle("Routines", "New") { naming = true }
                 book.routines.forEach { r -> RoutineCard(r, book.daysOf(r), shapes, { routine = r.id }, { making = r }) { day -> log(book.plansOf(day)) } }
             }

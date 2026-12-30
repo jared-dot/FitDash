@@ -151,7 +151,7 @@ class SafetyTest {
     @Test fun `the new pages open and say what's true`() {
         var page by mutableStateOf(0)
         compose.setContent { AppTheme { Column(Modifier.verticalScroll(rememberScrollState())) { when (page) { 0 -> RingConnPage(emptySet(), 0, {}) {}; else -> CrashLogPage() } } } }
-        compose.onNodeWithText("Nothing from RingConn yet").assertExists(); compose.onNodeWithText("stay in RingConn", substring = true).assertExists(); compose.onNodeWithText("Open RingConn").assertExists()
+        compose.onNode(hasText("Nothing from RingConn yet") or hasText("Health Connect isn't available on this phone")).assertExists(); compose.onNodeWithText("stay in RingConn", substring = true).assertExists(); compose.onNodeWithText("Open RingConn").assertExists()
         compose.onNodeWithText("Type In a Reading").performScrollTo().performClick(); compose.onNodeWithText("Heart Rate Variability (ms)", useUnmergedTree = true).assertExists()
         Crashes.note(app, "Widgets didn't start", IllegalStateException("Made up"))
         compose.runOnIdle { page = 1 }

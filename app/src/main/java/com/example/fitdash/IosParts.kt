@@ -345,12 +345,13 @@ fun SwipeAway(what: String, modifier: Modifier = Modifier, delete: () -> Unit, c
     fun move(to: Float, then: () -> Unit = {}) { going?.cancel(); going = scope.launch { animate(x, to, animationSpec = spring(0.9f, 500f)) { v, _ -> x = v }; then() } }
     Layout({
         Box(Modifier.background(fillOf(Red)).clickable(open, role = Role.Button) { delete() }, contentAlignment = Alignment.CenterStart) { if (open) Box(Modifier.padding(start = 30.dp)) { Icon24(Ico.Trash, "Delete $what", textOn(fillOf(Red)), 24.dp) } }
-        Box(Modifier.draggable(rememberDraggableState { d ->
-            going?.cancel(); x = (x + d).coerceIn(-width[0].toFloat(), 0f)
-            val far = x < -width[0] * 0.55f
-            if (far != sure) { sure = far; haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate) }
-        }, Orientation.Horizontal, onDragStopped = { speed -> if (sure) move(-width[0].toFloat()) { delete() } else move(if (x < -shown * 0.5f && speed < 300f) -shown else 0f) })) { content() }
-    }, modifier.clip(SmallShape)) { both, c ->
+        Box { content() }
+        // The button moves along with the row, so a swipe can start on it as well
+    }, modifier.clip(SmallShape).draggable(rememberDraggableState { d ->
+        going?.cancel(); x = (x + d).coerceIn(-width[0].toFloat(), 0f)
+        val far = x < -width[0] * 0.55f
+        if (far != sure) { sure = far; haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate) }
+    }, Orientation.Horizontal, onDragStopped = { speed -> if (sure) move(-width[0].toFloat()) { delete() } else move(if (x < -shown * 0.5f && speed < 300f) -shown else 0f) })) { both, c ->
         val row = both[1].measure(c)
         width[0] = row.width
         val shift = x.roundToInt()
