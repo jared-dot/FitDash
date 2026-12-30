@@ -21,12 +21,15 @@ import androidx.core.app.ServiceCompat
 import kotlinx.coroutines.launch
 
 /** The sound and the buzz of an alarm, for all of them together. */
+/** How an alarm rings. Without a sound of its own it's the phone's. */
+data class AlarmTone(val sound: String?, val buzz: Boolean, val rise: Int)
+
+/** Kept in the settings under the alarm's own number. One without any goes by what was set for all of them before each had its own. */
 object WakeSound {
-    fun uri(c: Context): Uri? = prefs(c).getString("wake_sound", null)?.let { Uri.parse(it) } ?: RingtoneManager.getActualDefaultRingtoneUri(c, RingtoneManager.TYPE_ALARM) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-    fun name(c: Context): String = uri(c)?.let { runCatching { RingtoneManager.getRingtone(c, it)?.getTitle(c) }.getOrNull() } ?: "Your phone's alarm sound"
-    /** Seconds until it's at its loudest. */
-    fun rise(c: Context) = prefs(c).getString("wake_rise", null)?.toIntOrNull() ?: 45
-    fun buzzes(c: Context) = prefs(c).getBoolean("wake_buzz", true)
+    fun of(c: Context, id: Long): AlarmTone = prefs(c).let { p -> AlarmTone(p.getString("wake_sound_$id", null)?.ifEmpty { null } ?: p.getString("wake_sound", null), p.getBoolean("wake_buzz_$id", p.getBoolean("wake_buzz", true)), (p.getString("wake_rise_$id", null) ?: p.getString("wake_rise", null))?.toIntOrNull() ?: 45) }
+    fun save(c: Context, id: Long, x: AlarmTone) = prefs(c).edit().putString("wake_sound_$id", x.sound.orEmpty()).putBoolean("wake_buzz_$id", x.buzz).putString("wake_rise_$id", "${x.rise}").apply()
+    fun uri(c: Context, sound: String?): Uri? = sound?.let { Uri.parse(it) } ?: RingtoneManager.getActualDefaultRingtoneUri(c, RingtoneManager.TYPE_ALARM) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+    fun name(c: Context, sound: String?): String = uri(c, sound)?.let { runCatching { RingtoneManager.getRingtone(c, it)?.getTitle(c) }.getOrNull() } ?: "Your phone's alarm sound"
 }
 
 /** How loud it is, from 0 to 1. While a task is being worked on it steps back, so there's room to think. */
@@ -42,6 +45,7 @@ class WakeService : Service() {
     private var tone: ToneGenerator? = null
     private var held: PowerManager.WakeLock? = null
     private var began = 0L
+    private val tuned get() = WakeSound.of(this, Wake.alarm?.id ?: 0)
     /** The phone's own alarm volume from before, to go back to. */
     private var before: Int? = null
     private val audio get() = getSystemService(AudioManager::class.java)
@@ -71,7 +75,7 @@ class WakeService : Service() {
         beat.run()
     }
 
-    private fun play(): MediaPlayer? = listOfNotNull(WakeSound.uri(this), RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)).distinct().firstNotNullOfOrNull { uri ->
+    private fun play(): MediaPlayer? = listOfNotNull(WakeSound.uri(this, tuned.sound), RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)).distinct().firstNotNullOfOrNull { uri ->
         val p = MediaPlayer()
         try {
             p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
@@ -83,12 +87,12 @@ class WakeService : Service() {
         val now = System.currentTimeMillis()
         if (now - began > RINGS_FOR_MS) { Wake.over(applicationContext, missed = true); return }
         val thinking = now < busyUntil
-        val loud = wakeVolume(now - began, WakeSound.rise(this@WakeService), thinking)
+        val loud = wakeVolume(now - began, tuned.rise, thinking)
         runCatching { player?.setVolume(loud, loud) }
         tone?.let { if ((now / 1000) % 2 == 0L) runCatching { it.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, if (thinking) 120 else 700) } }
         // At least two thirds of what the phone can do. An alarm that was turned all the way down wakes nobody.
         runCatching { val most = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM); val least = (most * 2 + 2) / 3; if (audio.getStreamVolume(AudioManager.STREAM_ALARM) < least) audio.setStreamVolume(AudioManager.STREAM_ALARM, least, 0) }
-        if (!thinking && WakeSound.buzzes(this@WakeService)) runCatching { buzzer?.vibrate(VibrationEffect.createOneShot(550, VibrationEffect.DEFAULT_AMPLITUDE), AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()) }
+        if (!thinking && tuned.buzz) runCatching { buzzer?.vibrate(VibrationEffect.createOneShot(550, VibrationEffect.DEFAULT_AMPLITUDE), AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()) }
         main.postDelayed(this, 1000)
     } }
 

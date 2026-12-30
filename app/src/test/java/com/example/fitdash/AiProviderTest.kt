@@ -198,11 +198,11 @@ class AiProviderTest {
 
     @Test fun `any provider can be the coach, even one that thinks out loud`() {
         Server(200 to says("<think>\nHmm, {what} about sleep?\n</think>\n```json\n{\"status\":\"Healthy\",\"on_track\":[\"Protein is at 98 g.\"],\"fixes\":[\"Walk 20 minutes.\"]}\n```")).use { s ->
-            val (who, answer) = runBlocking { firstThatWorks(listOf(config(AiProviderPreset.OLLAMA, s.url, "")), "Copy prompt still works.") { Coach.parse(AiClient.ask(it, Coach.prompt(Mode.Today, "SLEEP\nlastNight: 7h")), null) } }
+            val (who, answer) = runBlocking { firstThatWorks(listOf(config(AiProviderPreset.OLLAMA, s.url, "")), "Copy Prompt still works.") { Coach.parse(AiClient.ask(it, Coach.prompt(Mode.Today, "SLEEP\nlastNight: 7h")), null) } }
             assertEquals(AiProviderPreset.OLLAMA, who.preset); assertEquals("Healthy", answer.first); assertEquals("+ Protein is at 98 g.\n! Walk 20 minutes.", answer.second)
             assertTrue("lastNight: 7h" in s.asked.single().second && "TODAY check-in" in s.asked.single().second)
         }
-        Server(429 to "{}").use { s -> assertTrue(trouble { firstThatWorks(listOf(config(AiProviderPreset.GROQ, s.url)), "Copy prompt still works.") { AiClient.ask(it, "p") } }.message!!.endsWith("Groq's free limit is reached. Try again later. Copy prompt still works.")) }
+        Server(429 to "{}").use { s -> assertTrue(trouble { firstThatWorks(listOf(config(AiProviderPreset.GROQ, s.url)), "Copy Prompt still works.") { AiClient.ask(it, "p") } }.message!!.endsWith("Groq's free limit is reached. Try again later. Copy Prompt still works.")) }
     }
 
     @Test fun `what is logged says who estimated it`() {

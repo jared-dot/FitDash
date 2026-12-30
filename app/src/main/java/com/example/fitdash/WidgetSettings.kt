@@ -2,6 +2,7 @@ package com.example.fitdash
 
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.os.Build
 import android.util.SizeF
 import android.widget.FrameLayout
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,8 +39,9 @@ fun ColumnScope.WidgetSettings(resumes: Int) {
     val stats by produceState<List<Stat>?>(null, resumes) { value = Widgets.load(context.applicationContext) }
     // The wallpaper itself is off limits to apps, but its main colors aren't
     val backdrop = remember(resumes) {
-        wallpaperColors(context)?.let { w -> listOfNotNull(w.primaryColor, w.secondaryColor, w.tertiaryColor).map { Color(it.toArgb()) } }
-            ?.let { if (it.size == 1) it + it else it } ?: listOf(Color(0xFFFF7A59), Color(0xFFC2417C), Color(0xFF3B2A7A))
+        val w = wallpaperColors(context)
+        val own: List<Color> = if (w == null || Build.VERSION.SDK_INT < 27) emptyList() else listOfNotNull(w.primaryColor, w.secondaryColor, w.tertiaryColor).map { Color(it.toArgb()) }
+        if (own.isEmpty()) listOf(Color(0xFFFF7A59), Color(0xFFC2417C), Color(0xFF3B2A7A)) else if (own.size == 1) own + own else own
     }
     BoxWithConstraints(Modifier.fillMaxWidth().height(172.dp).clip(SmallShape).background(Brush.linearGradient(backdrop)).padding(10.dp)
         .semantics { contentDescription = "Widget preview" }) {
@@ -65,7 +67,7 @@ fun ColumnScope.WidgetSettings(resumes: Int) {
     val manager = AppWidgetManager.getInstance(context)
     if (manager.isRequestPinAppWidgetSupported) {
         fun add(kind: Int) { manager.requestPinAppWidget(ComponentName(context, Widgets.kinds.first { it.first == kind }.second), null, null) }
-        MainButton("Add 4-in-1 widget", Modifier.fillMaxWidth()) { add(ALL) }
+        MainButton("Add 4-in-1 Widget", Modifier.fillMaxWidth()) { add(ALL) }
         listOf(listOf(0 to "Strength", 1 to "Steps"), listOf(2 to "Sleep", 3 to "Nutrition")).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { row.forEach { (kind, name) -> QuietButton(name, Modifier.weight(1f), icon = Ico.Plus) { add(kind) } } }
         }
@@ -81,7 +83,7 @@ fun ColumnScope.WidgetSettings(resumes: Int) {
             allowed == true -> Text("Steps, sleep and food refresh in the background about every 30 minutes.", color = Green, fontSize = 14.sp)
             allowed == false && Health.backgroundOffered(context) -> {
                 Text("Steps, sleep and food on widgets change when you open FitDash. Allow background access to refresh them about every 30 minutes.", color = Muted, fontSize = 13.sp)
-                QuietButton("Allow background updates", Modifier.fillMaxWidth(), icon = Ico.Refresh) { ask.launch(setOf(Health.BACKGROUND)) }
+                QuietButton("Allow Background Updates", Modifier.fillMaxWidth(), icon = Ico.Refresh) { ask.go(context, setOf(Health.BACKGROUND)) }
             }
             allowed == false -> Text("This phone's Health Connect can't share data in the background, so steps, sleep and food on widgets change when you open FitDash.", color = Muted, fontSize = 13.sp)
         }

@@ -13,8 +13,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // Above 20, which is the DEXA build 1.0.1, so this installs over either of them
-        versionCode = 29
-        versionName = "1.1.2"
+        versionCode = 30
+        versionName = "1.1.3"
         // Phones have been ARM for years, and x86_64 is for the emulator. Leaving out 32-bit Intel keeps the scanner from adding more than it has to.
         // The web client ID for Google Drive backups, if this build comes with one. It isn't a secret. Without it, the button stays off until one is typed in the app.
         val googleClient = (providers.gradleProperty("googleWebClientId").orNull ?: System.getenv("GOOGLE_WEB_CLIENT_ID")).orEmpty().filter { it.isLetterOrDigit() || it in ".-" }
@@ -31,8 +31,8 @@ android {
     }
     // There's one kind of build, and it's the one on your phone. Android runs a debuggable app without most of its optimizations, which shows in every animation.
     buildTypes { getByName("debug") { isDebuggable = false } }
-    // Both belong to builds for the Play Store and would only take time here
-    lint { checkReleaseBuilds = false }
+    // Both belong to builds for the Play Store and would only take time here. The same checks run on their own as lintDebug, see build.yml.
+    lint { checkReleaseBuilds = false; textReport = true }
     dependenciesInfo { includeInApk = false; includeInBundle = false }
     buildFeatures {
         compose = true
@@ -54,6 +54,8 @@ dependencies {
     implementation("androidx.health.connect:connect-client:1.1.0")
     implementation("androidx.room:room-runtime:2.8.5")
     implementation("androidx.room:room-ktx:2.8.5")
+    // Room brings it along. Named here because the app wraps it, to keep a copy of a damaged data file.
+    implementation("androidx.sqlite:sqlite-framework:2.6.0")
     ksp("androidx.room:room-compiler:2.8.5")
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
     implementation("androidx.compose.ui:ui")

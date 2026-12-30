@@ -56,7 +56,7 @@ fun Big(value: String, unit: String = "", color: Color = Ink) = Row(verticalAlig
 }
 
 @Composable
-fun CardHead(text: String, color: Color = Ink) = Text(text, color = color, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+fun CardHead(text: String, color: Color = Ink) = Text(text, color = color, fontSize = fontSp(16, 17), fontWeight = if (Look.now.you) FontWeight.Medium else FontWeight.SemiBold)
 
 /** A line over time with its own range. Tapping the line reads a day off it. */
 @Composable
@@ -100,10 +100,10 @@ fun MonthGrid(month: YearMonth, change: (YearMonth) -> Unit, color: (LocalDate) 
     cells.chunked(7).forEach { week ->
         Row {
             week.forEach { d ->
-                Box(Modifier.weight(1f).height(38.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1f).height(44.dp), contentAlignment = Alignment.Center) {
                     if (d != null) {
                         val fill = color(d)
-                        Box(Modifier.size(34.dp).clip(CircleShape).background(fill ?: Color.Transparent).then(if (d == today) Modifier.border(1.5.dp, Ink, CircleShape) else Modifier).clickable(enabled = d <= today) { pick(d) }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(40.dp).clip(CircleShape).background(fill ?: Color.Transparent).then(if (d == today) Modifier.border(1.5.dp, Ink, CircleShape) else Modifier).clickable(enabled = d <= today) { pick(d) }, contentAlignment = Alignment.Center) {
                             Text("${d.dayOfMonth}", color = if (fill != null) textOn(fill) else if (d <= today) Ink else Faint, fontSize = 14.sp)
                         }
                     }
@@ -123,14 +123,20 @@ fun LogRow(title: String, detail: String, value: String = "", color: Color = Ink
     IconBtn(Ico.Trash, "Delete $title", Faint, onClick = delete)
 }
 
+/** Capsules on an iPhone. */
+private val ChipShape get() = if (Look.now.glass) Pill else SmallShape
+/** What's chosen, on a chip or anything like it. White on white wouldn't show, so glass takes the accent. */
+fun pickedFill(): Color = if (Look.now.glass) buttonFill(Accent) else Pick
+
 /** Small buttons that each do one thing, as many as fit in a row. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Chips(options: List<String>, chosen: (Int) -> Boolean = { false }, tap: (Int) -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     options.forEachIndexed { i, o ->
         val on = chosen(i)
-        Text(o, Modifier.clip(SmallShape).background(if (on) Pick else FieldBg).border(1.dp, if (on) Pick else Line, SmallShape).semantics { selected = on }.clickable(role = Role.Button) { tap(i) }.padding(horizontal = 13.dp, vertical = 11.dp),
-            color = if (on) textOn(Pick) else Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        val fill = smooth(if (on) pickedFill() else FieldBg)
+        Text(o, Modifier.clip(ChipShape).background(fill).border(1.dp, if (on) fill else Line, ChipShape).semantics { selected = on }.clickable(role = Role.Button) { tap(i) }.padding(horizontal = 13.dp, vertical = 11.dp),
+            color = if (on) textOnButton(pickedFill()) else Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

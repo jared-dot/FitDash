@@ -95,7 +95,7 @@ fun NamePanel(title: String, label: String, initial: String = "", allowBlank: Bo
 
 @Composable
 fun ConfirmPanel(title: String, text: String, action: String, close: () -> Unit, confirm: () -> Unit) =
-    Panel(title, close, listOf("Cancel" to close, action to { close(); confirm() })) { Text(text, color = Muted, fontSize = 16.sp) }
+    Panel(title, close, listOf("Cancel" to close, action to { close(); confirm() }), alert = true) { Text(text, color = Muted, fontSize = 16.sp) }
 
 @Composable
 fun CreateExercisePanel(initial: String, startCategory: String, close: () -> Unit, save: (String, String) -> Unit) {

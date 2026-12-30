@@ -19,9 +19,11 @@ The magnifying glass on Home finds foods, recipes, exercises, records, pages and
 ## Home
 
 - The mini-dashboard shows how the day stands, and the cards below it are the ones you choose, in your order, under Settings, Appearance, **Dashboard Cards**: Strength, Steps, Sleep, Nutrition, Weight, Water, Macros, Micronutrients, Recovery, Wellness and Fasting. Seven presets are a start: Standard, Nutrition, Strength, Weight Loss, Muscle Building, General Health and Minimal. They never change a goal.
-- Cards fold in all four looks. A tile in the mini-dashboard unfolds its card and goes there, and each card's buttons lead to the page behind it.
+- Cards fold in every look. A tile in the mini-dashboard unfolds its card and goes there, and each card's buttons lead to the page behind it.
 - The **+** button is for what you do most: a food, a scan, a glass of water, a workout, your weight or how you are.
-- Four looks (GTA 6, Liquid Glass, Swiss Editorial, Warm Paper), each in its original colors or in one of eight palettes: Vibrant, Ocean, Sunset, Forest, Monochrome, Pastel, Berry and Citrus.
+- Five looks (GTA 6, Liquid Glass, Swiss Editorial, Warm Paper, Material You), each in its original colors or in one of eight palettes: Vibrant, Ocean, Sunset, Forest, Monochrome, Pastel, Berry and Citrus.
+- **Liquid Glass** follows iOS: its grays and blue, large titles that make room as you scroll, sheets with Cancel and Save at the top that you can pull down to close, wheels to pick a time, and real glass on everything that floats.
+- **Material You** follows Android: its colors come from your wallpaper on Android 12 and later, or from a palette, and its dialogs, sheets, buttons and bars are Material 3's.
 
 ## Food
 
@@ -34,11 +36,11 @@ The magnifying glass on Home finds foods, recipes, exercises, records, pages and
 - **Water and caffeine** share one line above your meals. Tap an amount to add it, or the number for the history and an estimate of how much caffeine is still active.
 - **What Fits Today** suggests your own foods and recipes for the calories and macros you have left. It's arithmetic, not AI.
 
-**Nutrition**, for the day that's open in the diary or for its whole week
+**Nutrition**, for the day that's open in the diary or for its whole week. The date at the top opens a short list: day, week, back to today, or a calendar. In the diary, the calories and the macros of the summary each lead to their page here
 
-- **Calories**: each day against your goal, your average, how far you are under or over, and the foods with the most.
-- **Nutrients**: a table with what you had, your goal and what's left. 31 nutrients, from fiber and sodium to vitamin B12. A food that doesn't list a nutrient counts as unknown, never as zero, and the page says how many of your foods do. Set a minimum, a maximum, a range, or just watch it. Tap a nutrient for the foods it came from.
-- **Macros**: how your calories split between protein, carbs and fat, next to your goal, and the foods with the most of each.
+- **Calories**: each day against your goal, your average, how far you are under or over, and the foods with the most. Tap the week anywhere and the calories show on top of every bar. Another tap takes them away. The macros of a week work the same way.
+- **Nutrients**: a table with what you had, your goal and what's left. 31 nutrients, from fiber and sodium to vitamin B12. A food that doesn't list a nutrient counts as unknown, never as zero, and the page says how many of your foods do. Every nutrient you track is always there, also on a day without any. Tap one for its meals, foods and the last 30 days. **Nutrient Goals**, under the table, sets a minimum, a maximum, a range, or just watches it.
+- **Macros**: how a day splits between protein, carbs and fat as a ring, or a week as bars, next to your goal. Tap a macro for its share of each meal and the foods with the most of it.
 - **Where numbers come from.** Labels and databases are exact. What an AI estimated is marked with ≈, and a total says so when part of it is.
 - **Allergies & diet.** Milk, gluten, nuts, shellfish and others, plus vegetarian and vegan. Foods with a listed or likely match are marked. It only knows what a database says about a food, so always read the package.
 - **Food quality** is on each food: what speaks for it and what doesn't, in words. There's no single score.
@@ -60,6 +62,9 @@ The magnifying glass on Home finds foods, recipes, exercises, records, pages and
 - **An empty day** offers the workouts of your routine that come next, each with its muscles, sets and about how long it takes.
 - **Last and next.** Each exercise says what you did last time and what to aim for now, such as *115 × 10, 9, 10 → 115 × 10–12*. If you mark an exercise, a full dot means Primary, a main lift done fresh, and a ring means Secondary, done later and already tired. Only Secondary changes anything: it stays out of your strength level. FitDash never marks one by itself, and all marks can be cleared under Settings, Workouts.
 - **Rest timer.** It stays above the tabs wherever you go, in every look, with 30 seconds more, pause and skip. Swipe it down to put it away: the rest goes on, the time shows on the Workouts tab, and the hourglass in the log brings it back. At the end there are three strong buzzes and a chime at your alarm volume, so both get through with the screen off, media muted or headphones in. Under Settings, Workouts, **Workout Defaults**, you can try them, change them, and keep the screen on during a workout.
+  In your notifications the time left is large, closed and open, with +30 s, Pause and Stop. If you'd rather have it in the status bar on Android 16 and later, turn off **Large Countdown** on the same page: Android allows one or the other.
+- **An exercise's page** starts with the muscles it works, on the same body as everywhere, and your last, best and estimated one-rep max without warm-ups. Rest timer, records, plates and muscles are one tap away.
+- **Moving and deleting sets.** Hold a set and drag it, or tap it and use the arrows. Swipe it to the left to delete it, with a way back. Numbers follow: warm-ups are W, and the sets that count are 1, 2, 3. Tap a set's number to turn it into a warm-up. The fixed sets of a routine have a handle to drag them by.
 - **Supersets.** Hold an exercise, tap the link, tap the others and confirm. Unlinking works the same way.
 - **RPE or RIR** and **warm-up** for each set, if you want them. Warm-ups don't count toward records, volume, your estimated max or your strength level.
 - **The next step.** When you open an exercise, FitDash suggests a weight and reps from your last workout with it, and says why. **Plates** shows what goes on each side of the bar.
@@ -94,21 +99,36 @@ The magnifying glass on Home finds foods, recipes, exercises, records, pages and
 ## Health
 
 - **Recovery** puts what's known side by side: sleep, heart rate variability, resting heart rate, training load and soreness, each against your own normal. There's no made-up score. Below are blood oxygen, breathing rate and VO2 max, if your watch or ring shares them.
-- **Sleep**: stages, sleep debt, and how steady your bedtimes are. A calm wind-down screen comes with the bedtime reminder.
+- **Sleep**: the night as a timeline, with a row for the time awake, REM, light and deep sleep, your sleep debt, and how steady your bedtimes are. Restlessness has a row too when Google Health is connected directly, because Health Connect doesn't have it. The **sleep score** is FitDash's own, and a tap on it says how it's worked out. A calm wind-down screen comes with the bedtime reminder.
 - **Vitals**: blood pressure and blood glucose. Each reading says whether you typed it in or an app shared it, and one that arrives twice is kept once.
 - **Wellness**, for today or any day before: mood and a check-in for energy, stress, soreness, motivation and hunger, today's doses, a fasting timer with windows from 10 to 20 hours, and water. Each has its own history.
 
 These pages describe your numbers. They don't diagnose anything, and they don't replace a doctor.
 
-## Wake-up alarm
+## Alarms
 
-Optional, right under your bedtime in Settings, **Sleep & Bedtime**. It goes with your wake time and rings until you've done a small task: a few sums, a memory game, typing a sentence, shaking the phone, or scanning a barcode in another room.
+Optional. One tap on the Sleep card on Home, or Settings, **Alarms**. An alarm rings until you've done a small task: a few sums, a memory game, typing a sentence, shaking the phone, or scanning a barcode in another room.
 
+- All alarms are in one list, with a switch each. The plus adds one, and a swipe to the left deletes one, with a way back. A tap opens everything about it on one sheet: time, days, task, snooze, sound, vibration, and how quickly it gets louder.
 - You choose how often it can be snoozed and for how long. It gets louder, and quieter again while you work on the task.
 - **Are You Still Up?** asks a few minutes later. Without a tap, it rings again.
 - **Emergency Stop** is always there. It turns the alarm off without the task after 30 seconds.
 - Switching off the phone, force-stopping FitDash or uninstalling it always beats it. After a restart it can only go on once you've unlocked the phone. For something you can't miss, set a second alarm in your phone's clock.
-- HONOR, Huawei and Samsung phones close apps to save power. The page says which setting to change. Use Test Alarm once with the phone locked. More alarms, the sound and vibration are under Alarms & Sound.
+- HONOR, Huawei and Samsung phones close apps to save power. The page says which setting to change. Use Test Alarm once with the phone locked.
+
+## RingConn
+
+Settings, **Apps & Devices**, RingConn. RingConn has no direct connection for other apps, so everything goes through Health Connect: sleep with its stages, steps, resting heart rate and blood oxygen. The page says when FitDash last synced, when the ring last sent something, what arrived during the last week and what's still missing.
+
+- **When it syncs.** When you open FitDash or come back to it, when you tap **Sync Now**, and about every 15 minutes in the background if you leave **Sync in the Background** on. Android decides the exact moment and waits when the battery is low. FitDash can only read what the RingConn app has already sent to Health Connect.
+- **Put RingConn First** makes it count for sleep, steps or heart rate, each by itself. A day always comes from one app, so nothing is added up twice, and other apps fill the days the ring has nothing for.
+- RingConn doesn't share heart rate variability or its own scores. You can type in readings yourself, there or under Health, Recovery.
+
+## If something goes wrong
+
+- **Crash Log**, under Settings, Updates & Setup, keeps what went wrong when FitDash closed by itself, with a button to copy it. On Android 11 and later it also lists what Android remembers. It stays on your phone and isn't in backups.
+- If FitDash can't open twice in a row, a plain page opens instead: try again, open in safe mode, save a backup, copy the crash log or get the latest version. Safe mode leaves out glass, syncing and background work until you close the app.
+- If a version can't read your data, it says so and leaves the data alone. You can save a copy of it there.
 
 ## Reminders
 

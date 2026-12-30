@@ -159,21 +159,21 @@ private fun BodyBar(now: Narrow, count: Int?, large: Boolean, resize: () -> Unit
     }
 }
 
-/** What's chosen, on a chip or anything like it. White on white wouldn't show, so glass takes the accent. */
-private val Chosen get() = if (Look.now.glass) fillOf(Accent) else Pick
+/** Behind a chip on the page itself. */
+private val Ground get() = if (Look.now.glass) CardBg else FieldBg
 
 @Composable
-private fun GroupChip(group: String?, label: String, on: Boolean, tap: () -> Unit) = Row(Modifier.clip(ButtonShape).background(if (on) Chosen else FieldBg).border(1.dp, if (on) Chosen else Line, ButtonShape).semantics { selected = on }.clickable(role = Role.Tab, onClick = tap).heightIn(min = 40.dp).padding(horizontal = 13.dp),
+private fun GroupChip(group: String?, label: String, on: Boolean, tap: () -> Unit) = Row(Modifier.clip(ButtonShape).background(smooth(if (on) pickedFill() else Ground)).border(1.dp, smooth(if (on) pickedFill() else Line), ButtonShape).semantics { selected = on }.clickable(role = Role.Tab, onClick = tap).heightIn(min = 44.dp).padding(horizontal = 13.dp),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-    if (group == FAVORITES) Icon24(Ico.Star, null, if (on) textOn(Chosen) else Gold, 14.dp) else if (group != null) Box(Modifier.size(8.dp).background(if (on) textOn(Chosen) else groupColor(group), CircleShape))
-    Text(label, color = if (on) textOn(Chosen) else Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    if (group == FAVORITES) Icon24(Ico.Star, null, if (on) textOnButton(pickedFill()) else Gold, 14.dp) else if (group != null) Box(Modifier.size(8.dp).background(if (on) textOnButton(pickedFill()) else groupColor(group), CircleShape))
+    Text(label, color = if (on) textOnButton(pickedFill()) else Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
 }
 
 /** Makes the body larger, for picking a small muscle, and small again. */
 @Composable
-private fun SizeChip(large: Boolean, tap: () -> Unit) = Row(Modifier.clip(ButtonShape).background(if (large) Chosen else FieldBg).border(1.dp, if (large) Chosen else Line, ButtonShape).semantics { selected = large }
-    .clickable(role = Role.Button, onClickLabel = if (large) "Make the body smaller" else "Make the body larger", onClick = tap).heightIn(min = 40.dp).padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-    val ink = if (large) textOn(Chosen) else Ink
+private fun SizeChip(large: Boolean, tap: () -> Unit) = Row(Modifier.clip(ButtonShape).background(smooth(if (large) pickedFill() else Ground)).border(1.dp, smooth(if (large) pickedFill() else Line), ButtonShape).semantics { selected = large }
+    .clickable(role = Role.Button, onClickLabel = if (large) "Make the body smaller" else "Make the body larger", onClick = tap).heightIn(min = 44.dp).padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+    val ink = if (large) textOnButton(pickedFill()) else Ink
     Icon24(Ico.Person, null, ink, 15.dp)
     Text("By Muscle", color = ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     Icon24(if (large) Ico.Up else Ico.Down, null, ink, 14.dp)
@@ -188,7 +188,7 @@ private fun ExerciseRow(lift: Lift, last: SetEntry?, ticked: Boolean?, options: 
             if (lift.favorite) Icon24(Ico.Star, "Favorite", Gold, 14.dp)
         }
         val works = musclesOf(lift.name, lift.category).primary.joinToString { it.label.lowercase() }.replaceFirstChar { it.uppercase() }
-        Text(listOfNotNull(works.ifEmpty { lift.category }, last?.let { "${dayTitle(LocalDate.parse(it.date))}: ${if (it.weight > 0) "${fmt(it.weight)} × " else ""}${it.reps}" }).joinToString(" • "), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(listOfNotNull(works.ifEmpty { lift.category }, last?.let { "${dayTitle(LocalDate.parse(it.date))}: ${if (it.weight > 0) "${fmt(it.weight)} × " else ""}${it.reps}" }).joinToString(", "), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     IconBtn(Ico.More, "Options for ${lift.name}", Muted, onClick = options)
 }

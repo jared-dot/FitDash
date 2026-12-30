@@ -124,7 +124,7 @@ fun ProgramsScreen(w: World, back: () -> Unit) {
                             Text(if (week < 1) "First Week" else "This Week", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                             rows.forEach { d ->
                                 val date = programDate(begin, d); val missed = d.done == null && date < today && "$date" !in trained
-                                Row(Modifier.fillMaxWidth().clip(SmallShape).clickable(role = Role.Button, onClickLabel = "Change this day") { editing = d }.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(Modifier.fillMaxWidth().clip(SmallShape).clickable(role = Role.Button, onClickLabel = "Change this day") { editing = d }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(shortDays[d.weekday - 1], Modifier.width(46.dp), color = if (date == today) Accent else Muted, fontSize = 15.sp, fontWeight = if (date == today) FontWeight.SemiBold else FontWeight.Normal)
                                     Text(book.days.firstOrNull { it.id == d.routineDayId }?.name ?: "Deleted routine day", Modifier.weight(1f), color = Ink, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     if (d.done != null) Icon24(Ico.Check, "Done", Green, 18.dp) else if (missed) Text("Missed", color = Orange, fontSize = 13.sp) else if (date == today) Text("Today", color = Accent, fontSize = 13.sp)
@@ -137,7 +137,8 @@ fun ProgramsScreen(w: World, back: () -> Unit) {
                 }
             }
             if (loaded?.isEmpty() == true) Empty(Ico.Dumbbell, "Start with a routine", "A routine is a set of workouts you repeat, such as push, pull and legs. Start one of its days whenever you like, or plan it over several weeks as a program.", "Create a Routine") { naming = true }
-            else {
+            // Nothing yet while they're still being read, or the page would jump from one to the other
+            else if (loaded != null) {
                 AreaTitle("Routines", "New") { naming = true }
                 book.routines.forEach { r -> RoutineCard(r, book.daysOf(r), shapes, { routine = r.id }, { making = r }) { day -> log(book.plansOf(day)) } }
             }

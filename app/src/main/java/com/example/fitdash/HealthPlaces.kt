@@ -138,7 +138,7 @@ fun PhotosPlace(w: World) {
         Segments(poses, pose, compact = true) { pose = it }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MainButton("Take Photo", Modifier.weight(1f)) { if (context.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) runCatching { camera.launch(target) }.onFailure { toast(context, "There's no camera app") } else allowed.launch(android.Manifest.permission.CAMERA) }
-            QuietButton("Choose Photo", Modifier.weight(1f)) { gallery.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+            QuietButton("Choose Photo", Modifier.weight(1f)) { gallery.go(context, PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Icon24(Ico.Lock, null, Muted, 16.dp); Caption("Only in FitDash on this phone. They aren't in your gallery or in any backup, and never go to the AI. Uninstalling FitDash deletes them.") }
     }
@@ -266,7 +266,6 @@ fun OutlookPlace(w: World) {
             Caption("${(goalProgress(b.fats.first().value, now.value, goal) * 100).roundToInt()}% of the way from ${fmt(tenth(b.fats.first().value))}%")
             b.weight?.let { x -> weightAtFat(x.value, now.value, goal)?.let { Fact("Weight at that body fat, estimated", "${fmt(tenth(it))} lbs"); Caption("If you keep all of your lean mass. Scales can be several points off, so treat this as a rough idea.") } }
         }
-        QuietButton("Change Goals", Modifier.fillMaxWidth(), icon = Ico.Pencil) { w.settings(SettingsPage.WEIGHT) }
     }
 }
 
@@ -274,10 +273,11 @@ fun OutlookPlace(w: World) {
 
 private val stageColors get() = listOf(fillOf(Violet), fillOf(Blue), fillOf(Teal), Track)
 
-/** One night's stages under their name, as a bar across and as many side by side as fit. */
+/** One night's stages as a timeline. When its source only says how long each took, they're a bar with as many names side by side as fit. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SleepStages(n: SleepNight) {
+    if (n.line != null) { Hypnogram(n.line); return }
     val colors = stageColors
     val stages = listOf("Deep" to n.deep, "REM" to n.rem, "Light" to n.light, "Awake" to n.awake).mapIndexedNotNull { i, (name, min) -> min?.takeIf { it > 0 }?.let { Triple(name, it, colors[i]) } }
     if (stages.isEmpty()) return
@@ -291,17 +291,6 @@ fun SleepStages(n: SleepNight) {
     }
 }
 
-/** Stages of the nights that have them, newest last, one bar each. */
-@Composable
-private fun StageBars(nights: List<Pair<LocalDate, List<Double>>>, colors: List<Color>) = Canvas(Modifier.fillMaxWidth().height(130.dp).semantics { contentDescription = "Sleep stages each night" }) {
-    val most = nights.maxOf { it.second.sum() }.coerceAtLeast(1.0)
-    val gap = 4.dp.toPx(); val wide = (size.width - gap * (nights.size - 1)) / nights.size
-    nights.forEachIndexed { i, (_, stages) ->
-        var y = size.height
-        stages.forEachIndexed { s, m -> val h = (m / most * size.height).toFloat(); if (h > 0) drawRoundRect(colors[s], Offset(i * (wide + gap), y - h), Size(wide, (h - 1.dp.toPx()).coerceAtLeast(1f)), CornerRadius(2.dp.toPx())); y -= h }
-    }
-}
-
 @Composable
 fun SleepPlace(w: World, night: LocalDate, turn: (LocalDate) -> Unit) {
     val today = LocalDate.now()
@@ -310,30 +299,34 @@ fun SleepPlace(w: World, night: LocalDate, turn: (LocalDate) -> Unit) {
     val by = remember(daily) { daily.groupBy { it.kind }.mapValues { (_, l) -> l.associate { LocalDate.parse(it.date) to it.value } } }
     fun of(kind: String) = by[kind].orEmpty()
     val nights = of(TrackKind.SLEEP).ifEmpty { w.day.sleepDays.reversed().mapIndexed { i, m -> today.minusDays(i.toLong()) to m.toDouble() }.filter { it.second > 0 }.toMap() }
-    val colors = stageColors
+    var scoring by remember { mutableStateOf(false) }
     val kinds = listOf(TrackKind.DEEP, TrackKind.REM, TrackKind.LIGHT, TrackKind.AWAKE); val names = listOf("Deep", "REM", "Light", "Awake")
     val latest = nights.keys.maxOrNull()
     val goal = w.t.sleepMin.toDouble()
     val slept = nights[night]
     if (latest == null) Empty(Ico.Clock, "No sleep recorded yet", "Nights from your watch, ring or phone show up here once they arrive in Health Connect.", "Apps & Devices") { w.settings(SettingsPage.APPS) }
-    else Group {
-        if (slept == null) { Text("Nothing recorded for this night", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium); MoreRow("Show the Latest Night" to { turn(latest) }) }
-        else {
-            Big(hm(slept.roundToInt()), "of ${hm(goal.roundToInt())}")
-            Bar((slept / goal).toFloat(), if (slept >= goal) Green else Violet, Modifier.fillMaxWidth().height(8.dp))
-            val stages = kinds.map { of(it)[night] }
-            if (stages.any { it != null }) kinds.indices.forEach { i -> stages[i]?.let { Fact(names[i], "${hm(it.roundToInt())}, ${(it / (stages.filterNotNull().sum()) * 100).roundToInt()}%") } } else Caption("Its source didn't record stages.")
-            of(TrackKind.AWAKE)[night]?.let { a -> Fact("Sleep efficiency", "${(slept / (slept + a) * 100).roundToInt()}%") }
-            of(TrackKind.BED)[night]?.let { b -> Fact("Asleep from", clock(b.roundToInt())) }; of(TrackKind.WAKE)[night]?.let { Fact("Awake at", clock(it.roundToInt())) }
+    else if (slept == null) Group { Text("Nothing recorded for this night", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium); MoreRow("Show the Latest Night" to { turn(latest) }) }
+    else {
+        // Last night is on Home before it's among the saved ones, and the sample night only ever is there
+        val own = w.day.night.takeIf { night == today && kinds.none { k -> of(k)[night] != null } }
+        val stages = if (own != null) listOf(own.deep, own.rem, own.light, own.awake).map { it?.toDouble() } else kinds.map { of(it)[night] }; val awake = stages[3]
+        val line = remember(daily, night, own) { daily.firstOrNull { it.kind == TrackKind.LINE && it.date == "$night" }?.let { NightLine.read(it.note) } ?: own?.line }
+        SleepTiles(slept, goal, sleepScoreOf(slept, goal, stages[0], stages[1], awake)) { scoring = true }
+        Group {
+            if (line != null) Hypnogram(line) else if (stages.any { it != null }) SleepStages(SleepNight(slept.roundToInt(), deep = stages[0]?.roundToInt(), rem = stages[1]?.roundToInt(), light = stages[2]?.roundToInt(), awake = awake?.roundToInt())) else Caption("Its source didn't record stages.")
+        }
+        val bed = of(TrackKind.BED)[night] ?: own?.bed?.toDouble(); val up = of(TrackKind.WAKE)[night] ?: own?.wake?.toDouble()
+        if (bed != null || up != null || awake != null) Group {
+            if (bed != null) Fact("Asleep from", clock(bed.roundToInt())); if (up != null) Fact("Awake at", clock(up.roundToInt()))
+            if (awake != null) Fact("Sleep efficiency", "${(slept / (slept + awake) * 100).roundToInt()}%")
         }
     }
+    if (scoring) Panel("How the Score Works", { scoring = false }) { Text(SCORE_NOTE, color = Ink, fontSize = 15.sp, lineHeight = 22.sp) }
     val staged = nights.keys.filter { d -> kinds.any { of(it)[d] != null } }.sorted().takeLast(14)
-    if (staged.isNotEmpty()) Group {
-        CardHead("Stages", Violet)
-        StageBars(staged.map { d -> d to kinds.map { of(it)[d] ?: 0.0 } }, colors)
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) { names.forEachIndexed { i, n -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) { Box(Modifier.size(10.dp).clip(SmallShape).background(colors[i])); Caption(n) } } }
-        kinds.take(3).forEachIndexed { i, k -> staged.mapNotNull { of(k)[it] }.takeIf { it.isNotEmpty() }?.let { Fact("Average ${names[i].lowercase()}", hm(it.average().roundToInt())) } }
-        Caption("Watches estimate stages from movement and heart rate, so read them as a trend.")
+    if (staged.size > 1) Group {
+        CardHead("Your Average Night", Violet)
+        kinds.forEachIndexed { i, k -> staged.mapNotNull { of(k)[it] }.takeIf { it.isNotEmpty() }?.let { Fact(names[i], hm(it.average().roundToInt())) } }
+        Caption("Over the last ${plural(staged.size, "night")} with stages. Watches estimate them from movement and heart rate, so read them as a trend.")
     }
     Group {
         CardHead("Balance & Rhythm", Violet)
@@ -348,7 +341,7 @@ fun SleepPlace(w: World, night: LocalDate, turn: (LocalDate) -> Unit) {
     }
     Group { CardHead("Over Time", Violet); TrendChart(nights.toSortedMap().map { Point(it.key, it.value / 60) }, Violet, "Sleep", goal / 60) { hm((it * 60).roundToInt()) } }
     fun evening(m: Double) = (m - 720 + 1440) % 1440
-    rememberNextAlarm().let { a -> Rows({ SettingRow("Wake-Up Alarm", a?.let { clock(it.first.minute) } ?: "Off", detail = a?.let { "Rings ${ringsIn(it.second, System.currentTimeMillis())}" } ?: "Rings until a small task is done") { w.settings(SettingsPage.SLEEP) } }) }
+    rememberNextAlarm().let { a -> Rows({ SettingRow("Alarms", a?.let { clock(it.first.minute) } ?: "Off", detail = a?.let { "Rings ${ringsIn(it.second, System.currentTimeMillis())}" } ?: "Ring until a small task is done") { w.settings(SettingsPage.ALARM) } }) }
     of(TrackKind.BED).takeIf { it.size > 1 }?.let { l -> Group { CardHead("Bedtime", Violet); TrendChart(l.toSortedMap().map { Point(it.key, evening(it.value)) }, Violet, "Bedtime") { clock(((it.roundToInt() + 720) % 1440)) } } }
 }
 
@@ -361,6 +354,22 @@ private val vitals = listOf(
     Vital(TrackKind.VO2, "VO2 Max", "ml/kg/min", true, "An estimate from your watch or phone, not a lab test. Its trend says more than the number.", true),
     Vital(TrackKind.SPO2, "Blood Oxygen", "%", true, "Wrist sensors are easily off by a few points. If you feel short of breath, get medical help whatever it says.", null),
     Vital(TrackKind.BREATHING, "Breathing Rate", "a minute", true, "Usually steady from night to night.", null))
+
+/** For what a ring or watch only shows in its own app. A reading that arrives by itself for the same day takes its place. */
+@Composable
+fun ReadingPanel(close: () -> Unit) {
+    val track = rememberTrack()
+    val kinds = remember { listOf(Triple(TrackKind.HRV, "ms", 5.0..300.0), Triple(TrackKind.RESTING, "bpm", 25.0..130.0), Triple(TrackKind.SPO2, "%", 60.0..100.0), Triple(TrackKind.BREATHING, "a minute", 5.0..40.0)) }
+    var kind by remember { mutableIntStateOf(0) }; var value by remember { mutableStateOf("") }; var date by remember { mutableStateOf(LocalDate.now()) }
+    val (key, unit, range) = kinds[kind]
+    val n = number(value)?.takeIf { it in range }
+    Panel("Type In a Reading", close, listOf("Cancel" to close, "Save" to if (n == null) null else ({ keep { track.saveDaily(listOf(DailyMetric("$date", key, n, at = System.currentTimeMillis()))) }; close() }))) {
+        Chips(kinds.map { k -> vitals.first { it.kind == k.first }.title }, { it == kind }) { kind = it; value = "" }
+        Entry(value, { value = it }, "${vitals.first { it.kind == key }.title} ($unit)", keyboard = KeyboardType.Decimal)
+        if (n == null && number(value) != null) Text("Between ${fmt(range.start)} and ${fmt(range.endInclusive)} $unit.", color = Orange, fontSize = 13.sp)
+        DayBar(date) { date = it }
+    }
+}
 
 /** One thing that speaks for or against a hard day, next to what's usual for you. */
 @Composable
@@ -401,11 +410,14 @@ private fun RecoveryPlace(w: World, rows: Map<String, List<DailyMetric>>) {
     val today = LocalDate.now()
     val shown = vitals.filter { rows[it.kind].orEmpty().isNotEmpty() }
     val ask = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { w.changed() }
+    var typing by remember { mutableStateOf(false) }
+    if (typing) ReadingPanel { typing = false }
     if (shown.isEmpty()) Group {
         Text("No readings from a watch or ring yet", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         Text("These need a watch, band or ring that measures them and shares them with Health Connect or Google Health. FitDash keeps every day it sees, so your baseline grows from now on.", color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+        if (Health.available(context)) MainButton("Allow Recovery Readings", Modifier.fillMaxWidth()) { ask.go(context, Health.recoveryPermissions) }
+        QuietButton("Type In a Reading", Modifier.fillMaxWidth()) { typing = true }
     }
-    if (Health.available(context)) QuietButton("Allow Recovery Readings", Modifier.fillMaxWidth(), icon = Ico.Link) { ask.launch(Health.recoveryPermissions) }
     shown.forEach { v ->
         val l = rows.getValue(v.kind)
         val points = remember(l) { l.map { Point(LocalDate.parse(it.date), it.value) } }
@@ -427,6 +439,7 @@ private fun RecoveryPlace(w: World, rows: Map<String, List<DailyMetric>>) {
         }
     }
     Caption("Measured by your device and kept by FitDash. None of this is a diagnosis.")
+    if (shown.isNotEmpty()) MoreRow("Type In a Reading" to { typing = true })
 }
 
 // ---- Blood pressure and glucose ----
@@ -438,7 +451,7 @@ private fun FromHealthConnect(what: String, permission: String, bring: suspend (
     val scope = rememberCoroutineScope()
     fun run() { scope.launch { attempt { bring(context) }.onSuccess { toast(context, if (it == 0) "Nothing new in Health Connect" else "Added $it ${if (it == 1) "reading" else "readings"}") }.onFailure { toast(context, "Health Connect couldn't be read") } } }
     val ask = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { if (permission in it) run() else toast(context, "$what isn't allowed in Health Connect") }
-    if (Health.available(context)) QuietButton("Import from Health Connect", Modifier.fillMaxWidth(), icon = Ico.Link) { scope.launch { if (permission in attempt { Health.granted(context) }.getOrDefault(emptySet())) run() else ask.launch(setOf(permission)) } }
+    if (Health.available(context)) QuietButton("Import from Health Connect", Modifier.fillMaxWidth(), icon = Ico.Link) { scope.launch { if (permission in attempt { Health.granted(context) }.getOrDefault(emptySet())) run() else ask.go(context, setOf(permission)) } }
 }
 
 /** Where a reading came from. What you typed in and what an app shared never look the same. */

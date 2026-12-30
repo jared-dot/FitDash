@@ -31,7 +31,7 @@ val SessionRole.words get() = if (this == SessionRole.NONE) label else "$label: 
 @Composable
 fun TagChip(role: SessionRole, mixed: Boolean = false, tap: (() -> Unit)? = null) {
     val color = if (mixed) Gold else if (role == SessionRole.PRIMARY) Pink else Teal
-    Row(Modifier.clip(SmallShape).then(if (tap != null) Modifier.clickable(onClickLabel = "Change the tag", role = Role.Button, onClick = tap).heightIn(min = 34.dp) else Modifier).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+    Row(Modifier.clip(SmallShape).then(if (tap != null) Modifier.clickable(onClickLabel = "Change the tag", role = Role.Button, onClick = tap).heightIn(min = 40.dp) else Modifier).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         Box(Modifier.size(9.dp).then(if (!role.tired || mixed) Modifier.background(color, CircleShape) else Modifier.border(2.dp, color, CircleShape)))
         Text(if (mixed) "Some sets primary, some secondary" else role.words, color = onTint(color), fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }

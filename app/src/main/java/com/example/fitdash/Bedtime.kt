@@ -178,19 +178,19 @@ fun ColumnScope.BedtimeSettings(t: Targets, changed: () -> Unit) {
     ToggleRow("Bedtime reminder", if (t.bedTarget == null) "Set a target bedtime first" else "A notification ${duration(lead)} before ${clock(t.bedTarget)}",
         on && t.bedTarget != null, t.bedTarget != null) { want ->
         refused = false
-        if (want && !Bedtime.allowed(context) && Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else save(want)
+        if (want && !Bedtime.allowed(context) && Build.VERSION.SDK_INT >= 33) ask.go(context, Manifest.permission.POST_NOTIFICATIONS) else save(want)
     }
     if (on && t.bedTarget != null) {
         val leads = listOf(15, 30, 45, 60)
         Segments(leads.map { "$it min" }, leads.indexOf(lead)) { lead = leads[it]; p.edit().putInt("bed_lead", lead).apply(); changed() }
         var screen by remember { mutableStateOf(Bedtime.screen(p)) }
         ToggleRow("Wind-Down Screen", "A calm full screen when the phone is locked, with Remind Me in $BED_SNOOZE Minutes. In another app, it stays a notification.", screen) { screen = it; p.edit().putBoolean("bed_screen", it).apply() }
-        QuietButton("See It", Modifier.fillMaxWidth(), icon = Ico.Eye) { context.startActivity(WindDownActivity.intent(context)) }
+        QuietButton("See It", Modifier.fillMaxWidth(), icon = Ico.Eye) { context.go(WindDownActivity.intent(context)) }
     }
     if (refused || (on && !allowed)) {
         Text("Android is blocking notifications for FitDash, so the reminder can't show.", color = Orange, fontSize = 13.sp)
-        QuietButton("Open notification settings", Modifier.fillMaxWidth(), icon = Ico.Launch) {
-            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+        QuietButton("Open Notification Settings", Modifier.fillMaxWidth(), icon = Ico.Launch) {
+            context.go(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
         }
     }
     picking?.let { key ->
@@ -219,6 +219,10 @@ fun TimeRow(label: String, minutes: Int?, empty: String, open: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TimePanel(title: String, start: Int, canClear: Boolean, close: () -> Unit, save: (Int?) -> Unit) {
+    // The wheels of an iPhone, or Android's clock
+    if (Look.now.glass) { var at by remember { mutableIntStateOf(start) }
+        Panel(title, close, listOfNotNull("Cancel" to close, if (canClear) "Clear" to { save(null) } else null, "Save" to { save(at) })) { TimeWheels(start) { at = it } }
+        return }
     val state = rememberTimePickerState(start / 60, start % 60, false)
     Panel(title, close, listOfNotNull("Cancel" to close, if (canClear) "Clear" to { save(null) } else null, "Save" to { save(state.hour * 60 + state.minute) })) {
         TimePicker(state, Modifier.align(Alignment.CenterHorizontally), colors = TimePickerDefaults.colors(

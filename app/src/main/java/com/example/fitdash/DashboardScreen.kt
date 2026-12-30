@@ -2,14 +2,9 @@ package com.example.fitdash
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -117,7 +112,8 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(headline(name, minute / 60), color = Ink, fontSize = if (Look.now.signature) 25.sp else 30.sp, lineHeight = if (Look.now.signature) TextUnit.Unspecified else 36.sp, fontFamily = TitleFont, fontWeight = Heavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val greeting = headline(name, minute / 60)
+                Text(greeting, color = Ink, fontSize = if (Look.now.signature) 25.sp else if (greeting.length > 10) 26.sp else fontSp(30, 34), lineHeight = if (Look.now.signature) TextUnit.Unspecified else fontSp(36, 41), fontFamily = TitleFont, fontWeight = Heavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(status.first, color = status.second, fontSize = 16.sp)
                 // Reading `minute` keeps "3 min ago" current. A sync that failed has its own banner below. A tap reads again, as pulling down does.
                 if (sync.live) Row(Modifier.clip(SmallShape).clickable(enabled = !sync.busy, onClickLabel = "Sync now", role = Role.Button, onClick = sync.now).semantics { contentDescription = "Sync now" }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -165,9 +161,9 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
                 QuietButton("Standards", Modifier.weight(1f), icon = Ico.Trophy) { standards = true }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MainButton("Open Workout Log", Modifier.weight(1f), onClick = go.log)
-                if (RestTimer.tucked) QuietButton(mmss(RestTimer.left), Modifier.semantics { contentDescription = "Show the rest timer" }, icon = Ico.Hourglass) { RestTimer.reveal() }
-                else if (!resting) QuietButton("Rest", icon = Ico.Hourglass) { if (RestTimer.recent) RestTimer.resume() else RestTimer.start(t.restSec, "") }
+                MainButton("Open Workout Log", Modifier.weight(2f), onClick = go.log)
+                if (RestTimer.tucked) QuietButton(mmss(RestTimer.left), Modifier.weight(1f).semantics { contentDescription = "Show the rest timer" }, icon = Ico.Hourglass) { RestTimer.reveal() }
+                else if (!resting) QuietButton("Rest", Modifier.weight(1f), icon = Ico.Hourglass) { if (RestTimer.recent) RestTimer.resume() else RestTimer.start(t.restSec, "") }
             }
         }
         DashCard.STEPS -> {
@@ -195,7 +191,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
         }
         DashCard.SLEEP -> StatCard("Sleep", (if (d.sleepMin > 0) hm(d.sleepMin) else "No sleep recorded") + (d.sleepScore?.let { " • Score $it" } ?: ""),
             if (d.sleepStreak == 0) "No streak" else "${d.sleepStreak}-day streak",
-            Violet, 4f * d.sleepMin / t.sleepMin, Glyph.Eye, sleepFlag(d, t), { tops[2] = it }, foldOf(2)) {
+            Violet, 4f * d.sleepMin / t.sleepMin, Glyph.Eye, sleepFlag(d, t), { tops[2] = it }, foldOf(2), foot = { AlarmPill { go.settings(SettingsPage.ALARM) } }) {
             GaugeWindow("Bedtime window", sleepGauge(t.sleepMin, t.bedTarget, t.wakeTarget, minute), Violet)
             QuietButton(if (t.bedTarget == null) "Set bedtime" else "Bedtime and reminder", Modifier.fillMaxWidth(), icon = Ico.Clock) { bedtime = true }
             if (d.nights.isEmpty()) Fact("Last 7 nights", "No data")
@@ -259,7 +255,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             me.anchor?.let { Fact("DEXA anchor", "%.1f%%, ${scanAge(it, today)}".format(it.fat)) }
             bodySync?.let { BodySyncLines(it, today) }
             calibrationNote(b.rawFat, t)?.let { Text("$it, your own calibration", color = Muted, fontSize = 13.sp) }
-            MainButton(if (b.weight == null) "Log weight" else "Open Weight & Body", Modifier.fillMaxWidth(), onClick = go.body)
+            MainButton(if (b.weight == null) "Log Weight" else "Open Weight & Body", Modifier.fillMaxWidth(), onClick = go.body)
         }
         }
         else -> ExtraCard(card, extra, d, t, w, { tops[card.id] = it }, foldOf(card.id))
@@ -352,11 +348,11 @@ private fun ColumnScope.CoachAnswer(desk: CoachDesk, mode: Mode, problem: String
         if (!insight.live) Text("Steps, sleep and food were mock data.", color = Muted, fontSize = 13.sp)
     } else if (!busy) Text(if (desk.hasKey) when (mode) { Mode.Today -> "Tap Analyze for what you can still hit today."; Mode.Week -> "Tap Analyze for your trends and what to adjust next week."
             Mode.Workout -> "Tap Analyze for what's moving, what's stuck, and your next workout with weights and reps."; Mode.Food -> "Tap Analyze for what works in your diary, what to change, and what to eat next." }
-        else "Set up a free AI in Settings, and the coach, meals and food estimates all use it. Copy prompt works without one.", color = Muted, fontSize = 14.sp)
+        else "Set up a free AI in Settings, and the coach, meals and food estimates all use it. Copy Prompt works without one.", color = Muted, fontSize = 14.sp)
     Text(desk.facts(mode, today), color = Muted, fontSize = 13.sp)
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (!desk.hasKey) MainButton("Set Up AI", Modifier.weight(1f), onClick = desk.openSettings)
-        QuietButton("Copy prompt", Modifier.weight(1f), icon = Ico.Copy) { copying = true }
+        QuietButton("Copy Prompt", Modifier.weight(1f), icon = Ico.Copy) { copying = true }
     }
     if (copying) CopyPromptPanel(usualQuestion(mode), desk::prompt) { copying = false }
 }
@@ -378,16 +374,16 @@ fun CoachCard(desk: CoachDesk, modes: List<Mode> = Mode.entries, whole: ((Mode) 
             verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             OnLight {
-                Text(if (busy) "Analyzing…" else "Analyze", Modifier.clip(ButtonShape).background(if (busy) Track else Accent).clickable(enabled = !busy) {
+                Text(if (busy) "Analyzing…" else "Analyze", Modifier.clip(ButtonShape).background(smooth(if (busy) Track else buttonFill(Accent))).clickable(enabled = !busy) {
                     open = true
                     problem = null
                     if (desk.hasKey) problem = desk.analyze(mode)
-                }.padding(horizontal = 13.dp, vertical = 8.dp), color = if (busy) Muted else textOn(Accent), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }.padding(horizontal = 13.dp, vertical = 8.dp), color = if (busy) Muted else textOnButton(buttonFill(Accent)), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.width(8.dp))
-            Icon24(if (open) Ico.Up else Ico.Down, if (open) "Collapse $short" else "Expand $short", Muted, 22.dp)
+            Box(Modifier.rotate(animateFloatAsState(if (open) 180f else 0f, gently(), label = "chevron").value)) { Icon24(Ico.Down, if (open) "Collapse $short" else "Expand $short", Muted, 22.dp) }
         }
-        AnimatedVisibility(open) {
+        Unfold(open) {
             Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                 Rule()
                 if (modes.size > 1) Segments(modes.map { it.label }, modes.indexOf(mode), compact = true) { mode = modes[it]; problem = null }
@@ -511,7 +507,6 @@ private fun AtAGlance(all: List<Glance>, open: (Int) -> Unit) {
 /** The numbers of the cards that are folded, from how they're saved: "1,3". */
 fun foldedCards(saved: String?): Set<Int> = saved.orEmpty().split(",").mapNotNull { it.trim().toIntOrNull() }.filter { DashCard.of(it) != null }.toSet()
 
-private const val FOLD_MS = 280
 
 /** Whether a card is open, and what turns that around. */
 class Fold(val open: Boolean, val flip: () -> Unit)
@@ -531,18 +526,19 @@ fun NavCard(icon: Ico, title: String, about: String, open: () -> Unit) = Row(
 
 /**
  * A card of the dashboard. With a `fold`, a tap on its top part, down to the ring, folds it up or opens it. Everything below only reacts to its own
- * buttons. Without one it's always open. `placed` is told how far down the page it starts. `way` says what the ring stands for when the lines above don't.
+ * buttons. Without one it's always open. `placed` is told how far down the page it starts. `way` says what the ring stands for when the lines above don't. `foot` is one more thing under those
+ * lines, which is there when the card is folded too.
  */
 @Composable
 fun StatCard(
     title: String, line1: String, line2: String, accent: Color, progress: Float, glyph: Glyph, flag: Flag?,
-    placed: (Int) -> Unit, fold: Fold? = null, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {}, info: (() -> Unit)? = null, chip: Boolean = false, segments: Int = 4, way: String? = null,
+    placed: (Int) -> Unit, fold: Fold? = null, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {}, info: (() -> Unit)? = null, chip: Boolean = false, segments: Int = 4, way: String? = null, foot: (@Composable () -> Unit)? = null,
     detail: @Composable ColumnScope.() -> Unit
 ) {
     // Twice on the card itself opens the page behind it, in the signature look
     val twice = onDoubleTap?.takeIf { Look.now.signature }
     val open = fold?.open ?: true
-    val turn by animateFloatAsState(if (open) 180f else 0f, tween(FOLD_MS), label = "chevron")
+    val turn by animateFloatAsState(if (open) 180f else 0f, gently(), label = "chevron")
     // The top part folds right away. A second tap just after it is a double tap, which takes the fold back and opens the page.
     val tapped = remember { longArrayOf(-1_000L) }
     fun tapTop() {
@@ -574,6 +570,7 @@ fun StatCard(
                     if (info != null) Icon24(Ico.Info, "Strength Standards", accent, 17.dp)
                 }
                 if (way != null) Text(way, color = Muted, fontSize = 13.sp)
+                foot?.invoke()
             }
             // The title keeps the card's own color, and the ring carries the warning
             SegmentedRing(progress, color, glyph, title, mark = flag?.mark, segments = segments, words = way)
@@ -582,7 +579,7 @@ fun StatCard(
             Box(Modifier.fillMaxWidth((progress / segments).coerceIn(0f, 1f)).fillMaxHeight().background(fillOf(color)))
         }
         Column(Modifier.padding(horizontal = side)) { always() }
-        AnimatedVisibility(open, enter = expandVertically(tween(FOLD_MS, easing = FastOutSlowInEasing)) + fadeIn(tween(FOLD_MS)), exit = shrinkVertically(tween(FOLD_MS, easing = FastOutSlowInEasing)) + fadeOut(tween(FOLD_MS / 2))) {
+        Unfold(open) {
             Column(Modifier.padding(start = side, end = side, top = if (Look.now.signature) 6.dp else 16.dp, bottom = if (Look.now.signature) 12.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = detail)
         }
     }
@@ -594,6 +591,7 @@ private fun CardTitle(title: String, accent: Color) = when (Look.now.template) {
     AppTemplate.LIQUID_GLASS -> Text(title, color = accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     AppTemplate.SWISS -> Text(title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
     AppTemplate.WARM_PAPER -> Text(title, color = accent, fontSize = 19.sp, fontFamily = TitleFont, fontWeight = FontWeight.SemiBold)
+    AppTemplate.MATERIAL_YOU -> Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
 }
 
 private val leading = Regex("""^\d[\d,.]*(?:h \d+m|h|m| min| lbs|/\d+)?(?= |$)""")

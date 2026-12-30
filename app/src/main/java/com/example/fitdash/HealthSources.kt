@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 /*
  * Where health data comes from. Health Connect on this phone is always there and comes first, and a source with an account of its own can stand next to it.
@@ -24,7 +25,9 @@ enum class HealthKind(val label: String, val key: String) { STEPS("Steps", "sour
 /** A day's sleep, counted on the day you woke up. `bed` and `wake` are its longest stretch, in minutes after midnight. */
 data class SleepNight(val minutes: Int, val bed: Int? = null, val wake: Int? = null,
     /** Minutes in each stage, when the tracker tells them apart. */
-    val deep: Int? = null, val rem: Int? = null, val light: Int? = null, val awake: Int? = null)
+    val deep: Int? = null, val rem: Int? = null, val light: Int? = null, val awake: Int? = null,
+    /** Which stage came when, when the source says so. */
+    val line: NightLine? = null)
 /** Readings only some watches and rings take: beats a minute, milliseconds (RMSSD), percent and breaths a minute. Null when nothing measured it. */
 data class Recovery(val resting: Int? = null, val hrv: Int? = null, val spo2: Double? = null, val breathing: Double? = null,
     /** ml/kg/min, as estimated by the watch. */
@@ -70,7 +73,22 @@ object HealthConnectSource : HealthSourceProvider {
     override suspend fun refresh(c: Context, force: Boolean): SourceData { Health.sync(c, "Refresh", force); return known(c) }
 }
 
+/**
+ * An app that hands its data over through Health Connect and can be put first there. It isn't a source of its own: its records lie in Health Connect with everyone else's, so
+ * reading them twice would only make it possible to count them twice.
+ */
+class SharedApp(val id: String, val name: String, val pkg: String, val kinds: Set<HealthKind>)
+val RINGCONN = SharedApp("ringconn", "RingConn", "com.gdjztech.ringconn", setOf(HealthKind.SLEEP, HealthKind.STEPS, HealthKind.HEART))
+
+/** A day from one app, so two of them never add up or mix: the one you put first if it has anything, and otherwise the one with the most. */
+fun <T> oneApp(apps: Map<String, T>, first: String?, much: (T) -> Long): T? = first?.let { apps[it] }?.takeIf { much(it) > 0 } ?: apps.values.maxByOrNull(much)
+
 object HealthSources {
+    val shared = listOf(RINGCONN)
+    /** The app whose records come first inside Health Connect, by its package. */
+    fun firstApp(c: Context, kind: HealthKind): String? = shared.firstOrNull { it.id == chosen(c, kind) && kind in it.kinds }?.pkg
+    /** Back to the usual order. */
+    fun unchoose(c: Context, kind: HealthKind) = prefs(c).edit().remove(kind.key).apply()
     /** Sources with an account of their own. */
     val direct: List<HealthSourceProvider> = listOf(GoogleHealth)
     /** Health Connect is first, and stays first for everything you don't change. */
@@ -79,7 +97,7 @@ object HealthSources {
 
     fun chosen(c: Context, kind: HealthKind): String? = prefs(c).getString(kind.key, null)
     fun choose(c: Context, kind: HealthKind, id: String) = prefs(c).edit().putString(kind.key, id).apply()
-    fun order(c: Context, kind: HealthKind): List<String> = sourceOrder(chosen(c, kind), all.filter { kind in it.kinds }.map { it.id })
+    fun order(c: Context, kind: HealthKind): List<String> = sourceOrder(if (firstApp(c, kind) != null) HealthConnectSource.id else chosen(c, kind), all.filter { kind in it.kinds }.map { it.id })
     fun name(id: String): String = all.firstOrNull { it.id == id }?.name ?: id
 
     /** The minute of the day a source's numbers run up to. */
@@ -148,7 +166,7 @@ fun recoveryFacts(d: Day): List<Pair<String, String>> {
     val n = d.night
     val stages = listOfNotNull(n?.deep?.let { "deep" to it }, n?.rem?.let { "REM" to it }, n?.light?.let { "light" to it }, n?.awake?.let { "awake" to it }).filter { it.second > 0 }
     // Only with stages, because without them nobody knows how long you lay awake
-    val efficiency = n?.takeIf { it.minutes > 0 && it.awake != null && (it.deep != null || it.rem != null || it.light != null) }?.let { it.minutes * 100 / (it.minutes + it.awake!!) }
+    val efficiency = n?.takeIf { it.minutes > 0 && it.awake != null && (it.deep != null || it.rem != null || it.light != null) }?.let { (it.minutes * 100.0 / (it.minutes + it.awake!!)).roundToInt() }
     return listOfNotNull(
         r?.resting?.let { "Resting heart rate" to "$it bpm" + (d.restingAvg?.let { a -> ", $a on average" } ?: "") },
         r?.hrv?.let { "Heart rate variability" to "$it ms" },
@@ -167,7 +185,7 @@ fun bodyDays(d: SourceData): List<BodyEntry> = (d.weight.keys + d.fat.keys).sort
 fun packSource(d: SourceData): String {
     fun <T> days(map: Map<LocalDate, T>, row: (T) -> List<Any?>) = JSONObject().apply { map.forEach { (day, v) -> put("$day", JSONArray(row(v).map { it ?: JSONObject.NULL })) } }
     fun readings(map: Map<LocalDate, Reading>) = days(map) { listOf(it.value, "${it.at}", it.app) }
-    return JSONObject().put("steps", days(d.steps) { listOf(it) }).put("sleep", days(d.sleep) { listOf(it.minutes, it.bed, it.wake, it.deep, it.rem, it.light, it.awake) })
+    return JSONObject().put("steps", days(d.steps) { listOf(it) }).put("sleep", days(d.sleep) { listOf(it.minutes, it.bed, it.wake, it.deep, it.rem, it.light, it.awake, it.line?.text()) })
         .put("heart", days(d.heart) { listOf(it.resting, it.low, it.high, it.average) }).put("weight", readings(d.weight)).put("fat", readings(d.fat))
         .put("recovery", days(d.recovery) { listOf(it.resting, it.hrv, it.spo2, it.breathing, it.vo2) })
         .put("activities", JSONArray(d.activities.map { a -> JSONArray(listOf(a.name, "${a.start}", a.minutes, a.app, a.distance ?: JSONObject.NULL, a.kcal ?: JSONObject.NULL, a.climb ?: JSONObject.NULL, a.pulse ?: JSONObject.NULL)) })).toString()
@@ -183,7 +201,7 @@ fun unpackSource(text: String?): SourceData = runCatching {
     fun <T> days(key: String, read: (JSONArray) -> T): Map<LocalDate, T> = o.getJSONObject(key).let { all -> all.keys().asSequence().associate { LocalDate.parse(it) to read(all.getJSONArray(it)) } }
     fun JSONArray.n(i: Int): Int? = if (isNull(i)) null else getInt(i)
     fun readings(key: String) = days(key) { Reading(it.getDouble(0), LocalDateTime.parse(it.getString(1)), it.getString(2)) }
-    SourceData(days("steps") { it.getInt(0) }, days("sleep") { SleepNight(it.getInt(0), it.n(1), it.n(2), it.n(3), it.n(4), it.n(5), it.n(6)) }, days("heart") { HeartDay(it.n(0), it.n(1), it.n(2), it.n(3)) }, readings("weight"), readings("fat"),
+    SourceData(days("steps") { it.getInt(0) }, days("sleep") { SleepNight(it.getInt(0), it.n(1), it.n(2), it.n(3), it.n(4), it.n(5), it.n(6), NightLine.read(it.optString(7))) }, days("heart") { HeartDay(it.n(0), it.n(1), it.n(2), it.n(3)) }, readings("weight"), readings("fat"),
         // Kept by an earlier version, there is none
         if (o.has("recovery")) days("recovery") { Recovery(it.n(0), it.n(1), if (it.isNull(2)) null else it.getDouble(2), if (it.isNull(3)) null else it.getDouble(3), if (it.length() < 5 || it.isNull(4)) null else it.getDouble(4)) } else emptyMap(),
         o.optJSONArray("activities")?.let { l -> (0 until l.length()).map { l.getJSONArray(it) }.map { unpackActivity(it) } }.orEmpty())

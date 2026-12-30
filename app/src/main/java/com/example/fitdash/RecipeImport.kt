@@ -181,7 +181,7 @@ fun RecipePicturePanel(aiReady: Boolean, close: () -> Unit, done: (ReadRecipe) -
     } }
     Panel("Recipe From a Picture", close, listOf("Cancel" to close)) {
         Text("Screenshots or photos of one recipe, up to $MOST_PICTURES. The ingredients have to be on them.", color = Muted, fontSize = 14.sp)
-        QuietButton(if (count == 0) "Choose Pictures" else "${plural(count, "picture")} chosen. Choose Others", Modifier.fillMaxWidth(), enabled = busy == null, icon = Ico.Camera) { pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+        QuietButton(if (count == 0) "Choose Pictures" else "${plural(count, "picture")} chosen. Choose Others", Modifier.fillMaxWidth(), enabled = busy == null, icon = Ico.Camera) { pick.go(context, PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
         if (count > 0) {
             if (aiReady) MainButton(busy ?: "Read With AI", Modifier.fillMaxWidth(), enabled = busy == null) { read(true) }
             if (aiReady) QuietButton("Read on This Phone", Modifier.fillMaxWidth(), enabled = busy == null) { read(false) } else MainButton(busy ?: "Read on This Phone", Modifier.fillMaxWidth(), enabled = busy == null) { read(false) }

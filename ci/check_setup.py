@@ -2,6 +2,33 @@
 from phone import *
 
 
+def connect():
+    """Android's own question about health data."""
+    tap('Connect Health Connect', scroll=False)
+    time.sleep(4)
+    shot('44_guide_permissions')
+    expect(not find('Step 4 of 7'), "one tap opens Health Connect's own question")
+    # Health Connect introduces itself the first time
+    if find('Get started'):
+        tap('Get started', scroll=False)
+        time.sleep(2)
+        shot('44b_guide_permissions')
+    if tap('Allow all'):
+        tap('Allow', scroll=False)
+        time.sleep(3)
+        if not find('Step 4 of 7'):
+            # Reading in the background and further back is asked separately
+            shot('44c_guide_permissions')
+            tap('Allow', scroll=False)
+            time.sleep(3)
+    shot('45_guide_connected')
+    for _ in range(4):
+        if not find('Step 4 of 7'):
+            back()
+    expect(find('Connected', False), 'and the guide says it worked')
+    tap('Continue' if find('Continue') else 'Skip for Now', scroll=False)
+
+
 def guide():
     expect(find('Step 1 of 7') and shows('Welcome to FitDash') and find('Continue with Google') and find('Stay Local'), 'a new install opens with where your data lives')
     expect(find('Not configured in this build', False) and find('Import Backup') and find('Start Fresh'), 'without Google set up, everything local still works')
@@ -31,7 +58,7 @@ def guide():
     # Closing the app halfway loses nothing
     fresh()
     expect(find('Step 3 of 7') and find('Choose Your Look'), 'the guide continues where it was, with the look')
-    expect(find('in Settings', False) and all(find(x) for x in ('GTA 6', 'Liquid Glass', 'Swiss Editorial', 'Warm Paper')), 'every look is there, and it says where to change it later')
+    expect(find('in Settings', False) and all(find(x) for x in ('GTA 6', 'Liquid Glass', 'Swiss Editorial', 'Warm Paper', 'Material You')), 'every look is there, and it says where to change it later')
     shot('43_guide_look', log=True)
     tap('Back', scroll=False)
     expect(find('Sam') and find('30') and find('155'), 'and the answers are still there')
@@ -43,33 +70,20 @@ def guide():
     fresh()
     expect(find('Step 3 of 7') and not find('Faithful dark palette'), 'the look that was picked is kept')
     tap('GTA 6', scroll=False)
-    expect(find('Faithful dark palette'), 'and the signature look says that it is always dark')
+    expect(shows('Faithful dark palette'), 'and the signature look says that it is always dark')
     tap('Continue', scroll=False)
     expect(find('Step 4 of 7'), 'then comes the health data')
     shot('43c_guide_health')
-    tap('Connect Health Connect', scroll=False)
-    time.sleep(4)
-    shot('44_guide_permissions')
-    expect(not find('Step 4 of 7'), "one tap opens Health Connect's own question")
-    # Health Connect introduces itself the first time
-    if find('Get started'):
-        tap('Get started', scroll=False)
-        time.sleep(2)
-        shot('44b_guide_permissions')
-    if tap('Allow all'):
-        tap('Allow', scroll=False)
+    if api() < 34:
+        # Android has it built in from 14 on. Before that it's an app of its own, which this phone doesn't have.
+        expect(find("Health Connect isn't on this phone", False) and not find('Connect Health Connect'), 'without Health Connect it says so')
+        tap('Get Health Connect', scroll=False)
         time.sleep(3)
-        if not find('Step 4 of 7'):
-            # Reading in the background and further back is asked separately
-            shot('44c_guide_permissions')
-            tap('Allow', scroll=False)
-            time.sleep(3)
-    shot('45_guide_connected')
-    for _ in range(4):
-        if not find('Step 4 of 7'):
-            back()
-    expect(find('Connected', False), 'and the guide says it worked')
-    tap('Continue' if find('Continue') else 'Skip for Now', scroll=False)
+        launch()
+        expect(find('Step 4 of 7'), 'and looking for it closes nothing')
+        tap('Continue' if find('Continue') else 'Skip for Now', scroll=False)
+    else:
+        connect()
     expect(find('Step 5 of 7') and find('Skip'), 'the wearable can be skipped')
     shot('46_guide_wearable')
     tap('Skip', scroll=False)

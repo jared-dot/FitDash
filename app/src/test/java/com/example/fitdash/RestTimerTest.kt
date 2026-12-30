@@ -5,6 +5,11 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
+import android.view.View
+import android.widget.Chronometer
+import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.*
@@ -27,12 +32,34 @@ class RestTimerTest {
     private val Notification.text get() = extras.getCharSequence(Notification.EXTRA_TEXT).toString()
 
     @Before fun begin() { shadowOf(app).grantPermissions("android.permission.POST_NOTIFICATIONS"); RestTimer.init(app); RestTimer.visible = false; RestTimer.reset() }
-    @After fun end() { RestTimer.reset() }
+    @After fun end() { RestTimer.reset(); prefs(app).edit().remove(RestNotes.BIG).commit() }
 
     /** Runs the service that was asked for, the way Android does. */
     private fun service() = Robolectric.buildService(RestService::class.java, shadowOf(app).nextStartedService ?: error("no service was started")).create().startCommand(0, 1)
 
-    @Test fun `a started timer counts down in the shade`() {
+    /** The big numbers themselves, closed and open. */
+    private fun numbers(n: Notification) = listOf(n.contentView, n.bigContentView).map { v -> assertNotNull(v); v.apply(app, FrameLayout(app)) }
+
+    @Test fun `the time is large, closed and open, and stands still when paused`() {
+        RestTimer.start(176, "Hack Squat")
+        val on = RestNotes.countdown(app)
+        for (v in numbers(on)) {
+            val time = v.findViewById<Chronometer>(R.id.rest_ticking)
+            assertEquals(View.VISIBLE, time.visibility); assertTrue(time.isCountDown); assertEquals("it ends when the timer does", (RestTimer.endsAt - System.currentTimeMillis()).toDouble(), (time.base - SystemClock.elapsedRealtime()).toDouble(), 1500.0)
+            assertTrue("far larger than ordinary text", time.textSize >= 34 * app.resources.displayMetrics.density - 1)
+            assertEquals("Hack Squat", v.findViewById<TextView>(R.id.rest_name).text.toString()); assertEquals("Resting for 2:56", v.findViewById<TextView>(R.id.rest_about).text.toString())
+        }
+        assertEquals(listOf("+30 s", "Pause", "Stop"), on.actions.map { it.title.toString() }); assertEquals("Hack Squat", on.title)
+        RestTimer.pause()
+        for (v in numbers(RestNotes.countdown(app))) {
+            assertEquals(View.GONE, v.findViewById<View>(R.id.rest_ticking).visibility); assertTrue(v.findViewById<TextView>(R.id.rest_still).let { it.visibility == View.VISIBLE && it.text.startsWith("02:5") })
+            assertEquals("Paused", v.findViewById<TextView>(R.id.rest_about).text.toString())
+        }
+        assertEquals("Resume", RestNotes.countdown(app).actions[1].title.toString())
+    }
+
+    @Test fun `a started timer counts down in the shade, in Android's own layout if you want that`() {
+        prefs(app).edit().putBoolean(RestNotes.BIG, false).commit()
         RestTimer.start(90, "Bench Press")
         val note = shadowOf(service().get()).lastForegroundNotification
         assertEquals("Bench Press", note.title); assertEquals("Resting for 1:30", note.text)

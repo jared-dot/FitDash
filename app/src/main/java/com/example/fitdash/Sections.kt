@@ -39,11 +39,9 @@ fun SectionScreen(section: Section, w: World, date: LocalDate, turn: (LocalDate)
     val monday = startOfWeek(today).plusWeeks(at.toLong())
     val byDay = { d: LocalDate -> go(daysBetween(today, d)) }
     var adding by remember { mutableStateOf(false) }
-    // Nutrition looks at one day or at a whole week
-    var week by rememberSaveable { mutableStateOf(false) }
     Page({
         when (section) {
-            Section.NUTRITION -> SectionTop(section, w.open, back, { if (week) WeekBar(daysBetween(startOfWeek(today), startOfWeek(date)) / 7) { turn(minOf(startOfWeek(today).plusWeeks(it.toLong()).plusDays(date.dayOfWeek.value - 1L), today)) } else DayBar(date, 7, change = turn) }) { IconBtn(Ico.Pencil, "Nutrient goals") { w.settings(SettingsPage.NUTRIENTS) } }
+            Section.NUTRITION -> SectionTop(section, w.open, back, { SpanBar(date, NutritionView.week, 7, { NutritionView.week = it }, turn) })
             Section.ANALYSIS -> SectionTop(section, w.open, back, { WeekBar(at, change = go) }) { IconBtn(Ico.Trophy, "All Records") { w.go(Place.RECORDS) } }
             Section.CARDIO -> SectionTop(section, w.open, back, { WeekBar(at, change = go) }) { IconBtn(Ico.Plus, "Add an activity") { adding = true } }
             Section.SLEEP -> SectionTop(section, w.open, back, { DayBar(day, title = ::nightTitle, change = byDay) }) { IconBtn(Ico.Clock, "Bedtime and reminder") { w.settings(SettingsPage.SLEEP) } }
@@ -54,7 +52,7 @@ fun SectionScreen(section: Section, w: World, date: LocalDate, turn: (LocalDate)
         // Every part starts at its top
         key(section) { Column(Modifier.weight(1f).pageScroll().padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (section) {
-                Section.NUTRITION -> NutritionSection(w, date, week) { week = it }
+                Section.NUTRITION -> NutritionSection(w, date)
                 Section.ANALYSIS -> AnalysisSection(w, monday); Section.CARDIO -> CardioPlace(w, monday, adding) { adding = it }
                 Section.STRENGTH -> StrengthSection(w); Section.REVIEW -> ReviewSection(w)
                 Section.RECOVERY -> RecoverySection(w); Section.SLEEP -> SleepPlace(w, day, byDay); Section.VITALS -> VitalsSection(w); Section.WELLNESS -> WellnessSection(w, day)
@@ -137,11 +135,11 @@ private class Hit(val title: String, val detail: String, val open: (() -> Unit)?
 /** Settings by what you'd want to do there. */
 val settingWords = mapOf(
     SettingsPage.PROFILE to "name photo avatar", SettingsPage.GOALS to "change protein goal calories macros carbs fat calorie calculation target", SettingsPage.WEIGHT to "goal weight body fat pace bodyweight", SettingsPage.BODY to "height sex dexa scan calibration",
-    SettingsPage.STRENGTH to "strength standards mapping level", SettingsPage.ACTIVITY to "steps goal workouts per week sleep goal", SettingsPage.ACTIVE_DAY to "active day hours", SettingsPage.SLEEP to "bedtime reminder wake time wind-down wake-up alarm challenge snooze puzzle test night", SettingsPage.ALARM to "alarm clock wake up snooze puzzle math ring", SettingsPage.TAGS to "primary secondary tags fresh tired strength", SettingsPage.MUSCLES to "muscle map mapping exercises",
-    SettingsPage.DELETED to "deleted exercise restore bring back", SettingsPage.WORKOUT to "rest timer weight step rpe rir effort units",
+    SettingsPage.STRENGTH to "strength standards mapping level", SettingsPage.ACTIVITY to "steps goal workouts per week sleep goal", SettingsPage.ACTIVE_DAY to "active day hours", SettingsPage.SLEEP to "bedtime reminder wake time wind-down night", SettingsPage.ALARM to "alarm clock wake up wake-up snooze challenge puzzle math ring sound vibration test", SettingsPage.TAGS to "primary secondary tags fresh tired strength", SettingsPage.MUSCLES to "muscle map mapping exercises",
+    SettingsPage.DELETED to "deleted exercise restore bring back", SettingsPage.WORKOUT to "rest timer notification countdown weight step rpe rir effort units",
     SettingsPage.PORTIONS to "hand palm fist portion", SettingsPage.AI to "api key gemini openrouter groq ollama ai provider coach", SettingsPage.NO_KEY to "copy paste prompt", SettingsPage.FOODS to "food database usda fatsecret open food facts barcode upload account share",
-    SettingsPage.APPS to "connect apps devices strava garmin fitbit oura", SettingsPage.HEALTH to "connect health connect permissions sync mock sample data", SettingsPage.GOOGLE to "google health oauth client sign in", SettingsPage.RENPHO to "scale renpho", SettingsPage.WIDGETS to "home screen widget",
-    SettingsPage.BACKUP to "backup restore export import csv fitnotes google drive sync cloud data", SettingsPage.HUB_LOOK to "appearance theme look dark light glass template color accent", SettingsPage.HUB_NOTES to "notifications", SettingsPage.HUB_APP to "update version setup guide", SettingsPage.ABOUT to "credits support kofi licenses about",
+    SettingsPage.APPS to "connect apps devices strava garmin fitbit oura", SettingsPage.HEALTH to "connect health connect permissions sync mock sample data", SettingsPage.GOOGLE to "google health oauth client sign in", SettingsPage.RENPHO to "scale renpho", SettingsPage.RINGCONN to "ring ringconn smart ring sleep heart oxygen", SettingsPage.WIDGETS to "home screen widget",
+    SettingsPage.BACKUP to "backup restore export import csv fitnotes google drive sync cloud data", SettingsPage.HUB_LOOK to "appearance theme look dark light glass template color accent", SettingsPage.HUB_NOTES to "notifications", SettingsPage.HUB_APP to "update version setup guide diagnostics", SettingsPage.CRASHES to "diagnostics crash log bug closed problem error safe mode", SettingsPage.ABOUT to "credits support kofi licenses about",
     SettingsPage.HUB_WORKOUTS to "cardio tracking training", SettingsPage.HUB_GOALS to "smart pace macro display", SettingsPage.HUB_FOOD to "keep meal photos", SettingsPage.HUB_AI to "artificial intelligence", SettingsPage.MEALS to "meal names order rename breakfast custom meals", SettingsPage.NUTRIENTS to "nutrient goals fiber sodium vitamins", SettingsPage.DIET to "allergies allergens gluten lactose vegan vegetarian dietary restrictions",
     SettingsPage.REMINDERS to "enable reminders notifications water weight meals workout medication", SettingsPage.DASHBOARD to "dashboard cards order hide presets layout home", SettingsPage.AUTOMATION to "tasker nfc tag quick settings tile shortcuts automation", SettingsPage.UNITS to "change units water ounces glucose mmol")
 
@@ -179,7 +177,7 @@ private fun SearchScreen(w: World, back: () -> Unit) {
             ).filter { it.second.isNotEmpty() }
         }
     }
-    Page({ TopBar("Search", back); Entry(query, { query = it }, null, Modifier.fillMaxWidth().padding(bottom = 10.dp), placeholder = "Foods, exercises, settings and more") }) {
+    Page({ TopBar("Search", back); SearchBar(query, "Foods, exercises, settings and more", Modifier.padding(bottom = 10.dp)) { query = it } }) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(top = pagePad.top, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (hits.isEmpty()) item { Text(if (q.length < 2) "Type at least two letters." else "Nothing found for \"$q\".", color = Muted, fontSize = 15.sp) }
             items(hits, key = { it.first }) { (group, list) -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { GroupTitle(group); Rows(*list.map { h -> @Composable { SettingRow(h.title, detail = h.detail, onClick = h.open) } }.toTypedArray()) } }

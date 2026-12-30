@@ -20,11 +20,11 @@
 
 <br>
 
-## Four looks. One tap.
+## Five looks. One tap.
 
 <img src="docs/looks.webp" width="100%" alt="The same dashboard changing from GTA 6 to Liquid Glass in light and dark, Swiss Editorial and Warm Paper">
 
-Start with the phone from a certain neon-soaked city. Switch to glass, print or paper whenever you feel like it. Three of the four come in light and dark, and all of them wear any of eight palettes.
+Start with the phone from a certain neon-soaked city. Switch to glass that feels like an iPhone, to Android's own Material You in the colors of your wallpaper, to print or to paper whenever you feel like it. Four of the five come in light and dark, and all of them wear any of eight palettes.
 
 ## Glass that behaves like glass
 
@@ -108,7 +108,7 @@ The countdown stays in your notification shade with its own buttons. Glass widge
 - Imports MyFitnessPal exports
 
 **Body and health**
-- Apps & Devices: Health Connect by default, Google Health directly with your own free OAuth client, and Renpho scales through Health Connect. You pick which one comes first, and nothing is counted twice
+- Apps & Devices: Health Connect by default, Google Health directly with your own free OAuth client, and RingConn rings and Renpho scales through Health Connect. You pick which one comes first, and nothing is counted twice
 - Weight and body fat trends, DEXA scans, and a weekly check on whether your pace fits your goal
 - Steps judged by the hours you're really up, sleep debt, and a wind-down screen at bedtime
 - A wake-up alarm that rings until you've solved a small task
@@ -158,7 +158,7 @@ cd FitDash
 gradle assembleDebug
 ```
 
-The APK ends up in `app/build/outputs/apk/debug`. Every push to `main` also builds one on GitHub in a few minutes. Before a release, the app is also walked through on real Android versions in emulators. [SIGNING.md](SIGNING.md) explains the signing key.
+The APK ends up in `app/build/outputs/apk/debug`. Every push to `main` also builds one on GitHub in a few minutes. Before a release, the app is also walked through on Android 13 to 17 in emulators, and installed over earlier releases with data in them. [SIGNING.md](SIGNING.md) explains the signing key.
 
 </details>
 

@@ -170,6 +170,14 @@ fun linkSuperset(slots: List<Slot>, anchor: String, others: Set<String>): List<S
     return tidySupersets(list)
 }
 
+/** What stands next to each set: 1, 2, 3 for the ones that count, and W for warm-ups, so your first real set is always number 1. */
+fun setNumbers(sets: List<SetEntry>): List<String> { var n = 0; return sets.map { if (it.warmup) "W" else "${++n}" } }
+
+/**
+ * One exercise's sets of a day in a new order. They're listed by id, so the sets trade places and the ids stay where they are. Only the ones that moved come back.
+ */
+fun rearranged(order: List<SetEntry>): List<SetEntry> { val slots = order.map { it.id }.sorted(); return order.mapIndexedNotNull { i, s -> if (s.id == slots[i]) null else s.copy(id = slots[i]) } }
+
 fun parseSets(text: String): List<Pair<Double, Int>> = text.split(";").mapNotNull { part ->
     val (w, r) = part.split("x").takeIf { it.size == 2 } ?: return@mapNotNull null
     (w.trim().toDoubleOrNull() ?: return@mapNotNull null) to (r.trim().toIntOrNull() ?: return@mapNotNull null)

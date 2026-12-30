@@ -8,8 +8,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -78,7 +80,7 @@ fun referencePrompt(r: MealReference, weighed: Set<MealPart>, photo: Boolean, on
 
 // ---- Your measurements, in DataStore ----
 
-private val Context.portionStore: DataStore<Preferences> by preferencesDataStore("portion_references")
+private val Context.portionStore: DataStore<Preferences> by preferencesDataStore("portion_references", ReplaceFileCorruptionHandler { emptyPreferences() })
 
 object Portions {
     private val palm = stringPreferencesKey("palm")

@@ -287,16 +287,20 @@ private fun DayMenu(canUp: Boolean, canDown: Boolean, rename: () -> Unit, delete
     }
 }
 
+/** A fixed set while it's being typed. The id only keeps it apart from the others while you move it. */
+private data class PlanRow(val id: Int, val weight: String, val reps: String)
+
 @Composable
 private fun PlanSetsPanel(plan: RoutineExercise, previous: List<SetEntry>, close: () -> Unit, save: (String) -> Unit) {
     val planned = parseSets(plan.sets)
     var copying by remember { mutableStateOf(planned.isEmpty()) }
     val rows = remember {
-        mutableStateListOf<Pair<String, String>>().apply {
-            addAll(planned.ifEmpty { previous.map { it.weight to it.reps } }.ifEmpty { listOf(0.0 to 10) }.map { fmt(it.first) to "${it.second}" })
+        mutableStateListOf<PlanRow>().apply {
+            // A warm-up copied into fixed sets would count from then on, so only the real ones are taken over
+            addAll(planned.ifEmpty { previous.filter { !it.warmup }.map { it.weight to it.reps } }.ifEmpty { listOf(0.0 to 10) }.mapIndexed { i, s -> PlanRow(i, fmt(s.first), "${s.second}") })
         }
     }
-    val sets = rows.map { (w, r) -> w.replace(',', '.').toDoubleOrNull() to r.toIntOrNull() }
+    val sets = rows.map { (_, w, r) -> w.replace(',', '.').toDoubleOrNull() to r.toIntOrNull() }
     val valid = copying || (sets.isNotEmpty() && sets.all { (w, r) -> w != null && w >= 0 && r != null && r > 0 })
     Panel(plan.exercise, close, listOf("Cancel" to close, "Save" to if (!valid) null else ({
         save(if (copying) "" else writeSets(sets.map { (w, r) -> (w ?: 0.0) to (r ?: 0) }))
@@ -307,15 +311,19 @@ private fun PlanSetsPanel(plan: RoutineExercise, previous: List<SetEntry>, close
             Text("Each time you log this day, it starts from the sets you did last time.", color = Muted, fontSize = 15.sp)
             if (previous.isNotEmpty()) Text("Last time: " + previous.filter { !it.warmup }.joinToString { "${fmt(it.weight)} × ${it.reps}" }, color = Ink, fontSize = 15.sp)
         } else {
-            rows.forEachIndexed { i, (w, r) ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            fun change(row: PlanRow) { val i = rows.indexOfFirst { it.id == row.id }; if (i >= 0) rows[i] = row }
+            ReorderColumn(rows.toList(), { it.id }, { order -> rows.clear(); rows.addAll(order) }, 8.dp) { row, handle ->
+                // The number belongs to the place, not to the set
+                val i = rows.indexOfFirst { it.id == row.id }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(handle.size(30.dp, 48.dp).semantics { contentDescription = "Move set ${i + 1}" }, contentAlignment = Alignment.Center) { Icon24(Ico.Drag, null, Faint, 20.dp) }
                     Text("${i + 1}", Modifier.width(18.dp), color = Muted)
-                    Entry(w, { rows[i] = it to r }, "lbs", Modifier.weight(1f), KeyboardType.Decimal)
-                    Entry(r, { rows[i] = w to it }, "Reps", Modifier.weight(1f), KeyboardType.Number)
-                    IconBtn(Ico.Close, "Remove set ${i + 1}", Muted, Modifier.size(36.dp)) { rows.removeAt(i) }
+                    Entry(row.weight, { change(row.copy(weight = it)) }, "lbs", Modifier.weight(1f), KeyboardType.Decimal)
+                    Entry(row.reps, { change(row.copy(reps = it)) }, "Reps", Modifier.weight(1f), KeyboardType.Number)
+                    IconBtn(Ico.Close, "Remove set ${i + 1}", Muted, Modifier.size(44.dp)) { rows.removeAll { it.id == row.id } }
                 }
             }
-            QuietButton("Add set", Modifier.fillMaxWidth(), icon = Ico.Plus) { rows.add(rows.lastOrNull() ?: ("0" to "10")) }
+            QuietButton("Add Set", Modifier.fillMaxWidth(), icon = Ico.Plus) { rows.add((rows.lastOrNull() ?: PlanRow(0, "0", "10")).copy(id = (rows.maxOfOrNull { it.id } ?: 0) + 1)) }
         }
     }
 }

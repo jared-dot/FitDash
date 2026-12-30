@@ -5,4 +5,5 @@
     <exclude domain="sharedpref" path="health_cache.xml" />
     <exclude domain="file" path="drafts/" />
     <exclude domain="file" path="progress/" />
+    <exclude domain="file" path="crashes/" />
 </full-backup-content>

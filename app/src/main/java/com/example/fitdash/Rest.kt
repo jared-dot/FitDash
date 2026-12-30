@@ -76,12 +76,13 @@ fun RestPill(modifier: Modifier = Modifier, page: HazeState? = null, open: () ->
     LaunchedEffect(over) { if (over != 0L) { delay((over + FLASH_MS - System.currentTimeMillis()).coerceIn(0L, FLASH_MS)); RestTimer.seen() } }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val drop = remember { Animatable(0f) }
+    // Set right where the finger is, and never from a coroutine: one that came late used to stop the animation halfway, and the timer hung there
+    var drop by remember { mutableFloatStateOf(0f) }
     val far = with(density) { 96.dp.toPx() }
-    fun away() { scope.launch { drop.animateTo(far, tween(150)); if (RestTimer.overAt != 0L) RestTimer.seen() else RestTimer.hide(); drop.snapTo(0f) } }
-    val base = modifier.fillMaxWidth().height(capsuleHeight).offset { IntOffset(0, drop.value.roundToInt()) }
-        .draggable(rememberDraggableState { by -> scope.launch { drop.snapTo((drop.value + by).coerceIn(0f, far)) } }, Orientation.Vertical, onDragStopped = { speed ->
-            if (drop.value > with(density) { dismissAt.toPx() } || drop.value > 0f && speed > with(density) { 700.dp.toPx() }) away() else drop.animateTo(0f, spring(0.7f, 500f))
+    fun away() { scope.launch { animate(drop, far, animationSpec = tween(150)) { x, _ -> drop = x }; if (RestTimer.overAt != 0L) RestTimer.seen() else RestTimer.hide(); drop = 0f } }
+    val base = modifier.fillMaxWidth().height(capsuleHeight).offset { IntOffset(0, drop.roundToInt()) }
+        .draggable(rememberDraggableState { by -> drop = (drop + by).coerceIn(0f, far) }, Orientation.Vertical, onDragStopped = { speed ->
+            if (drop > with(density) { dismissAt.toPx() } || drop > 0f && speed > with(density) { 700.dp.toPx() }) away() else animate(drop, 0f, animationSpec = spring(0.7f, 500f)) { x, _ -> drop = x }
         }).semantics { dismiss("Hide the rest timer") { away(); true } }
     if (over != 0L) {
         // Three beats, like the buzz

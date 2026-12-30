@@ -47,8 +47,8 @@ fun foodBarcodeReader(): BarcodeScanner =
 fun productCodes(found: List<Barcode>): List<String> = found.mapNotNull { b -> kinds[b.format]?.let { kind -> b.rawValue?.let { productCode(it, kind) } } }
 
 /** Gives every camera frame to ML Kit. The frame goes back when ML Kit is done with it, and right away if there was nothing to read. */
+@OptIn(ExperimentalGetImage::class)
 private class BarcodeAnalyzer(lock: ScanLock, reader: BarcodeScanner, found: (String) -> Unit) : ImageAnalysis.Analyzer {
-    @OptIn(ExperimentalGetImage::class)
     private val gate = FrameGate<ImageProxy>(lock, { frame, codes, done ->
         val image = frame.image
         if (image == null) done()

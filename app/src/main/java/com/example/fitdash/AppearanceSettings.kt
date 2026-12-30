@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -50,6 +51,7 @@ fun AppearancePicker(short: Boolean = false) {
     val now by store.appearance.collectAsState(Appearance(template = Look.now.template))
     val system = isSystemInDarkTheme()
     val locked = now.template.locked
+    remember { Wallpaper.apply { read(context) } }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         AppTemplate.entries.chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -64,21 +66,24 @@ fun AppearancePicker(short: Boolean = false) {
                         Text(t.detail, Modifier.padding(start = 2.dp, bottom = 3.dp), color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
                     }
                 }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
         Segments(ThemeMode.entries.map { it.label }, now.usedMode.ordinal, enabled = !locked, compact = true) { i -> scope.launch { store.setMode(ThemeMode.entries[i]) } }
         if (!locked && now.usedMode == ThemeMode.SYSTEM) Text("Follows your phone, which is ${if (system) "dark" else "light"} right now. Many phones turn light during the day. Pick Dark to keep FitDash dark.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
         if (!short) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Colors", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            // Where the colors come from while none are picked
+            val own = if (now.template == AppTemplate.MATERIAL_YOU && Wallpaper.there) "Wallpaper" else "Original"
             (listOf(null) + PalettePreset.entries).chunked(3).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { p ->
                         val on = p == now.palette
                         val shown = palette(now.copy(palette = p, accent = if (p == null) null else now.accent), system)
-                        Column(Modifier.weight(1f).clip(SmallShape).background(shown.card).border(if (on) 2.dp else 1.dp, if (on) Focus else Line, SmallShape).semantics { selected = on; contentDescription = "${p?.label ?: "Original"} colors" }
+                        Column(Modifier.weight(1f).clip(SmallShape).background(shown.card).border(if (on) 2.dp else 1.dp, if (on) Focus else Line, SmallShape).semantics { selected = on; contentDescription = "${p?.label ?: own} colors" }
                             .clickable(role = Role.RadioButton) { scope.launch { store.setPalette(p) } }.padding(horizontal = 6.dp, vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) { shown.fills.run { listOf(shown.accent, pink, teal, violet, gold, blue) }.distinct().take(5).forEach { Box(Modifier.size(11.dp).background(it, CircleShape)) } }
-                            Text(p?.label ?: "Original", color = shown.ink, fontSize = 12.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+                            Text(p?.label ?: own, color = shown.ink, fontSize = 12.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
                         }
                     }
                 }
@@ -98,10 +103,10 @@ private fun Preview(p: Palette, modifier: Modifier) = Canvas(modifier) {
     drawRect(p.bg)
     fun bar(x: Float, y: Float, w: Float, h: Float, color: Color, round: Float = h / 2) = drawRoundRect(color, Offset(x * u, y * u), Size(w * u, h * u), CornerRadius(round * u))
     val swiss = p.template == AppTemplate.SWISS
-    val round = when (p.template) { AppTemplate.GTA6 -> 5f; AppTemplate.LIQUID_GLASS -> 11f; AppTemplate.SWISS -> 3f; AppTemplate.WARM_PAPER -> 8f }
+    val round = when (p.template) { AppTemplate.GTA6 -> 5f; AppTemplate.LIQUID_GLASS -> 11f; AppTemplate.SWISS -> 3f; AppTemplate.WARM_PAPER -> 8f; AppTemplate.MATERIAL_YOU -> 7f }
     bar(12f, 11f, 40f, if (swiss) 8f else 6f, p.ink, if (swiss) 0f else 3f)
     fun card(y: Float, h: Float, color: Color, share: Float) {
-        if (p.glass) bar(10f, y, 128f, h, p.card, round)
+        if (p.glass || p.you) bar(10f, y, 128f, h, p.card, round)
         else {
             bar(10f, y, 128f, h, p.card, round)
             if (!swiss) drawRoundRect(p.line, Offset(10 * u, y * u), Size(128 * u, h * u), CornerRadius(round * u), Stroke(1.dp.toPx()))
@@ -116,6 +121,12 @@ private fun Preview(p: Palette, modifier: Modifier) = Canvas(modifier) {
     }
     card(25f, 33f, p.accent, 0.74f)
     card(64f, 33f, p.fills.teal, 0.5f)
+    if (p.you) {
+        val y = size.height / u - 19f
+        bar(0f, y, 148f, 19f, p.raised, 0f)
+        bar(9f, y + 5, 22f, 10f, p.pick)
+        repeat(5) { i -> drawCircle(if (i == 0) p.ink else p.muted, 2.4f * u, Offset((20 + i * 27) * u, (y + 10) * u)) }
+    }
     // The floating bar is what this template is about
     if (p.glass) {
         val y = size.height / u - 20f

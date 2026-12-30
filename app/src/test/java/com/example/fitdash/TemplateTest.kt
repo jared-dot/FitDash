@@ -84,6 +84,69 @@ class TemplateTest {
         compose.onNodeWithText("GTA 6").performScrollTo().performClick(); compose.waitUntil(5_000) { Look.now == Night }
     }
 
+    @Test fun `Material You takes the wallpaper's colors until you pick others`() {
+        val store = lookStore(app)
+        runBlocking { store.setTemplate(AppTemplate.LIQUID_GLASS); store.setPalette(null); store.setMode(ThemeMode.LIGHT) }
+        compose.setContent { AppTheme { Column(Modifier.verticalScroll(rememberScrollState())) { AppearancePicker() } } }
+        compose.onNodeWithText("Material You").performScrollTo().performClick(); compose.waitUntil(5_000) { Look.now.you }
+        assertTrue("Android 14 has colors to give", Wallpaper.there); assertEquals(Wallpaper.roles(false)!!.surface, Look.now.bg)
+        compose.onNodeWithContentDescription("Wallpaper colors").performScrollTo().assertExists(); compose.onNodeWithContentDescription("Forest colors").performScrollTo().performClick()
+        compose.waitUntil(5_000) { Look.now.bg == rolesFrom(PalettePreset.FOREST.accent, false).surface }
+        compose.onNodeWithText("Dark").performScrollTo().performClick(); compose.waitUntil(5_000) { Look.now.dark && Look.now.you }
+        compose.onNodeWithContentDescription("Wallpaper colors").performScrollTo().performClick(); compose.waitUntil(5_000) { Look.now.bg == Wallpaper.roles(true)!!.surface }
+        runBlocking { store.setTemplate(AppTemplate.GTA6); store.setMode(ThemeMode.SYSTEM) }
+    }
+
+    @Test fun `a dialog says Cancel and Save in every look, and asks before something is lost`() {
+        var asked by mutableStateOf(0); val done = mutableListOf<String>()
+        compose.setContent { AppTheme {
+            if (asked == 1) Panel("Log Weight", { asked = 0 }, listOf("Cancel" to { asked = 0 }, "Delete" to { done += "deleted" }, "Save" to { done += "saved"; asked = 0 })) { MainButton("Inside") { done += "inside" } }
+            if (asked == 2) ConfirmPanel("Delete it?", "It's gone then.", "Delete", { asked = 0 }) { done += "confirmed" }
+            if (asked == 3) Panel("Read Only", { asked = 0 }) { MainButton("Inside") { } }
+        } }
+        for (t in AppTemplate.entries) {
+            runBlocking { lookStore(app).setTemplate(t) }; compose.waitUntil(5_000) { Look.now.template == t }; done.clear()
+            compose.runOnIdle { asked = 1 }; compose.waitForIdle()
+            compose.onNodeWithText("Inside").performClick(); compose.onNodeWithText("Delete").performClick(); compose.onNodeWithText("Save").performClick()
+            compose.waitUntil(5_000) { asked == 0 }; assertEquals("$t", listOf("inside", "deleted", "saved"), done.toList())
+            compose.runOnIdle { asked = 2 }; compose.waitForIdle(); compose.onNodeWithText("It's gone then.").assertExists(); compose.onNodeWithText("Delete").performClick()
+            compose.waitUntil(5_000) { asked == 0 }; assertEquals("$t", "confirmed", done.last())
+            compose.runOnIdle { asked = 3 }; compose.waitForIdle()
+            // A cross on an iPhone, and the word in the others
+            if (t == AppTemplate.LIQUID_GLASS) compose.onNodeWithContentDescription("Close", useUnmergedTree = true).performClick() else compose.onNodeWithText("Close").performClick()
+            compose.waitUntil(5_000) { asked == 0 }
+        }
+        runBlocking { lookStore(app).setTemplate(AppTemplate.GTA6) }
+    }
+
+    @Test fun `a sheet is pulled down by its title, and a nudge lets it come back`() {
+        var open by mutableStateOf(false)
+        compose.setContent { AppTheme { if (open) Panel("Log Weight", { open = false }, sheet = true) { MainButton("Inside") { } } } }
+        fun pull(steps: Int, each: Float) { compose.onNodeWithText("Log Weight").performTouchInput { down(center); repeat(steps) { moveBy(Offset(0f, each)); advanceEventTime(30) }; advanceEventTime(300); up() }; compose.waitForIdle() }
+        for (t in listOf(AppTemplate.LIQUID_GLASS, AppTemplate.MATERIAL_YOU)) {
+            runBlocking { lookStore(app).setTemplate(t) }; compose.waitUntil(5_000) { Look.now.template == t }
+            compose.runOnIdle { open = true }; compose.waitForIdle()
+            pull(4, 10f); assertTrue("$t, a nudge", open)
+            pull(10, 40f); compose.waitUntil(5_000) { !open }
+            compose.runOnIdle { open = true }; compose.waitForIdle()
+            // A slow phone sees one step, or only where the finger left
+            compose.onNodeWithText("Log Weight").performTouchInput { down(center); moveBy(Offset(0f, 60f)); updatePointerBy(0, Offset(0f, 340f)); advanceEventTime(300); up() }
+            compose.waitUntil(5_000) { !open }
+        }
+        runBlocking { lookStore(app).setTemplate(AppTemplate.GTA6) }
+    }
+
+    @Test fun `a row is deleted by a long swipe, and by the button of a short one`() {
+        var gone = 0
+        runBlocking { lookStore(app).setTemplate(AppTemplate.LIQUID_GLASS) }
+        compose.setContent { AppTheme { Box(Modifier.size(300.dp, 60.dp)) { SwipeAway("set 1", Modifier.testTag("row"), { gone++ }) { Box(Modifier.size(300.dp, 60.dp)) } } } }
+        fun swipe(share: Float) = compose.onNodeWithTag("row").performTouchInput { down(Offset(width * 0.95f, height / 2f)); repeat(10) { moveBy(Offset(-width * share / 10, 0f)); advanceEventTime(40) }; advanceEventTime(400); up() }
+        swipe(0.12f); compose.waitForIdle(); assertEquals("a nudge does nothing", 0, gone); compose.onNodeWithContentDescription("Delete set 1", useUnmergedTree = true).assertDoesNotExist()
+        swipe(0.35f); compose.waitForIdle(); assertEquals(0, gone); compose.onNodeWithContentDescription("Delete set 1", useUnmergedTree = true).performClick(); assertEquals("the button", 1, gone)
+        swipe(0.7f); compose.waitUntil(5_000) { gone == 2 }
+        runBlocking { lookStore(app).setTemplate(AppTemplate.GTA6) }
+    }
+
     @Test fun `the lens follows a finger to the nearest tab, and a tap works as before`() {
         val opened = mutableListOf<Pair<Tab, Boolean>>()
         runBlocking { lookStore(app).setTemplate(AppTemplate.LIQUID_GLASS) }

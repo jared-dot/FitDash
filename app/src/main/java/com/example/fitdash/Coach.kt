@@ -343,7 +343,7 @@ next: 2 to 4 lines on what to eat next, from foods I already log where possible.
 
     /** Returns the status label and the insight. Asks the same AI as everything else. Throws IOException with a message that can be shown. */
     suspend fun analyze(c: Context, mode: Mode, summary: String): Pair<String, String> =
-        firstThatWorks(AiSetup.coachChain(c), "Copy prompt still works.") { ai ->
+        firstThatWorks(AiSetup.coachChain(c), "Copy Prompt still works.") { ai ->
             val answer = try { AiClient.ask(ai, prompt(mode, summary)) } catch (e: AiProblem) { if (e.kind != AiTrouble.TOO_LONG) throw e; AiClient.ask(ai, prompt(mode, shorter(summary, mode))) }
             parse(answer, if (mode == Mode.Week || mode == Mode.Food) callFrom(summary) else null, mode)
         }.second

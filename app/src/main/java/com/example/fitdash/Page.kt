@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -107,11 +108,11 @@ fun Modifier.chrome(shape: RoundedCornerShape): Modifier = composed {
 fun floats(): Boolean = LocalUnder.current != null
 
 /** A row in the top bar with a surface of its own, such as the date. */
-fun Modifier.barRow(): Modifier = if (Look.now.glass) chrome(Pill) else card()
+fun Modifier.barRow(): Modifier = Look.now.let { if (it.glass) chrome(Pill) else if (it.you) clip(Pill).background(it.card) else card() }
 
 val Pill = RoundedCornerShape(50)
 /** The shape of buttons. */
-val ButtonShape get() = if (Look.now.glass) Pill else SmallShape
+val ButtonShape get() = if (Look.now.glass || Look.now.you) Pill else SmallShape
 
 /** Behind everything. */
 fun Modifier.backdrop(): Modifier = background(Look.now.bg)
@@ -120,19 +121,22 @@ fun Modifier.backdrop(): Modifier = background(Look.now.bg)
 fun Modifier.card(active: Boolean = false): Modifier = Look.now.let { p ->
     when (p.template) {
         AppTemplate.GTA6 -> clip(CardShape).background(p.card).border(if (active) 2.dp else 1.dp, if (active) p.ink else p.line, CardShape)
-        AppTemplate.LIQUID_GLASS -> composed { clip(CardShape).background(if (LocalInPanel.current) p.ink.copy(alpha = 0.06f) else p.card) }
+        // Only the ground has the smooth corners. Cutting everything on it to them would cost more, and nothing on a card reaches that far.
+        AppTemplate.LIQUID_GLASS -> composed { background(if (LocalInPanel.current) p.ink.copy(alpha = 0.06f) else p.card, SmoothCorners(cardRadius)).clip(CardShape) }
+        AppTemplate.MATERIAL_YOU -> composed { clip(CardShape).background(if (LocalInPanel.current) p.field else if (active) p.raised else p.card) }
         AppTemplate.SWISS -> clip(CardShape).background(p.card).then(if (active) Modifier.border(2.dp, p.ink, CardShape) else Modifier)
         AppTemplate.WARM_PAPER -> clip(CardShape).background(p.card).border(if (active) 1.5.dp else 1.dp, if (active) p.accent else p.line, CardShape)
     }
 }
 
 /** For dialogs. In Liquid Glass they're thick, frosted panes over the app itself. */
-fun Modifier.panel(): Modifier = Look.now.let { p ->
-    if (!p.glass) clip(CardShape).background(p.raised).border(1.dp, p.line, CardShape)
+fun Modifier.panel(shape: RoundedCornerShape = CardShape): Modifier = Look.now.let { p ->
+    if (p.you) clip(shape).background(p.raised)
+    else if (!p.glass) clip(shape).background(p.raised).border(1.dp, p.line, shape)
     else composed {
         val whole = LocalWhole.current
-        if (whole == null) clip(CardShape).background(p.raised)
-        else glass(whole, CardShape, p.frost(if (p.dark) 0.66f else 0.74f), blur = 22.dp, bend = 48.dp, edge = 24.dp)
+        if (whole == null) clip(shape).background(p.raised)
+        else glass(whole, shape, p.frost(if (p.dark) 0.66f else 0.74f), blur = 22.dp, bend = 48.dp, edge = 24.dp)
     }
 }
 
@@ -208,7 +212,12 @@ val pagePad: PagePad @Composable get() = LocalPagePad.current
 
 /** Scrolls, and starts and ends clear of the bars. */
 @Composable
-fun Modifier.pageScroll(state: ScrollState = rememberScrollState()): Modifier = pagePad.let { verticalScroll(state).padding(top = it.top, bottom = it.bottom) }
+fun Modifier.pageScroll(state: ScrollState = rememberScrollState()): Modifier {
+    val scrolled = LocalScrolled.current
+    // Also when it got there by itself, because the page became shorter or a new one opened
+    LaunchedEffect(state, scrolled) { snapshotFlow { state.value == 0 }.collect { if (it) scrolled.top() } }
+    return pagePad.let { verticalScroll(state).padding(top = it.top, bottom = it.bottom) }
+}
 
 /**
  * A whole screen. `bar` stays at the top. The dashboard has none, so there only the phone's own status bar is kept clear. The main screens set `main` and get
@@ -226,12 +235,19 @@ fun Page(bar: (@Composable ColumnScope.() -> Unit)?, tab: Tab? = null, main: Boo
     val dock = main && !p.signature && !typing
     val pill = rest && !typing && RestTimer.showing
     val go = LocalGoTo.current
+    // What's at the top follows how far the page is scrolled
+    val scrolled = remember { Scrolled() }
     if (!p.glass) {
         val sides = WindowInsets.systemBars.let { if (!dock) it else it.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) }
-        Column(Modifier.fillMaxSize().backdrop().windowInsetsPadding(sides).then(if (keyboard) Modifier.imePadding() else Modifier)) {
-            CompositionLocalProvider(LocalDocked provides dock) { Column(Modifier.weight(1f).padding(horizontal = side)) { bar?.invoke(this); content() } }
+        Column(Modifier.fillMaxSize().backdrop().then(if (p.you) Modifier.background(barGround(scrolled)) else Modifier).windowInsetsPadding(sides).then(if (keyboard) Modifier.imePadding() else Modifier)) {
+            CompositionLocalProvider(LocalDocked provides dock, LocalScrolled provides scrolled) {
+                if (p.you) {
+                    if (bar != null) Column(Modifier.padding(horizontal = side)) { bar() }
+                    Column(Modifier.weight(1f).backdrop().nestedScroll(scrolled.follow).padding(horizontal = side), content = content)
+                } else Column(Modifier.weight(1f).padding(horizontal = side)) { bar?.invoke(this); content() }
+            }
             if (pill) RestPill(Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)) { go(Tab.WORKOUTS, tab == Tab.WORKOUTS) }
-            if (dock) FlatDock(tab)
+            if (dock) { if (p.you) MaterialDock(tab) else FlatDock(tab) }
         }
         return
     }
@@ -254,15 +270,16 @@ fun Page(bar: (@Composable ColumnScope.() -> Unit)?, tab: Tab? = null, main: Boo
                     val solid = 1f - 14.dp.toPx() / size.height
                     drawRect(Brush.verticalGradient(0f to p.bg, solid to p.bg.copy(alpha = 0.97f), 1f to p.bg.copy(alpha = 0f)))
                 })
-                CompositionLocalProvider(LocalUnder provides page, LocalDocked provides dock) {
+                CompositionLocalProvider(LocalUnder provides page, LocalDocked provides dock, LocalScrolled provides scrolled) {
                     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = side, end = side, bottom = 10.dp)) { bar() }
                 }
             }
         }.map { it.measure(loose) }
-        val pad = PagePad((top.maxOfOrNull { it.height } ?: 0).toDp() + if (bar == null) (-6).dp else 0.dp, under)
+        // A large title that has given up its room still counts, or the page would move by twice as much as the finger
+        val pad = PagePad(((top.maxOfOrNull { it.height } ?: 0) + scrolled.gone).toDp() + if (bar == null) (-6).dp else 0.dp, under)
         val body = subcompose("page") {
-            CompositionLocalProvider(LocalPagePad provides pad) {
-                Box(Modifier.fillMaxSize().hazeSource(page).backdrop()) {
+            CompositionLocalProvider(LocalPagePad provides pad, LocalScrolled provides scrolled) {
+                Box(Modifier.fillMaxSize().hazeSource(page).backdrop().nestedScroll(scrolled.follow)) {
                     Column(Modifier.fillMaxSize().then(if (!dock) Modifier.navigationBarsPadding() else Modifier).then(if (keyboard) Modifier.imePadding() else Modifier).padding(horizontal = side), content = content)
                 }
             }

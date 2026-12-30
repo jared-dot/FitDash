@@ -126,7 +126,7 @@ fun LabelScannerScreen(back: () -> Unit, byHand: () -> Unit, done: (NutritionLab
             Text(problem ?: if (label.more.isNotEmpty()) "Also read: " + label.more.keys.joinToString { it.label.lowercase() } else if (label.anything) "Hold still. What can't be read you can fill in next." else "Fill the frame with the table, flat and well lit", color = if (problem != null) Orange else Muted, fontSize = 13.sp)
             MainButton("Use These Values", Modifier.fillMaxWidth(), enabled = label.anything) { finish(label) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuietButton("Choose a Photo", Modifier.weight(1f)) { problem = null; gallery.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+                QuietButton("Choose a Photo", Modifier.weight(1f)) { problem = null; gallery.go(context, PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
                 QuietButton("Type It In", Modifier.weight(1f), onClick = byHand)
             }
         }

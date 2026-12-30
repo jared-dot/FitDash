@@ -365,9 +365,10 @@ private fun ExerciseCard(s: Session, won: Set<Long>, role: Boolean, hint: StepUp
         if (hint != null) Box(Modifier.padding(start = 18.dp, end = 14.dp, bottom = 4.dp)) { StepUpLine(hint) }
         val planned = s.sets.any { !it.done }
         Column(Modifier.padding(start = 12.dp, end = 14.dp)) {
+            val numbers = setNumbers(s.sets)
             s.sets.forEachIndexed { i, set ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { SetLine(set, set.id in won, i + 1) }
+                    Box(Modifier.weight(1f)) { SetLine(set, set.id in won, numbers[i]) }
                     if (planned) Box(Modifier.width(30.dp), contentAlignment = Alignment.CenterEnd) { if (set.done) Icon24(Ico.Check, "Done", Green, 20.dp) }
                 }
             }

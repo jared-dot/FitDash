@@ -91,7 +91,7 @@ fun RecipesScreen(w: World, aiReady: Boolean, back: () -> Unit) {
                     else if (shown.isEmpty()) item { Caption("No recipe fits.") }
                     items(shown, key = { it.saved.id }) { r ->
                         val time = (r.saved.prep ?: 0) + (r.saved.cook ?: 0)
-                        DishRow(r.saved.name, r.perServing.short() + " a serving", listOfNotNull("${fmt(r.saved.servings)} ${if (r.saved.servings == 1.0) "serving" else "servings"}", if (time > 0) duration(time) else null, r.saved.labels.joinToString().ifEmpty { null }).joinToString(" • "), { logging = r.food }) { editing = ReadRecipe(r, "") }
+                        DishRow(r.saved.name, r.perServing.short() + " a serving", listOfNotNull("${fmt(r.saved.servings)} ${if (r.saved.servings == 1.0) "serving" else "servings"}", if (time > 0) duration(time) else null, r.saved.labels.joinToString().ifEmpty { null }).joinToString(", "), { logging = r.food }) { editing = ReadRecipe(r, "") }
                     }
                 }
                 Dishes.MEALS -> {

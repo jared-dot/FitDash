@@ -73,7 +73,7 @@ class WidgetWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         // Meal photos only last for the day, even if the app isn't opened on the next one
         runCatching { DraftPhotos.tidy(c) }
         // If this doesn't work, the widgets keep the last numbers that were read
-        attempt { if (prefs(c).getBoolean("live", false) && Health.inBackground(c)) { Health.sync(c, "Background"); Health.syncBody(c) } }
+        attempt { if (prefs(c).getBoolean("live", false) && !BackgroundSync.on(c) && Health.inBackground(c)) { Health.sync(c, "Background"); Health.syncBody(c) } }
         // Writing is allowed in the background, so a workout nobody finished by hand still gets there
         HealthSync.push(c)
         attempt { Widgets.draw(c) }

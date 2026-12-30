@@ -1,12 +1,16 @@
 package com.example.fitdash
 
 import android.content.Context
+import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.*
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
-import kotlinx.coroutines.flow.Flow
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
+import java.io.File
 import java.time.LocalDate
+import kotlinx.coroutines.flow.Flow
 
 /**
  * One set. `position` orders exercises within a day, `superset` links exercises that share a number (0 is none),
@@ -105,6 +109,12 @@ interface SetDao {
     suspend fun arrange(date: String, exercise: String, position: Int, superset: Int)
     @Update suspend fun updateSets(sets: List<SetEntry>)
     @Query("SELECT * FROM SetEntry WHERE date = :date ORDER BY position, id") suspend fun day(date: String): List<SetEntry>
+    /** Moves sets within their exercise. Read again first, so a set that was ticked or edited a moment ago keeps that. */
+    @Transaction
+    suspend fun arrangeSets(date: String, order: List<Long>) {
+        val here = day(date).associateBy { it.id }
+        updateSets(rearranged(order.mapNotNull { here[it] }.takeIf { it.size == order.size } ?: return))
+    }
     /** A day's whole order in one go, so it's saved completely or not at all. */
     @Transaction
     suspend fun arrangeDay(date: String, order: List<Slot>) { order.forEachIndexed { i, slot -> arrange(date, slot.key, i + 1, slot.superset) } }
@@ -336,18 +346,41 @@ private val addMuscles = object : Migration(13, 14) {
 /** This version's own format. Anything above it is from a later one. */
 private const val READS_UP_TO = 14
 
-private const val FILE = "workouts.db"
+const val DB_FILE = "workouts.db"
+/** Without this, Android deletes a damaged file as soon as someone looks at it. */
+val leaveIt = DatabaseErrorHandler { }
 /** Whether the data was saved by a later FitDash in a format this one doesn't know. It's left alone then. */
-fun madeByNewer(context: Context): Boolean = context.getDatabasePath(FILE).let { f ->
-    f.exists() && runCatching { SQLiteDatabase.openDatabase(f.path, null, SQLiteDatabase.OPEN_READONLY).use { it.version } }.getOrDefault(0) > READS_UP_TO }
+fun madeByNewer(context: Context): Boolean = context.getDatabasePath(DB_FILE).let { f ->
+    f.exists() && runCatching { SQLiteDatabase.openDatabase(f.path, null, SQLiteDatabase.OPEN_READONLY, leaveIt).use { it.version } }.getOrDefault(0) > READS_UP_TO }
 
 @Volatile private var instance: Db? = null
 private val opening = Any()
 /** One for the whole app. Widgets and workers ask from threads of their own, and two at once would get in each other's way. */
-fun database(context: Context): Db = instance ?: synchronized(opening) { instance ?: openDatabase(context, FILE).also { Meals.load(context); instance = it } }
+fun database(context: Context): Db = instance ?: synchronized(opening) { instance ?: openDatabase(context, DB_FILE).also { Meals.load(context); instance = it } }
+/** Where a data file that was damaged is kept. */
+fun damagedCopy(c: Context): File = c.getDatabasePath("damaged-$DB_FILE")
+/** Android clears away a data file it can't read any more and starts with an empty one. This keeps a copy of it first, because much of it can often still be saved. */
+private class KeepDamaged(private val c: Context) : SupportSQLiteOpenHelper.Factory {
+    override fun create(configuration: SupportSQLiteOpenHelper.Configuration): SupportSQLiteOpenHelper {
+        val room = configuration.callback
+        return FrameworkSQLiteOpenHelperFactory().create(SupportSQLiteOpenHelper.Configuration.builder(configuration.context).name(configuration.name).noBackupDirectory(configuration.useNoBackupDirectory)
+            .allowDataLossOnRecovery(configuration.allowDataLossOnRecovery).callback(object : SupportSQLiteOpenHelper.Callback(room.version) {
+                override fun onConfigure(db: SupportSQLiteDatabase) = room.onConfigure(db)
+                override fun onCreate(db: SupportSQLiteDatabase) = room.onCreate(db)
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = room.onUpgrade(db, oldVersion, newVersion)
+                override fun onDowngrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = room.onDowngrade(db, oldVersion, newVersion)
+                override fun onOpen(db: SupportSQLiteDatabase) = room.onOpen(db)
+                override fun onCorruption(db: SupportSQLiteDatabase) {
+                    runCatching { configuration.name?.let { c.getDatabasePath(it) }?.takeIf { it.length() > 0 }?.copyTo(File(c.getDatabasePath(DB_FILE).parentFile, "damaged-${configuration.name}"), overwrite = true) }
+                    Crashes.note(c, "The data file was damaged. A copy was kept.", IllegalStateException("Android found ${configuration.name} damaged"))
+                    room.onCorruption(db)
+                }
+            }).build())
+    }
+}
 /** Any version from 1 on is brought up to date without losing anything. */
 fun openDatabase(context: Context, name: String): Db = Room.databaseBuilder(context, Db::class.java, name)
-    .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste, addPhotoIfMissing, addBonesLeftOut, addBonesAfterDexa, addServings, addTracking, addMuscles).build()
+    .addMigrations(addExercisesAndRoutines, splitRoutinesIntoDays, addProfileScansAndMappings, addRoles, addFood, addFoodAfterDexa, addWaste, addPhotoIfMissing, addBonesLeftOut, addBonesAfterDexa, addServings, addTracking, addMuscles).openHelperFactory(KeepDamaged(context.applicationContext)).build()
 
 fun parseCsv(text: String, by: Char = ','): List<List<String>> {
     val rows = mutableListOf<List<String>>()

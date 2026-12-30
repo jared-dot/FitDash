@@ -41,6 +41,13 @@ object SyncLog {
         if (a.why == "Timer" && old.firstOrNull()?.let { it.why == a.why && it.shown == a.shown && it.error == a.error } == true) old.drop(1) else old }).take(KEEP).joinToString("\n") { packAttempt(it) })
         .apply { if (a.worked) putLong("worked_at", a.at) }.apply()
     fun workedAt(c: Context): Long? = store(c).getLong("worked_at", 0).takeIf { it > 0 }
+    /** The place in Health Connect's list of changes up to which everything was read. */
+    fun place(c: Context): String? = store(c).getString("place", null)
+    fun keepPlace(c: Context, token: String) = store(c).edit().putString("place", token).apply()
+    /** Health Connect was asked and answered. With a `place`, there was nothing new, and the next question starts from there. */
+    fun asked(c: Context, place: String?) = store(c).edit().putLong("asked_at", System.currentTimeMillis()).apply { if (place != null) putString("place", place) }.apply()
+    /** The last time FitDash looked, whether or not something was there. */
+    fun lookedAt(c: Context): Long? = maxOf(store(c).getLong("asked_at", 0), store(c).getLong("worked_at", 0)).takeIf { it > 0 }
 }
 
 private val moment = DateTimeFormatter.ofPattern("MMM d, h:mm:ss a")

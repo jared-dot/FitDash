@@ -182,8 +182,8 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, wa
                 Menu(menu, { menu = false }) {
                     MenuItem(QUICK) { menu = false; quick = mealAt(LocalTime.now().hour) to null }
                     MenuItem("Copy Yesterday") { menu = false; scope.launch { copyFrom(dao.entriesSince(before).filter { it.date == before }, null, "The day before") } }
-                    MenuItem("Scan Meal (AI)") { menu = false; page = FoodPage.Scan }
                     MenuItem("Paste AI Log") { menu = false; page = FoodPage.Paste }
+                    if (date == today) MenuItem("What Fits Today") { menu = false; w.go(Place.FITS) }
                     if (here.isNotEmpty()) MenuItem("Pending Queue (${here.size})") { menu = false; page = FoodPage.Queue }
                     waiting.filter { it.date != iso }.groupBy { it.date }.toList().take(4).forEach { (day, l) -> MenuItem("Waiting on ${dayTitle(LocalDate.parse(day))} (${l.size})") { menu = false; epoch = LocalDate.parse(day).toEpochDay() } }
                 }
@@ -195,9 +195,7 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, wa
             val reported = healthOn(health, date, today)
             val local = if (entries.isEmpty()) null else entries.map { it.macros }.total().let { DayFood(iso, it.kcal, it.protein, it.carbs, it.fat, entries.size) }
             val sum = nutritionOn(local, reported)
-            TotalsCard(sum, reported, t, live, here.count { it.food == null }) {
-                DiaryNutrients(entries, { w.open(Section.NUTRITION) }, if (date == today && t.kcal - sum.macros.kcal >= 100) ({ w.go(Place.FITS) }) else null)
-            }
+            TotalsCard(sum, reported, t, live, here.count { it.food == null }) { NutritionView.week = false; NutritionView.tab = it; w.open(Section.NUTRITION) }
             DrinksStrip(date, w)
             if (here.isNotEmpty()) QueueCard(here) { page = FoodPage.Queue }
             Meals.and(entries.map { it.meal } + here.map { it.meal }).forEach { m ->
@@ -210,10 +208,6 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, wa
             }
             if (entries.isNotEmpty()) QuietButton(if (iso in finished) "Day Complete" else "Complete This Day", Modifier.fillMaxWidth(), if (iso in finished) Green else Ink, icon = Ico.Check) {
                 keep { if (iso in finished) track.clearDaily(iso, DIARY_DONE) else track.saveDaily(listOf(DailyMetric(iso, DIARY_DONE, 1.0, at = System.currentTimeMillis()))) }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                QuietButton("Scan Meal (AI)", Modifier.weight(1f), icon = Ico.Camera) { page = FoodPage.Scan }
-                QuietButton("Paste AI Log", Modifier.weight(1f), icon = Ico.Copy) { page = FoodPage.Paste }
             }
         }
     }
@@ -246,30 +240,34 @@ fun NutritionScreen(health: Day, t: Targets, live: Boolean, aiReady: Boolean, wa
     }
 }
 
+/** The day at a glance: calories and the three macros, and nothing else. Either half opens its own part of Nutrition. */
 @Composable
-private fun TotalsCard(day: DayNutrition, reported: Macros?, t: Targets, live: Boolean, pending: Int, more: @Composable ColumnScope.() -> Unit) {
+private fun TotalsCard(day: DayNutrition, reported: Macros?, t: Targets, live: Boolean, pending: Int, open: (NutritionTab) -> Unit) {
     val m = day.macros
     val energy = GoalProgress(m.kcal, t.kcal)
     val other = if (live) "Health Connect" else "Sample data"
-    Column(Modifier.fillMaxWidth().card().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Calories", Modifier.weight(1f), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            // Only worth saying when they aren't from the diary
-            if (!day.fromFitDash && m.kcal > 0) Badge(other, Blue)
+    Column(Modifier.fillMaxWidth().card()) {
+        Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Open Calories", role = Role.Button) { open(NutritionTab.CALORIES) }.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Calories", Modifier.weight(1f), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                // Only worth saying when they aren't from the diary
+                if (!day.fromFitDash && m.kcal > 0) Badge(other, Blue)
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Sum("%,d".format(t.kcal), "Goal", Ink); Text("−", color = Muted, fontSize = 18.sp)
+                Sum(kcalText(m.kcal), "Food", Ink); Text("=", color = Muted, fontSize = 18.sp)
+                if (energy.isOver) Sum("%,d".format(energy.over), "over", Gold, Gold) else Sum("%,d".format(energy.left), "Left", Green)
+            }
+            GoalBar(energy, Gold)
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Sum("%,d".format(t.kcal), "Goal", Ink); Text("−", color = Muted, fontSize = 18.sp)
-            Sum(kcalText(m.kcal), "Food", Ink); Text("=", color = Muted, fontSize = 18.sp)
-            if (energy.isOver) Sum("%,d".format(energy.over), "over", Gold, Gold) else Sum("%,d".format(energy.left), "Left", Green)
+        Box(Modifier.padding(horizontal = 16.dp)) { Rule() }
+        Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Open Macros", role = Role.Button) { open(NutritionTab.MACROS) }.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            MacroSection(m.protein, m.carbs, m.fat, t, wide = false)
+            if (pending > 0) Text(if (pending == 1) "1 pending meal isn't counted yet." else "$pending pending meals aren't counted yet.", color = Gold, fontSize = 13.sp)
+            val also = reported?.kcal?.roundToInt() ?: 0
+            if (day.fromFitDash && also > 0) Text("$other also has ${"%,d".format(also)} kcal, which aren't counted.", color = Muted, fontSize = 13.sp)
+            else if (!day.fromFitDash && also > 0) Text("From ${if (live) other else "the sample data"}. Once you add a food here, this day counts only what's in FitDash.", color = Muted, fontSize = 13.sp)
         }
-        GoalBar(energy, Gold)
-        Rule()
-        MacroSection(m.protein, m.carbs, m.fat, t, wide = false)
-        if (pending > 0) Text(if (pending == 1) "1 pending meal isn't counted yet." else "$pending pending meals aren't counted yet.", color = Gold, fontSize = 13.sp)
-        val also = reported?.kcal?.roundToInt() ?: 0
-        if (day.fromFitDash && also > 0) Text("$other also has ${"%,d".format(also)} kcal, which aren't counted.", color = Muted, fontSize = 13.sp)
-        else if (!day.fromFitDash && also > 0) Text("From ${if (live) other else "the sample data"}. Once you add a food here, this day counts only what's in FitDash.", color = Muted, fontSize = 13.sp)
-        more()
     }
 }
 

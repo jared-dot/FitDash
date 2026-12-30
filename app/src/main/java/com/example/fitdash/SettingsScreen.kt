@@ -38,20 +38,20 @@ enum class SettingsPage(val title: String) {
     PROFILE("Profile"), GOALS("Calories & Macros"), WEIGHT("Target Weight"), BODY("Body Profile & DEXA"), STRENGTH("Strength Level"),
     ACTIVITY("Daily & Weekly Goals"), ACTIVE_DAY("Active Day"), SLEEP("Sleep & Bedtime"), WORKOUT("Workout Defaults"), PORTIONS("Portion References"),
     AI("AI Provider"), NO_KEY("Without an API Key"), FOODS("Food Databases"),
-    APPS("Apps & Devices"), HEALTH("Health Connect"), GOOGLE("Google Health"), RENPHO("Renpho Health"), SHORTCUTS("App Shortcuts"), WIDGETS("Home Screen Widgets"), BACKUP("Backup & Sync"),
+    APPS("Apps & Devices"), HEALTH("Health Connect"), GOOGLE("Google Health"), RENPHO("Renpho Health"), RINGCONN("RingConn"), SHORTCUTS("App Shortcuts"), WIDGETS("Home Screen Widgets"), BACKUP("Backup & Sync"),
     MEALS("Meals"), NUTRIENTS("Nutrient Goals"), DIET("Allergies & Diet"), REMINDERS("Reminders"), DASHBOARD("Dashboard Cards"), AUTOMATION("Quick Logging & Automation"), UNITS("Units"),
-    ALARM("Alarms & Sound"), TAGS("Main Lift or Done Tired"), MUSCLES("Exercise Muscles"), DELETED("Deleted Exercises");
+    ALARM("Alarms"), TAGS("Main Lift or Done Tired"), MUSCLES("Exercise Muscles"), DELETED("Deleted Exercises"), CRASHES("Crash Log");
 
     /** The page this one is on, which is where back leads. */
     val parent: SettingsPage get() = when (this) {
         GOALS, WEIGHT, BODY, STRENGTH, ACTIVITY, ACTIVE_DAY -> HUB_GOALS
         WORKOUT, TAGS, MUSCLES, DELETED -> HUB_WORKOUTS
         MEALS, NUTRIENTS, DIET, PORTIONS, FOODS -> HUB_FOOD
-        ALARM -> SLEEP
         DASHBOARD, WIDGETS, UNITS -> HUB_LOOK
         REMINDERS, AUTOMATION -> HUB_NOTES
         AI, NO_KEY -> HUB_AI
-        HEALTH, GOOGLE, RENPHO, SHORTCUTS -> APPS
+        HEALTH, GOOGLE, RENPHO, RINGCONN, SHORTCUTS -> APPS
+        CRASHES -> HUB_APP
         else -> MAIN
     }
 }
@@ -69,25 +69,29 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
     var granted by remember { mutableStateOf<Set<String>?>(null) }
     LaunchedEffect(resumes) { granted = runCatching { Health.granted(context) }.getOrDefault(emptySet()) }
     val connect = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted = it; changed() }
-    fun up() { if (page == start) back() else page = page.parent }
+    // The way here, because a page can be reached from more than one other
+    var trail by rememberSaveable { mutableStateOf(arrayListOf<SettingsPage>()) }
+    fun open(p: SettingsPage) { trail = ArrayList(trail + page); page = p }
+    fun up() { if (trail.isNotEmpty()) { page = trail.last(); trail = ArrayList(trail.dropLast(1)) } else if (page == start) back() else page = page.parent }
+    var newAlarm by remember { mutableStateOf(false) }
     if (page != SettingsPage.MAIN) BackHandler { up() }
     var query by rememberSaveable { mutableStateOf("") }
     val secretsChanged = { secretEdits++; changed() }
 
-    if (page == SettingsPage.MAIN) Page({ TopBar("Settings", back, "Back to dashboard"); Entry(query, { query = it }, null, Modifier.fillMaxWidth().padding(bottom = 10.dp), placeholder = "Search settings") }, main = true) {
+    if (page == SettingsPage.MAIN) Page({ TopBar("Settings", back, "Back to dashboard", large = true); SearchBar(query, "Search settings", Modifier.padding(bottom = 10.dp)) { query = it } }, main = true) {
         Column(Modifier.weight(1f).pageScroll(scroll).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val found = findSettings(query)
-            if (query.isNotBlank()) { if (found.isEmpty()) Text("No setting found for \"${query.trim()}\".", color = Muted, fontSize = 15.sp) else Rows(*found.map { p -> @Composable { SettingRow(p.title, detail = if (p.parent == SettingsPage.MAIN) null else p.parent.title) { page = p } } }.toTypedArray()) }
-            else MainSettings(t, resumes, restored + secretEdits, granted) { page = it }
+            if (query.isNotBlank()) { if (found.isEmpty()) Text("No setting found for \"${query.trim()}\".", color = Muted, fontSize = 15.sp) else Rows(*found.map { p -> @Composable { SettingRow(p.title, detail = if (p.parent == SettingsPage.MAIN) null else p.parent.title) { open(p) } } }.toTypedArray()) }
+            else MainSettings(t, resumes, restored + secretEdits, granted) { open(it) }
         }
     } else key(page) {
-        Page({ TopBar(page.title, { up() }) }) {
+        Page({ TopBar(page.title, { up() }, actions = if (page == SettingsPage.ALARM) ({ IconBtn(Ico.Plus, "Add an alarm") { newAlarm = true } }) else null) }) {
             Column(Modifier.weight(1f).pageScroll().padding(top = 4.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (page) {
                     SettingsPage.MAIN -> {}
                     SettingsPage.HUB_GOALS, SettingsPage.HUB_WORKOUTS, SettingsPage.HUB_FOOD, SettingsPage.HUB_LOOK, SettingsPage.HUB_NOTES, SettingsPage.HUB_AI, SettingsPage.HUB_APP, SettingsPage.ABOUT ->
-                        HubPage(page, dao, sets, me, t, resumes, restored + secretEdits, granted, { connect.launch(it) }, { page = it }, changed, openSetup)
-                    SettingsPage.ALARM -> AlarmSettings(resumes, changed)
+                        HubPage(page, dao, sets, me, t, resumes, restored + secretEdits, granted, { connect.go(context, it) }, { open(it) }, changed, openSetup)
+                    SettingsPage.ALARM -> AlarmSettings(resumes, newAlarm, { newAlarm = it }, changed)
                     SettingsPage.TAGS -> Group { TagSettings(dao, sets) }
                     SettingsPage.MUSCLES -> Group { MuscleSettings(dao, sets) }
                     SettingsPage.DELETED -> DeletedExercises(dao)
@@ -116,7 +120,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                         TwoSettings("sleep", "Sleep goal (hours)", "8", changed, null, "", "")
                     }
                     SettingsPage.ACTIVE_DAY -> Group { ActiveDaySettings(t, changed) }
-                    SettingsPage.SLEEP -> { Group { BedtimeSettings(t, changed) }; WakeCard(t, resumes, changed) { page = SettingsPage.ALARM } }
+                    SettingsPage.SLEEP -> { Group { BedtimeSettings(t, changed) }; AlarmsRow { open(SettingsPage.ALARM) } }
                     SettingsPage.WORKOUT -> { Group {
                         TwoSettings("inc", "Weight step (lbs)", "5", changed, "rest", "Rest timer (sec)", "90")
                         EffortSettings()
@@ -125,6 +129,10 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                     }
                     GroupTitle("When a Rest Ends")
                     Group { RestAlerts(); NotificationNote() }
+                    GroupTitle("In Your Notifications")
+                    Group { var big by remember { mutableStateOf(RestNotes.big(context)) }
+                        ToggleRow("Large Countdown", if (android.os.Build.VERSION.SDK_INT >= 36) "Big numbers you can read at a glance. Turn it off to have the time in the status bar instead: Android allows one or the other." else "Big numbers you can read at a glance. Turn it off for Android's usual layout.", big) {
+                            big = it; prefs(context).edit().putBoolean(RestNotes.BIG, it).apply(); if (RestTimer.running || RestTimer.paused) RestService.sync(context) } }
                     GroupTitle("Screen")
                     Group { var awake by remember { mutableStateOf(prefs(context).getBoolean(AWAKE, false)) }
                         ToggleRow("Keep Screen On", "While you rest and between the sets of a workout", awake) { awake = it; prefs(context).edit().putBoolean(AWAKE, it).apply() } }
@@ -141,18 +149,20 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                                 "When an exercise isn't recognized, its name is sent once with your other exercise names.\n\nYour name, your photos, your keys, medication, blood pressure and glucose never go along. Keys are encrypted and stay on this phone.")
                         }
                     }
-                    SettingsPage.NO_KEY -> { NoKeyCard("1. Copy", "Coach: open AI Coach on the dashboard and tap Copy prompt.\nMeals: in the Food Diary, tap Paste AI Log, then Copy Prompt."); NoKeyCard("2. Ask", "Paste it into any AI app, such as Gemini or ChatGPT. For a meal, add the photo."); NoKeyCard("3. Paste", "Copy the whole answer and paste it into Paste AI Log. FitDash reads the numbers out of it, and you check them before anything is saved.") }
+                    SettingsPage.NO_KEY -> { NoKeyCard("1. Copy", "Coach: open AI Coach on the dashboard and tap Copy Prompt.\nMeals: in the Food Diary, tap Paste AI Log, then Copy Prompt."); NoKeyCard("2. Ask", "Paste it into any AI app, such as Gemini or ChatGPT. For a meal, add the photo."); NoKeyCard("3. Paste", "Copy the whole answer and paste it into Paste AI Log. FitDash reads the numbers out of it, and you check them before anything is saved.") }
                     SettingsPage.FOODS -> { Group { FoodSourceSettings(remember(secretEdits) { AiSetup.first(context) != null }, secretsChanged) }; FoodSharingCard() }
-                    SettingsPage.APPS -> { AppsAndDevices(granted, resumes, changed) { page = it }; AppLinks(granted, changed) { page = it } }
+                    SettingsPage.APPS -> { AppsAndDevices(granted, resumes, changed) { open(it) }; AppLinks(granted, changed) { open(it) } }
                     SettingsPage.GOOGLE -> GoogleHealthPage(resumes, changed)
-                    SettingsPage.RENPHO -> RenphoPage(granted, resumes) { connect.launch(it) }
-                    SettingsPage.HEALTH -> Group { Connections(granted, { connect.launch(it) }, changed, back) }
+                    SettingsPage.CRASHES -> CrashLogPage()
+                    SettingsPage.RINGCONN -> RingConnPage(granted, resumes, changed) { connect.go(context, it) }
+                    SettingsPage.RENPHO -> RenphoPage(granted, resumes) { connect.go(context, it) }
+                    SettingsPage.HEALTH -> Group { Connections(granted, resumes, { connect.go(context, it) }, changed, back) }
                     SettingsPage.SHORTCUTS -> AppLaunchers()
                     SettingsPage.WIDGETS -> Group { WidgetSettings(resumes) }
                     SettingsPage.MEALS -> Group { MealSettings() }
                     SettingsPage.NUTRIENTS -> NutrientSettings()
                     SettingsPage.DIET -> DietSettings()
-                    SettingsPage.REMINDERS -> ReminderSettings { page = it }
+                    SettingsPage.REMINDERS -> ReminderSettings { open(it) }
                     SettingsPage.DASHBOARD -> DashboardSettings(changed)
                     SettingsPage.AUTOMATION -> AutomationSettings()
                     SettingsPage.UNITS -> UnitSettings()
@@ -173,7 +183,7 @@ private fun MainSettings(t: Targets, resumes: Int, edits: Int, granted: Set<Stri
     Spacer(Modifier.height(6.dp))
     val alarm = rememberNextAlarm()
     Rows({ Hub(SettingsPage.HUB_GOALS, Ico.Trend, Gold, "%,d kcal".format(t.kcal)) }, { Hub(SettingsPage.HUB_WORKOUTS, Ico.Dumbbell, Pink, "${t.restSec} s rest") }, { Hub(SettingsPage.HUB_FOOD, Ico.Fork, Green) },
-        { Hub(SettingsPage.SLEEP, Ico.Clock, Violet, alarm?.let { "Alarm ${clock(it.first.minute)}" } ?: t.bedTarget?.let { "Bed ${clock(it)}" }) })
+        { Hub(SettingsPage.SLEEP, Ico.Clock, Violet, t.bedTarget?.let { "Bed ${clock(it)}" }) }, { Hub(SettingsPage.ALARM, Ico.Bell, Orange, alarm?.let { clock(it.first.minute) } ?: "Off") })
     Spacer(Modifier.height(6.dp))
     val ai = remember(edits, resumes) { AiSetup.active(context) }
     val live = prefs(context).getBoolean("live", false)
@@ -187,9 +197,9 @@ private fun MainSettings(t: Targets, resumes: Int, edits: Int, granted: Set<Stri
     Rows({ Hub(SettingsPage.HUB_APP, Ico.Launch, Muted, if (AppUpdater.state.release != null) "Update ready" else AppUpdater.installed, if (AppUpdater.state.release != null) Green else Muted) }, { Hub(SettingsPage.ABOUT, Ico.Heart, Pink) })
 }
 
-/** A small colored square with a white sign in it, so a row is found by its color. */
+/** A small colored square with a white sign in it, so a row is found by its color. Material You has the sign alone. */
 @Composable
-private fun IconTile(icon: Ico, tint: Color) = fillOf(tint).let { ground -> Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(ground), contentAlignment = Alignment.Center) { Icon24(icon, null, textOn(ground), 18.dp, pen = 2.2f) } }
+private fun IconTile(icon: Ico, tint: Color) = if (Look.now.you) Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) { Icon24(icon, null, Muted) } else fillOf(tint).let { ground -> Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(ground), contentAlignment = Alignment.Center) { Icon24(icon, null, if (Look.now.glass) Color.White else textOn(ground), 18.dp, pen = 2.2f) } }
 
 /** What a row of the main list leads to. */
 @Composable
@@ -267,6 +277,8 @@ private fun HubPage(hub: SettingsPage, dao: SetDao, sets: List<SetEntry>, me: Me
                 { var auto by remember { mutableStateOf(AppUpdater.onStartup(context)) }; SettingSwitch("Check on Startup", "When you open FitDash, at most once an hour", auto) { auto = it; AppUpdater.setOnStartup(context, it) } },
                 { SettingRow("Version", "${AppUpdater.installed} (${BuildConfig.VERSION_CODE})") })
             Rows({ SettingRow("Re-run Setup Guide", detail = "Nothing you've logged is lost", onClick = openSetup) })
+            GroupTitle("Diagnostics")
+            Rows({ val last = remember(resumes) { Crashes.all(context).firstOrNull { it.closed } }; SettingRow("Crash Log", if (last == null) "None" else null, detail = if (last == null) "What went wrong, if FitDash ever closes by itself" else "Last one: ${Crashes.stamp(last.at)}") { open(SettingsPage.CRASHES) } })
         }
         else -> {
             var thanks by remember { mutableStateOf(false) }
@@ -300,23 +312,24 @@ private fun DeletedExercises(dao: SetDao) {
 
 // ---- What the list is made of ----
 
-/** A card of rows with a thin line between them. Nulls are left out. */
+/** A card of rows with a thin line between them. Nulls are left out. In Material You the rows lie on the page itself, without lines. */
 @Composable
-fun Rows(vararg rows: (@Composable () -> Unit)?) = Column(Modifier.fillMaxWidth().card()) {
-    rows.filterNotNull().forEachIndexed { i, row -> if (i > 0) Box(Modifier.padding(start = 16.dp)) { Rule() }; row() }
+fun Rows(vararg rows: (@Composable () -> Unit)?) = Column(if (Look.now.you) Modifier.fillMaxWidth().clip(CardShape) else Modifier.fillMaxWidth().card()) {
+    rows.filterNotNull().forEachIndexed { i, row -> if (i > 0 && !Look.now.you) Box(Modifier.padding(start = 16.dp)) { Rule() }; row() }
 }
 
 /** What it's called, what it's set to, and an arrow if tapping it leads somewhere. */
 @Composable
 fun SettingRow(title: String, value: String? = null, detail: String? = null, color: Color = Muted, detailColor: Color = Muted, icon: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) =
-    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).heightIn(min = 54.dp).padding(start = 16.dp, end = if (onClick != null) 10.dp else 16.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).heightIn(min = if (Look.now.you) 60.dp else 54.dp).padding(start = 16.dp, end = if (onClick != null) 10.dp else 16.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { icon(); Spacer(Modifier.width(13.dp)) }
         Column(Modifier.weight(1f)) {
-            Text(title, color = Ink, fontSize = 16.sp, fontWeight = if (icon != null) FontWeight.SemiBold else null)
-            if (detail != null) Text(detail, color = detailColor, fontSize = 13.sp, lineHeight = 18.sp)
+            Text(title, color = Ink, fontSize = fontSp(16, 17), fontWeight = if (icon != null && !Look.now.glass && !Look.now.you) FontWeight.SemiBold else null)
+            if (detail != null) Text(detail, color = detailColor, fontSize = if (Look.now.you) 14.sp else 13.sp, lineHeight = 18.sp)
         }
-        if (value != null) Text(value, Modifier.padding(start = 12.dp).widthIn(max = 168.dp), color = color, fontSize = 14.sp, textAlign = TextAlign.End, maxLines = 2, lineHeight = 18.sp, overflow = TextOverflow.Ellipsis)
-        if (onClick != null) { Spacer(Modifier.width(5.dp)); Icon24(Ico.Right, null, Faint, 18.dp) }
+        if (value != null) Text(value, Modifier.padding(start = 12.dp).widthIn(max = 168.dp), color = color, fontSize = fontSp(14, 16), textAlign = TextAlign.End, maxLines = 2, lineHeight = fontSp(18, 20), overflow = TextOverflow.Ellipsis)
+        // Android's own settings do without the arrow
+        if (onClick != null && !Look.now.you) { Spacer(Modifier.width(5.dp)); Icon24(Ico.Right, null, Faint, if (Look.now.glass) 15.dp else 18.dp, pen = if (Look.now.glass) 2.6f else 1.9f) }
     }
 
 @Composable
@@ -353,8 +366,8 @@ private fun ProfileSettings(restored: Int, changed: () -> Unit) {
         Avatar(name, 64.dp)
         val hasPhoto = remember(Photo.version) { Photo.file(context).exists() }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            QuietButton(if (hasPhoto) "Change photo" else "Choose photo", Modifier.fillMaxWidth()) { photo.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
-            if (hasPhoto) QuietButton("Remove photo", Modifier.fillMaxWidth(), Muted) { Photo.remove(context) }
+            QuietButton(if (hasPhoto) "Change Photo" else "Choose Photo", Modifier.fillMaxWidth()) { photo.go(context, PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+            if (hasPhoto) QuietButton("Remove Photo", Modifier.fillMaxWidth(), Muted) { Photo.remove(context) }
         }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -446,7 +459,7 @@ private fun Setting(key: String, label: String, blank: String, modifier: Modifie
 }
 
 @Composable
-private fun Connections(granted: Set<String>?, ask: (Set<String>) -> Unit, changed: () -> Unit, back: () -> Unit) {
+private fun Connections(granted: Set<String>?, resumes: Int, ask: (Set<String>) -> Unit, changed: () -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val p = prefs(context)
     var live by remember { mutableStateOf(p.getBoolean("live", false)) }
@@ -456,10 +469,10 @@ private fun Connections(granted: Set<String>?, ask: (Set<String>) -> Unit, chang
     val missing = remember(cardio, granted) { Health.missing(context, granted.orEmpty()) }
 
     ToggleRow(if (live) "Live data" else "Mock data",
-        if (live) "From Health Connect. Checks for new data every 2 minutes, or pull down on the dashboard." else "Sample steps, sleep and nutrition", live) {
+        if (live) "From Health Connect. Looks for new data when you open FitDash and every minute while it's open. You can also pull down on the dashboard." else "Sample steps, sleep and nutrition", live) {
         live = it; p.edit().putBoolean("live", it).apply(); changed()
     }
-    if (!live) QuietButton("Show next sample day", Modifier.fillMaxWidth()) {
+    if (!live) QuietButton("Show Next Sample Day", Modifier.fillMaxWidth()) {
         p.edit().putInt("mock", (p.getInt("mock", 0) + 1) % samples.size).apply()
         changed()
         back()
@@ -474,7 +487,7 @@ private fun Connections(granted: Set<String>?, ask: (Set<String>) -> Unit, chang
     }
     Text(label, color = color, fontSize = 15.sp)
     if (missing.isNotEmpty()) {
-        MainButton(if (missing.size == wanted.size) "Connect Health Connect" else "Allow the rest", Modifier.fillMaxWidth(), enabled = available) { ask(wanted + Health.recoveryPermissions + HealthSync.permissions.values) }
+        MainButton(if (missing.size == wanted.size) "Connect Health Connect" else "Allow the Rest", Modifier.fillMaxWidth(), enabled = available) { ask(wanted + Health.recoveryPermissions + HealthSync.permissions.values) }
         Text("If no permission screen appears, open Health Connect with the button further down and allow FitDash there.", color = Muted, fontSize = 13.sp)
     }
     // Only worth offering once the basics are connected
@@ -485,6 +498,7 @@ private fun Connections(granted: Set<String>?, ask: (Set<String>) -> Unit, chang
     if (available) {
         Rule()
         HealthSyncSettings(granted, { ask(HealthSync.permissions.values.toSet()) }, changed)
+        if (live && missing.size < wanted.size) { Rule(); BackgroundSyncRow(resumes) }
     }
     if (live && available) {
         var diagnosing by remember { mutableStateOf(false) }

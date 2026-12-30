@@ -75,7 +75,6 @@ fun AnalysisSection(w: World, from: LocalDate) {
     Group {
         // Tall enough to see the muscles, and on a phone low enough for what a tap brings up to show below it
         val tall = (LocalConfiguration.current.screenHeightDp * if (wide) 0.60f else 0.47f).coerceIn(320f, 720f).dp
-        if (!wide) Segments(listOf("Front", "Back"), if (back) 1 else 0, compact = true) { back = it == 1 }
         Box(Modifier.fillMaxWidth()) {
             if (wide) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { listOf(false, true).forEach { b ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally) { BodyFigure(b, colors, chosen, ::words, Modifier.height(tall), light, tap); Caption(if (b) "Back" else "Front") } } }
@@ -86,7 +85,7 @@ fun AnalysisSection(w: World, from: LocalDate) {
                     MiniSide(!back, colors, 82.dp); Text(if (back) "Front" else "Back", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
             }
-            if (chosen != null) Row(Modifier.align(Alignment.TopStart).clip(ButtonShape).background(FieldBg).border(1.dp, Line, ButtonShape).clickable(role = Role.Button) { chosen = null }.heightIn(min = 38.dp).padding(start = 12.dp, end = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (chosen != null) Row(Modifier.align(Alignment.TopStart).clip(ButtonShape).background(FieldBg).border(1.dp, Line, ButtonShape).clickable(role = Role.Button) { chosen = null }.heightIn(min = 44.dp).padding(start = 12.dp, end = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("All Muscles", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium); Icon24(Ico.Close, null, Muted, 14.dp)
             }
         }

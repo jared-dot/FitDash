@@ -74,7 +74,6 @@ fun ReviewSection(w: World) {
         Row(verticalAlignment = Alignment.CenterVertically) { Text("Your $year", Modifier.weight(1f), color = Ink, fontSize = 22.sp, fontFamily = TitleFont, fontWeight = Heavy); Icon24(Ico.Right, null, Faint, 18.dp) }
         if (facts.isEmpty()) Caption("Nothing recorded in $year yet.")
         facts.map { it.second.first() }.take(5).forEach { (a, b) -> Fact(a, b) }
-        Text("Year in Review", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
     GroupTitle("Reports")
     ReportsPlace(w)

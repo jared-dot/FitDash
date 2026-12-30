@@ -102,7 +102,7 @@ class PlacesTest {
         }
         compose.runOnIdle { world = world(sets, body) }
         tour("full, GTA 6")
-        for (look in listOf(AppTemplate.LIQUID_GLASS, AppTemplate.SWISS, AppTemplate.WARM_PAPER)) { runBlocking { lookStore(app).setTemplate(look); lookStore(app).setPalette(PalettePreset.OCEAN) }; compose.waitUntil(5_000) { Look.now.template == look }; tour("$look") }
+        for (look in listOf(AppTemplate.LIQUID_GLASS, AppTemplate.SWISS, AppTemplate.WARM_PAPER, AppTemplate.MATERIAL_YOU)) { runBlocking { lookStore(app).setTemplate(look); lookStore(app).setPalette(PalettePreset.OCEAN) }; compose.waitUntil(5_000) { Look.now.template == look }; tour("$look") }
     }
 
     @Test fun `everything new belongs to a tab, and drinks are one tap in the diary`() {
@@ -205,7 +205,8 @@ class PlacesTest {
         val db = database(app); val led = mutableListOf<String>()
         val world = testWorld(app) { led += it }
         compose.setContent { AppTheme { ProgramsScreen(world) {} } }
-        compose.waitForIdle()
+        // What's saved takes a moment, and until then "New" could be the one for programs
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Create a Routine") or hasText("Routines")).fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodes(hasText("Create a Routine") or hasText("New"))[0].performClick()
         compose.onNode(hasSetTextAction()).performTextInput("Page Test"); compose.onNodeWithText("Save").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Add Exercises").fetchSemanticsNodes().isNotEmpty() }

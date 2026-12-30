@@ -161,7 +161,7 @@ fun DriveGuide(close: () -> Unit, changed: () -> Unit) {
         Entry(id, { id = it.trim(); DriveSync.setClient(context, id); changed() }, "Web client ID", keyboard = KeyboardType.Uri, placeholder = "….apps.googleusercontent.com")
         if (id.isNotEmpty() && !validClientId(id)) Text("A client ID ends in .apps.googleusercontent.com.", color = Gold, fontSize = 13.sp) else if (id.isNotEmpty()) Text("That works. Continue with Google is on now.", color = Green, fontSize = 13.sp)
         Caption("A client ID isn't a secret. It stays on this phone, and a build can also come with one.")
-        More("About the hidden folder") { openLink(context, "https://developers.google.com/workspace/drive/api/guides/appdata") }
+        More("About the Hidden Folder") { openLink(context, "https://developers.google.com/workspace/drive/api/guides/appdata") }
     }
 }
 
@@ -180,7 +180,7 @@ fun BackupStep(resumes: Int, changed: () -> Unit, next: () -> Unit, finish: () -
     Text("Welcome to FitDash", color = Ink, fontSize = 25.sp, lineHeight = 31.sp, fontFamily = TitleFont, fontWeight = Heavy)
     Text("Backup & Sync comes first, in case you already have data. FitDash works without any account, and nothing leaves this phone unless you choose it here.", color = Muted, fontSize = 15.sp, lineHeight = 21.sp)
     Group {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Box(Modifier.weight(1f)) { CardHead("Continue with Google", Accent) }; Badge("Recommended for sync", Accent) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Box(Modifier.weight(1f)) { CardHead("Continue with Google") }; Badge("Recommended for sync", Accent) }
         Text("Compressed backups go into a hidden folder of your own Google Drive that only FitDash can open. It's free and automatic, there's no FitDash server, and a new phone gets everything back.", color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
         if (now.email != null) { Fact("Connected", now.email, Green); if (now.step == DriveStep.ASK || now.step == DriveStep.OFFER_RESTORE) MainButton("Choose What to Keep", Modifier.fillMaxWidth()) { choosing = true } }
         else MainButton(now.busy ?: "Continue with Google", Modifier.fillMaxWidth(), enabled = ready && now.busy == null, onClick = signIn)

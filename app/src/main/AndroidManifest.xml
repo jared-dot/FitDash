@@ -50,10 +50,12 @@
         <package android:name="com.myfitnesspal.android" />
         <package android:name="com.fitbit.FitbitMobile" />
         <package android:name="com.renpho.health" />
+        <package android:name="com.gdjztech.ringconn" />
         <package android:name="com.hihonor.health" />
         <package android:name="com.google.android.apps.fitness" />
     </queries>
     <application
+        android:name=".FitApp"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="true"
@@ -62,6 +64,8 @@
         android:label="FitDash"
         android:theme="@style/FitDash"
         android:networkSecurityConfig="@xml/network_security_config">
+        <!-- Opens instead of the app when the app can't. Drawn with Android's plainest parts, so that it always can. -->
+        <activity android:name=".RecoveryActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
