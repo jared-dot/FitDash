@@ -1,7 +1,7 @@
 name: Probe
 on:
   push:
-    branches: [probe-updates]
+    branches: [probe-monkey]
 permissions:
   contents: read
 jobs:
@@ -20,32 +20,35 @@ jobs:
           echo "picked $I"
           echo "api=$(echo "$I" | cut -d';' -f2 | sed 's/android-//')" >> "$GITHUB_OUTPUT"
           echo "target=$(echo "$I" | cut -d';' -f3)" >> "$GITHUB_OUTPUT"
-  up:
+  monkey:
     needs: images
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { api: new, old: "v1.1.0.apk" }
-          - { api: "34", old: "v1.1.0.apk" }
-          - { api: "34", old: "v1.0.7.apk v1.0.5.apk v1.0.2.apk v0.9.1.apk" }
+          - { api: new, conf: qhd3 }
+          - { api: new, conf: qhdbig }
+          - { api: new, conf: fhd3 }
+          - { api: new, conf: plain-glass }
+          - { api: "36.1", conf: huge }
+          - { api: "36.1", conf: qhd3-glass }
     steps:
       - uses: actions/checkout@v5
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           pip install -q pillow
-          for v in v1.1.1 v1.1.0 v1.0.7 v1.0.5 v1.0.2 v0.9.1; do gh release download $v --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output $v.apk || true; done; ls -l *.apk
+          gh release download v1.1.1 --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output new.apk
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api == 'new' && needs.images.outputs.api || matrix.api }}
-          target: ${{ matrix.api == 'new' && needs.images.outputs.target || 'google_apis' }}
+          target: google_apis
           arch: x86_64
           profile: pixel_6
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: python3 ci/probe_up.py v1.1.1.apk ${{ matrix.old }}
+          disable-animations: false
+          emulator-options: -no-window -gpu ${{ contains(matrix.conf, 'glass') && 'swangle_indirect' || 'swiftshader_indirect' }} -no-snapshot -noaudio -no-boot-anim
+          script: python3 ci/probe_monkey.py new.apk ${{ matrix.conf }}
