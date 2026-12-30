@@ -146,14 +146,14 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                                 "When an exercise isn't recognized, its name is sent once with your other exercise names.\n\nYour name, your photos, your keys, medication, blood pressure and glucose never go along. Keys are encrypted and stay on this phone.")
                         }
                     }
-                    SettingsPage.NO_KEY -> { NoKeyCard("1. Copy", "Coach: open AI Coach on the dashboard and tap Copy prompt.\nMeals: in the Food Diary, tap Paste AI Log, then Copy Prompt."); NoKeyCard("2. Ask", "Paste it into any AI app, such as Gemini or ChatGPT. For a meal, add the photo."); NoKeyCard("3. Paste", "Copy the whole answer and paste it into Paste AI Log. FitDash reads the numbers out of it, and you check them before anything is saved.") }
+                    SettingsPage.NO_KEY -> { NoKeyCard("1. Copy", "Coach: open AI Coach on the dashboard and tap Copy Prompt.\nMeals: in the Food Diary, tap Paste AI Log, then Copy Prompt."); NoKeyCard("2. Ask", "Paste it into any AI app, such as Gemini or ChatGPT. For a meal, add the photo."); NoKeyCard("3. Paste", "Copy the whole answer and paste it into Paste AI Log. FitDash reads the numbers out of it, and you check them before anything is saved.") }
                     SettingsPage.FOODS -> { Group { FoodSourceSettings(remember(secretEdits) { AiSetup.first(context) != null }, secretsChanged) }; FoodSharingCard() }
                     SettingsPage.APPS -> { AppsAndDevices(granted, resumes, changed) { page = it }; AppLinks(granted, changed) { page = it } }
                     SettingsPage.GOOGLE -> GoogleHealthPage(resumes, changed)
                     SettingsPage.CRASHES -> CrashLogPage()
                     SettingsPage.RINGCONN -> RingConnPage(granted, resumes, changed) { connect.go(context, it) }
                     SettingsPage.RENPHO -> RenphoPage(granted, resumes) { connect.go(context, it) }
-                    SettingsPage.HEALTH -> Group { Connections(granted, { connect.go(context, it) }, changed, back) }
+                    SettingsPage.HEALTH -> Group { Connections(granted, resumes, { connect.go(context, it) }, changed, back) }
                     SettingsPage.SHORTCUTS -> AppLaunchers()
                     SettingsPage.WIDGETS -> Group { WidgetSettings(resumes) }
                     SettingsPage.MEALS -> Group { MealSettings() }
@@ -362,8 +362,8 @@ private fun ProfileSettings(restored: Int, changed: () -> Unit) {
         Avatar(name, 64.dp)
         val hasPhoto = remember(Photo.version) { Photo.file(context).exists() }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            QuietButton(if (hasPhoto) "Change photo" else "Choose photo", Modifier.fillMaxWidth()) { photo.go(context, PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
-            if (hasPhoto) QuietButton("Remove photo", Modifier.fillMaxWidth(), Muted) { Photo.remove(context) }
+            QuietButton(if (hasPhoto) "Change Photo" else "Choose Photo", Modifier.fillMaxWidth()) { photo.go(context, PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+            if (hasPhoto) QuietButton("Remove Photo", Modifier.fillMaxWidth(), Muted) { Photo.remove(context) }
         }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -455,7 +455,7 @@ private fun Setting(key: String, label: String, blank: String, modifier: Modifie
 }
 
 @Composable
-private fun Connections(granted: Set<String>?, ask: (Set<String>) -> Unit, changed: () -> Unit, back: () -> Unit) {
+private fun Connections(granted: Set<String>?, resumes: Int, ask: (Set<String>) -> Unit, changed: () -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val p = prefs(context)
     var live by remember { mutableStateOf(p.getBoolean("live", false)) }
@@ -465,10 +465,10 @@ private fun Connections(granted: Set<String>?, ask: (Set<String>) -> Unit, chang
     val missing = remember(cardio, granted) { Health.missing(context, granted.orEmpty()) }
 
     ToggleRow(if (live) "Live data" else "Mock data",
-        if (live) "From Health Connect. Checks for new data every 2 minutes, or pull down on the dashboard." else "Sample steps, sleep and nutrition", live) {
+        if (live) "From Health Connect. Looks for new data when you open FitDash and every minute while it's open. You can also pull down on the dashboard." else "Sample steps, sleep and nutrition", live) {
         live = it; p.edit().putBoolean("live", it).apply(); changed()
     }
-    if (!live) QuietButton("Show next sample day", Modifier.fillMaxWidth()) {
+    if (!live) QuietButton("Show Next Sample Day", Modifier.fillMaxWidth()) {
         p.edit().putInt("mock", (p.getInt("mock", 0) + 1) % samples.size).apply()
         changed()
         back()
@@ -483,7 +483,7 @@ private fun Connections(granted: Set<String>?, ask: (Set<String>) -> Unit, chang
     }
     Text(label, color = color, fontSize = 15.sp)
     if (missing.isNotEmpty()) {
-        MainButton(if (missing.size == wanted.size) "Connect Health Connect" else "Allow the rest", Modifier.fillMaxWidth(), enabled = available) { ask(wanted + Health.recoveryPermissions + HealthSync.permissions.values) }
+        MainButton(if (missing.size == wanted.size) "Connect Health Connect" else "Allow the Rest", Modifier.fillMaxWidth(), enabled = available) { ask(wanted + Health.recoveryPermissions + HealthSync.permissions.values) }
         Text("If no permission screen appears, open Health Connect with the button further down and allow FitDash there.", color = Muted, fontSize = 13.sp)
     }
     // Only worth offering once the basics are connected
@@ -494,6 +494,7 @@ private fun Connections(granted: Set<String>?, ask: (Set<String>) -> Unit, chang
     if (available) {
         Rule()
         HealthSyncSettings(granted, { ask(HealthSync.permissions.values.toSet()) }, changed)
+        if (live && missing.size < wanted.size) { Rule(); BackgroundSyncRow(resumes) }
     }
     if (live && available) {
         var diagnosing by remember { mutableStateOf(false) }

@@ -266,7 +266,6 @@ fun OutlookPlace(w: World) {
             Caption("${(goalProgress(b.fats.first().value, now.value, goal) * 100).roundToInt()}% of the way from ${fmt(tenth(b.fats.first().value))}%")
             b.weight?.let { x -> weightAtFat(x.value, now.value, goal)?.let { Fact("Weight at that body fat, estimated", "${fmt(tenth(it))} lbs"); Caption("If you keep all of your lean mass. Scales can be several points off, so treat this as a rough idea.") } }
         }
-        QuietButton("Change Goals", Modifier.fillMaxWidth(), icon = Ico.Pencil) { w.settings(SettingsPage.WEIGHT) }
     }
 }
 
@@ -417,14 +416,14 @@ private fun RecoveryPlace(w: World, rows: Map<String, List<DailyMetric>>) {
     val today = LocalDate.now()
     val shown = vitals.filter { rows[it.kind].orEmpty().isNotEmpty() }
     val ask = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { w.changed() }
+    var typing by remember { mutableStateOf(false) }
+    if (typing) ReadingPanel { typing = false }
     if (shown.isEmpty()) Group {
         Text("No readings from a watch or ring yet", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         Text("These need a watch, band or ring that measures them and shares them with Health Connect or Google Health. FitDash keeps every day it sees, so your baseline grows from now on.", color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+        if (Health.available(context)) MainButton("Allow Recovery Readings", Modifier.fillMaxWidth()) { ask.go(context, Health.recoveryPermissions) }
+        QuietButton("Type In a Reading", Modifier.fillMaxWidth()) { typing = true }
     }
-    if (Health.available(context)) QuietButton("Allow Recovery Readings", Modifier.fillMaxWidth(), icon = Ico.Link) { ask.go(context, Health.recoveryPermissions) }
-    var typing by remember { mutableStateOf(false) }
-    QuietButton("Type In a Reading", Modifier.fillMaxWidth(), icon = Ico.Plus) { typing = true }
-    if (typing) ReadingPanel { typing = false }
     shown.forEach { v ->
         val l = rows.getValue(v.kind)
         val points = remember(l) { l.map { Point(LocalDate.parse(it.date), it.value) } }
@@ -446,6 +445,7 @@ private fun RecoveryPlace(w: World, rows: Map<String, List<DailyMetric>>) {
         }
     }
     Caption("Measured by your device and kept by FitDash. None of this is a diagnosis.")
+    if (shown.isNotEmpty()) MoreRow("Type In a Reading" to { typing = true })
 }
 
 // ---- Blood pressure and glucose ----

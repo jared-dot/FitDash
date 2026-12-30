@@ -65,7 +65,7 @@ fun isPhone(id: String) = id == "android" || id.startsWith("com.android.healthco
 /** What the Steps card says about where the number comes from. Null when there's nothing to explain. */
 fun stepsNote(d: Day): String? = when {
     d.stepsDirect != null -> "Today counts ${d.stepsDirect}'s own number, and nothing is added up across sources. You can change which one comes first in Settings, under Apps & Devices."
-    !d.stepsAllowed -> "Health Connect isn't sharing steps with FitDash. Open Settings, Health Connect and tap Allow the rest."
+    !d.stepsAllowed -> "Health Connect isn't sharing steps with FitDash. Open Settings, Health Connect and tap Allow the Rest."
     d.stepsFailed -> "Steps couldn't be read just now, so this may be behind. Sync Diagnostics in Settings says why."
     d.stepsFrom != null -> "Using ${d.stepsFrom}'s own count. Health Connect's combined total is only ${"%,d".format(d.stepsCombined)}, because it ranks another source higher or leaves ${d.stepsFrom} out. " +
         "To fix that for every app, open Health Connect, then Manage data, Data sources and priority."
@@ -83,7 +83,7 @@ fun readingText(r: Reading): String = "${dayTitle(r.at.toLocalDate())}, ${clock(
 
 /** Why there's no recent body fat, and what to do about it. Null when there is one. */
 fun fatNote(s: BodySync, today: LocalDate): String? = when {
-    !s.fatAllowed -> "Health Connect isn't sharing body fat with FitDash. Open Settings, Health Connect and tap Allow the rest."
+    !s.fatAllowed -> "Health Connect isn't sharing body fat with FitDash. Open Settings, Health Connect and tap Allow the Rest."
     s.fat == null && s.weight == null -> "No weigh-ins in Health Connect for the last 30 days. Turn on Health Connect in the app your scale uses, or type them in."
     s.fat == null -> "${s.weight!!.app} sent your weight on ${dayTitle(s.weight.at.toLocalDate())}, but no app has sent body fat in the last 30 days. " +
         "In that app's Health Connect settings, turn on body fat as well as weight. If it isn't offered, log it here with your weight."

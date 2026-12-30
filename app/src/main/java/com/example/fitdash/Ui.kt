@@ -20,6 +20,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.FocusInteraction
@@ -50,6 +51,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -58,6 +60,7 @@ import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -623,9 +626,10 @@ fun SupersetBadge(group: Int) {
         color = color, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
 }
 
-/** A column whose rows can be dragged by the handle modifier passed to `row`. Saves the new order on release. */
+/** A column whose rows can be dragged by whatever gets the modifier passed to `row`. With `hold` that takes a long press first, so a whole row can be the handle. Saves the new order on release. */
 @Composable
-fun <T> ReorderColumn(items: List<T>, id: (T) -> Any, save: (List<T>) -> Unit, spacing: Dp = 0.dp, row: @Composable (T, Modifier) -> Unit) {
+fun <T> ReorderColumn(items: List<T>, id: (T) -> Any, save: (List<T>) -> Unit, spacing: Dp = 0.dp, hold: Boolean = false, row: @Composable (T, Modifier) -> Unit) {
+    val haptics = LocalHapticFeedback.current
     var order by remember(items) { mutableStateOf(items) }
     var dragging by remember { mutableStateOf<Any?>(null) }
     var offset by remember { mutableFloatStateOf(0f) }
@@ -640,13 +644,11 @@ fun <T> ReorderColumn(items: List<T>, id: (T) -> Any, save: (List<T>) -> Unit, s
                     .onSizeChanged { heights[k] = it.height }.background(if (active) Raised else Color.Transparent, SmallShape).padding(bottom = spacing)) {
                     // TalkBack and switch access can't drag, so the handle offers the same as actions
                     fun step(by: Int): Boolean { val i = order.indexOfFirst { id(it) == k }; if (i < 0 || i + by !in order.indices) return false; order = order.toMutableList().apply { add(i + by, removeAt(i)) }; saveNow(order); return true }
-                    row(item, Modifier.semantics { customActions = listOf(CustomAccessibilityAction("Move up") { step(-1) }, CustomAccessibilityAction("Move down") { step(1) }) }.pointerInput(k) {
-                        detectVerticalDragGestures(
-                            onDragStart = { dragging = k; offset = 0f },
-                            onDragEnd = { dragging = null; offset = 0f; saveNow(order) },
-                            onDragCancel = { dragging = null; offset = 0f }
-                        ) { change, amount ->
-                            change.consume()
+                    row(item, Modifier.semantics { customActions = listOf(CustomAccessibilityAction("Move up") { step(-1) }, CustomAccessibilityAction("Move down") { step(1) }) }.pointerInput(k, hold) {
+                        val begin = { _: Offset -> if (hold) haptics.performHapticFeedback(HapticFeedbackType.LongPress); dragging = k; offset = 0f }
+                        val end = { dragging = null; offset = 0f; saveNow(order) }
+                        val stop = { dragging = null; offset = 0f }
+                        fun move(amount: Float) {
                             offset += amount
                             val i = order.indexOfFirst { id(it) == k }
                             val next = if (offset > 0) i + 1 else i - 1
@@ -659,6 +661,8 @@ fun <T> ReorderColumn(items: List<T>, id: (T) -> Any, save: (List<T>) -> Unit, s
                                 }
                             }
                         }
+                        if (hold) detectDragGesturesAfterLongPress(begin, end, stop) { change, by -> change.consume(); move(by.y) }
+                        else detectVerticalDragGestures(begin, end, stop) { change, by -> change.consume(); move(by) }
                     })
                 }
             }

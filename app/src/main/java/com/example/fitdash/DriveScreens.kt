@@ -161,7 +161,7 @@ fun DriveGuide(close: () -> Unit, changed: () -> Unit) {
         Entry(id, { id = it.trim(); DriveSync.setClient(context, id); changed() }, "Web client ID", keyboard = KeyboardType.Uri, placeholder = "….apps.googleusercontent.com")
         if (id.isNotEmpty() && !validClientId(id)) Text("A client ID ends in .apps.googleusercontent.com.", color = Gold, fontSize = 13.sp) else if (id.isNotEmpty()) Text("That works. Continue with Google is on now.", color = Green, fontSize = 13.sp)
         Caption("A client ID isn't a secret. It stays on this phone, and a build can also come with one.")
-        More("About the hidden folder") { openLink(context, "https://developers.google.com/workspace/drive/api/guides/appdata") }
+        More("About the Hidden Folder") { openLink(context, "https://developers.google.com/workspace/drive/api/guides/appdata") }
     }
 }
 

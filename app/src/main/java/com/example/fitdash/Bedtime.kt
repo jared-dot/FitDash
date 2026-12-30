@@ -189,7 +189,7 @@ fun ColumnScope.BedtimeSettings(t: Targets, changed: () -> Unit) {
     }
     if (refused || (on && !allowed)) {
         Text("Android is blocking notifications for FitDash, so the reminder can't show.", color = Orange, fontSize = 13.sp)
-        QuietButton("Open notification settings", Modifier.fillMaxWidth(), icon = Ico.Launch) {
+        QuietButton("Open Notification Settings", Modifier.fillMaxWidth(), icon = Ico.Launch) {
             context.go(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
         }
     }

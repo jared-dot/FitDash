@@ -323,7 +323,7 @@ private fun PlanSetsPanel(plan: RoutineExercise, previous: List<SetEntry>, close
                     IconBtn(Ico.Close, "Remove set ${i + 1}", Muted, Modifier.size(36.dp)) { rows.removeAll { it.id == row.id } }
                 }
             }
-            QuietButton("Add set", Modifier.fillMaxWidth(), icon = Ico.Plus) { rows.add((rows.lastOrNull() ?: PlanRow(0, "0", "10")).copy(id = (rows.maxOfOrNull { it.id } ?: 0) + 1)) }
+            QuietButton("Add Set", Modifier.fillMaxWidth(), icon = Ico.Plus) { rows.add((rows.lastOrNull() ?: PlanRow(0, "0", "10")).copy(id = (rows.maxOfOrNull { it.id } ?: 0) + 1)) }
         }
     }
 }

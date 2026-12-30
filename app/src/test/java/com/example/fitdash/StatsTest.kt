@@ -455,7 +455,7 @@ class StatsTest {
         assertTrue(isPhone("com.android.healthconnect.phone.jd5bdd") && isPhone("android") && !isPhone("com.fitbit.FitbitMobile"))
         val d = Day(steps = 5204, stepSources = listOf(StepSource("Google Health", 5204, 600), StepSource("This phone", 1, 541)), stepsFrom = "Google Health", stepsCombined = 1)
         assertTrue(stepsNote(d)!!, "Using Google Health's own count. Health Connect's combined total is only 1," in stepsNote(d)!!)
-        assertNull(stepsNote(d.copy(stepsFrom = null))); assertTrue("Using 100% Fit's own count" in stepsNote(d.copy(stepsFrom = "100% Fit"))!!); assertTrue("Allow the rest" in stepsNote(Day(stepsAllowed = false))!!); assertTrue("No app has sent" in stepsNote(Day())!!); assertTrue("couldn't be read" in stepsNote(Day(steps = 900, stepsFailed = true))!!)
+        assertNull(stepsNote(d.copy(stepsFrom = null))); assertTrue("Using 100% Fit's own count" in stepsNote(d.copy(stepsFrom = "100% Fit"))!!); assertTrue("Allow the Rest" in stepsNote(Day(stepsAllowed = false))!!); assertTrue("No app has sent" in stepsNote(Day())!!); assertTrue("couldn't be read" in stepsNote(Day(steps = 900, stepsFailed = true))!!)
     }
 
     @Test fun `sync attempts survive a round trip`() {

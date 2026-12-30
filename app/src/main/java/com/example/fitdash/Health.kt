@@ -74,8 +74,10 @@ object Health {
         "weight" to (WeightRecord::class to weightPerm))
     /** What FitDash isn't allowed to read yet, out of what comes from a ring. */
     fun missingFromRing(granted: Set<String>): List<String> = ringTypes.filter { (name, t) -> t.second !in granted && name != "weight" && name != "heart rate variability" }.keys.toList()
-    /** What each app shared during the last week, and when the latest of each was. Looked up when its page is opened. */
-    var arrived by mutableStateOf<Map<String, Map<String, LocalDateTime>>>(emptyMap())
+    /** What one app shared during the last week: when the latest of each kind was, and when the app last put anything there. */
+    class FromApp(val latest: Map<String, LocalDateTime>, val sentAt: Long?)
+    /** Looked up when an app's page is opened, by the app's id. */
+    var arrived by mutableStateOf<Map<String, FromApp>>(emptyMap())
         private set
     suspend fun lookFor(c: Context, app: SharedApp) {
         if (!available(c)) return
@@ -83,9 +85,27 @@ object Health {
         val zone = ZoneId.systemDefault()
         val range = TimeRangeFilter.between(LocalDate.now().minusDays(7).atStartOfDay(zone).toInstant(), Instant.now().plusSeconds(60))
         val found = linkedMapOf<String, LocalDateTime>()
+        var sent: Long? = null
         for ((name, t) in ringTypes) if (t.second in have) attempt { connected(c) { it.readRecords(ReadRecordsRequest(t.first, range, setOf(DataOrigin(app.pkg)), ascendingOrder = false, pageSize = 1)).records.firstOrNull() } }.getOrNull()?.let { r ->
+            sent = maxOf(sent ?: 0L, r.metadata.lastModifiedTime.toEpochMilli())
             found[name] = (when (r) { is SleepSessionRecord -> r.endTime; is StepsRecord -> r.endTime; is RestingHeartRateRecord -> r.time; is OxygenSaturationRecord -> r.time; is HeartRateVariabilityRmssdRecord -> r.time; is WeightRecord -> r.time; else -> r.metadata.lastModifiedTime }).atZone(zone).toLocalDateTime() }
-        arrived = arrived + (app.id to found)
+        arrived = arrived + (app.id to FromApp(found, sent))
+    }
+
+    /** Whether anything was added, changed or deleted since the last time everything was read. It's one short question, so it can be asked often. When in doubt, it says yes. */
+    suspend fun anythingNew(c: Context): Boolean {
+        val token = SyncLog.place(c) ?: return true
+        return connected(c) { client ->
+            var next = token
+            repeat(5) {
+                val r = client.getChanges(next)
+                // What FitDash wrote itself is no news
+                if (r.changesTokenExpired || r.changes.any { it !is UpsertionChange || it.record.metadata.dataOrigin.packageName != c.packageName }) { SyncLog.asked(c, null); return@connected true }
+                next = r.nextChangesToken
+                if (!r.hasMore) { SyncLog.asked(c, next); return@connected false }
+            }
+            true
+        }
     }
     const val HISTORY = HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY
     /** Whether this phone's Health Connect can share data from more than 30 days before you first connected it. */
@@ -390,6 +410,7 @@ object Health {
             vital(Vo2MaxRecord::class, vo2Perm, "VO2 max", { it.time }, { it.vo2MillilitersPerMinuteKilogram }) { r, x -> r.copy(vo2 = x) }
             // Nothing at all came back: say so instead of showing old numbers as new
             if (read == 0) first?.let { throw it }
+            if (token != null) SyncLog.keepPlace(c, token)
             return Kept(key, today, day, data, token, readAt, log).also { kept = it }
         } finally {
             SyncLog.add(c, log.copy(error = problems.joinToString("; ")))

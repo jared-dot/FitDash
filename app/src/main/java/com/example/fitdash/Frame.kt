@@ -55,13 +55,20 @@ fun SectionTabs(now: Section, modifier: Modifier = Modifier, open: (Section) -> 
 /**
  * The time a page is about, with a step to either side of it. It looks the same for a day, a night or a week, on every tab. `later` is off where the next one is out of
  * reach. `reset` is there while it's away from now, and leads back. `tap` is what the words do, such as opening a calendar. `marks` puts a dot on an arrow that leads somewhere worth a look.
+ * `lead` is a quieter word in front, and `menu` opens under the words.
  */
 @Composable
-fun PeriodBar(label: String, unit: String, modifier: Modifier = Modifier, later: Boolean = true, color: Color = Ink, marks: Pair<Boolean, Boolean> = false to false, reset: (() -> Unit)? = null, tap: (() -> Unit)? = null, step: (Int) -> Unit) =
+fun PeriodBar(label: String, unit: String, modifier: Modifier = Modifier, later: Boolean = true, color: Color = Ink, marks: Pair<Boolean, Boolean> = false to false, reset: (() -> Unit)? = null, tap: (() -> Unit)? = null, lead: String? = null, menu: @Composable () -> Unit = {}, step: (Int) -> Unit) =
     Row(modifier.fillMaxWidth().barRow(), verticalAlignment = Alignment.CenterVertically) {
         Arrow(Ico.Left, "Previous $unit", true, marks.first) { step(-1) }
-        Row(Modifier.weight(1f).clip(SmallShape).then(if (tap != null) Modifier.clickable(onClickLabel = "Pick a $unit", role = Role.Button, onClick = tap) else Modifier).padding(vertical = 10.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Text(label, color = color, fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth().clip(SmallShape).then(if (tap != null) Modifier.clickable(onClickLabel = "Pick a $unit", role = Role.Button, onClick = tap) else Modifier).padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                if (lead != null) Text(lead, color = Muted, fontSize = 15.sp, lineHeight = 24.sp, maxLines = 1)
+                Text(label, Modifier.weight(1f, fill = false), color = color, fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Only where the words lead somewhere
+                if (tap != null) Icon24(Ico.Down, null, Muted, 14.dp)
+            }
+            menu()
         }
         if (reset != null) Box(Modifier.size(34.dp, 48.dp).clip(SmallShape).clickable(role = Role.Button, onClick = reset), contentAlignment = Alignment.Center) { Icon24(Ico.Return, if (unit == "week") "Go to this week" else "Go to today", Accent, 19.dp) }
         Arrow(Ico.Right, "Next $unit", later, marks.second) { step(1) }
@@ -87,10 +94,33 @@ fun weekTitle(monday: LocalDate): String = when (daysBetween(startOfWeek(LocalDa
 /** The same inside a sentence. */
 fun weekWords(monday: LocalDate): String = weekTitle(monday).let { if (it.startsWith("Week of")) it.replaceFirstChar { c -> c.lowercase() } else it.lowercase() }
 
-/** One week. `at` counts from this one, so -1 is the last. The weeks ahead are only there where something can be planned. */
+/** The first and the last day of a week, such as "Dec 22 – 28". */
+fun weekRange(monday: LocalDate): String = monday.plusDays(6).let { "${monday.format(weekStart)} – ${if (it.month == monday.month) "${it.dayOfMonth}" else it.format(weekStart)}" }
+
+/** One week, with a calendar behind its name. `at` counts from this one, so -1 is the last. The weeks ahead are only there where something can be planned. */
 @Composable
-fun WeekBar(at: Int, ahead: Boolean = false, change: (Int) -> Unit) =
-    PeriodBar(weekTitle(startOfWeek(LocalDate.now()).plusWeeks(at.toLong())), "week", later = ahead || at < 0, reset = if (at != 0) ({ change(0) }) else null) { change(at + it) }
+fun WeekBar(at: Int, ahead: Boolean = false, change: (Int) -> Unit) {
+    val now = startOfWeek(LocalDate.now()); val monday = now.plusWeeks(at.toLong())
+    var calendar by remember { mutableStateOf(false) }
+    PeriodBar(weekTitle(monday), "week", later = ahead || at < 0, reset = if (at != 0) ({ change(0) }) else null, tap = { calendar = true }) { change(at + it) }
+    if (calendar) CalendarPanel(emptySet(), monday, { calendar = false }) { calendar = false; change((daysBetween(now, startOfWeek(it)) / 7).let { n -> if (ahead) n else minOf(n, 0) }) }
+}
+
+/** One day or a whole week. The words open a short list: which of the two, the way back to now, and a calendar. So it takes one row, where it used to take three. */
+@Composable
+fun SpanBar(date: LocalDate, week: Boolean, ahead: Long, span: (Boolean) -> Unit, change: (LocalDate) -> Unit) {
+    val today = LocalDate.now(); val monday = startOfWeek(date); val current = startOfWeek(today)
+    var open by remember { mutableStateOf(false) }; var calendar by remember { mutableStateOf(false) }
+    PeriodBar(if (week) weekRange(monday) else dayTitle(date), if (week) "week" else "day", later = if (week) monday < current else date < today.plusDays(ahead), lead = if (week) "Week" else "Day", tap = { open = true }, menu = {
+        Menu(open, { open = false }) {
+            MenuItem("Day", selected = !week) { open = false; span(false) }
+            MenuItem("Week", selected = week) { open = false; span(true) }
+            if (if (week) monday != current else date != today) MenuItem(if (week) "Go to This Week" else "Go to Today", color = Accent) { open = false; change(today) }
+            MenuItem("Pick a Date", color = Accent) { open = false; calendar = true }
+        }
+    }) { step -> change(if (week) minOf(date.plusWeeks(step.toLong()), today) else date.plusDays(step.toLong())) }
+    if (calendar) CalendarPanel(emptySet(), date, { calendar = false }) { calendar = false; change(minOf(it, if (week) today else today.plusDays(ahead))) }
+}
 
 /** A search field in the same shape and material as the bars next to it. */
 @Composable

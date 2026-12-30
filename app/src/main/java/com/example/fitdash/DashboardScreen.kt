@@ -259,7 +259,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             me.anchor?.let { Fact("DEXA anchor", "%.1f%%, ${scanAge(it, today)}".format(it.fat)) }
             bodySync?.let { BodySyncLines(it, today) }
             calibrationNote(b.rawFat, t)?.let { Text("$it, your own calibration", color = Muted, fontSize = 13.sp) }
-            MainButton(if (b.weight == null) "Log weight" else "Open Weight & Body", Modifier.fillMaxWidth(), onClick = go.body)
+            MainButton(if (b.weight == null) "Log Weight" else "Open Weight & Body", Modifier.fillMaxWidth(), onClick = go.body)
         }
         }
         else -> ExtraCard(card, extra, d, t, w, { tops[card.id] = it }, foldOf(card.id))
@@ -352,11 +352,11 @@ private fun ColumnScope.CoachAnswer(desk: CoachDesk, mode: Mode, problem: String
         if (!insight.live) Text("Steps, sleep and food were mock data.", color = Muted, fontSize = 13.sp)
     } else if (!busy) Text(if (desk.hasKey) when (mode) { Mode.Today -> "Tap Analyze for what you can still hit today."; Mode.Week -> "Tap Analyze for your trends and what to adjust next week."
             Mode.Workout -> "Tap Analyze for what's moving, what's stuck, and your next workout with weights and reps."; Mode.Food -> "Tap Analyze for what works in your diary, what to change, and what to eat next." }
-        else "Set up a free AI in Settings, and the coach, meals and food estimates all use it. Copy prompt works without one.", color = Muted, fontSize = 14.sp)
+        else "Set up a free AI in Settings, and the coach, meals and food estimates all use it. Copy Prompt works without one.", color = Muted, fontSize = 14.sp)
     Text(desk.facts(mode, today), color = Muted, fontSize = 13.sp)
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (!desk.hasKey) MainButton("Set Up AI", Modifier.weight(1f), onClick = desk.openSettings)
-        QuietButton("Copy prompt", Modifier.weight(1f), icon = Ico.Copy) { copying = true }
+        QuietButton("Copy Prompt", Modifier.weight(1f), icon = Ico.Copy) { copying = true }
     }
     if (copying) CopyPromptPanel(usualQuestion(mode), desk::prompt) { copying = false }
 }

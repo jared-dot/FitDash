@@ -39,11 +39,9 @@ fun SectionScreen(section: Section, w: World, date: LocalDate, turn: (LocalDate)
     val monday = startOfWeek(today).plusWeeks(at.toLong())
     val byDay = { d: LocalDate -> go(daysBetween(today, d)) }
     var adding by remember { mutableStateOf(false) }
-    // Nutrition looks at one day or at a whole week
-    var week by rememberSaveable { mutableStateOf(false) }
     Page({
         when (section) {
-            Section.NUTRITION -> SectionTop(section, w.open, back, { if (week) WeekBar(daysBetween(startOfWeek(today), startOfWeek(date)) / 7) { turn(minOf(startOfWeek(today).plusWeeks(it.toLong()).plusDays(date.dayOfWeek.value - 1L), today)) } else DayBar(date, 7, change = turn) }) { IconBtn(Ico.Pencil, "Nutrient goals") { w.settings(SettingsPage.NUTRIENTS) } }
+            Section.NUTRITION -> SectionTop(section, w.open, back, { SpanBar(date, NutritionView.week, 7, { NutritionView.week = it }, turn) })
             Section.ANALYSIS -> SectionTop(section, w.open, back, { WeekBar(at, change = go) }) { IconBtn(Ico.Trophy, "All Records") { w.go(Place.RECORDS) } }
             Section.CARDIO -> SectionTop(section, w.open, back, { WeekBar(at, change = go) }) { IconBtn(Ico.Plus, "Add an activity") { adding = true } }
             Section.SLEEP -> SectionTop(section, w.open, back, { DayBar(day, title = ::nightTitle, change = byDay) }) { IconBtn(Ico.Clock, "Bedtime and reminder") { w.settings(SettingsPage.SLEEP) } }
@@ -54,7 +52,7 @@ fun SectionScreen(section: Section, w: World, date: LocalDate, turn: (LocalDate)
         // Every part starts at its top
         key(section) { Column(Modifier.weight(1f).pageScroll().padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (section) {
-                Section.NUTRITION -> NutritionSection(w, date, week) { week = it }
+                Section.NUTRITION -> NutritionSection(w, date)
                 Section.ANALYSIS -> AnalysisSection(w, monday); Section.CARDIO -> CardioPlace(w, monday, adding) { adding = it }
                 Section.STRENGTH -> StrengthSection(w); Section.REVIEW -> ReviewSection(w)
                 Section.RECOVERY -> RecoverySection(w); Section.SLEEP -> SleepPlace(w, day, byDay); Section.VITALS -> VitalsSection(w); Section.WELLNESS -> WellnessSection(w, day)

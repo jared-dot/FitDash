@@ -49,7 +49,7 @@ def diary():
     expect(shows('250 g') and not find('Sample data'), 'the diary counts it, and not what Health Connect says')
     shot('23_diary_logged')
     # The answer an AI app gives, fenced and with the wrong meal in it
-    tap('Paste AI Log')
+    paste_log()
     fill_in('Cooked Meat (g)', '150')
     tap('Copy Prompt')
     tap('Paste from Clipboard')
@@ -63,7 +63,7 @@ def diary():
     fresh()
     card('Nutrition')
     tap('Open Food Diary')
-    tap('Paste AI Log')
+    paste_log()
     fill_in('Cooked Meat (g)', '150')
     shows('Paste AI Response')
     type_in('Paste AI Response', '```json ' + json.dumps(ANSWER, separators=(',', ':')) + ' ```')
@@ -79,10 +79,18 @@ def diary():
     alive('the diary')
 
 
+def paste_log():
+    """From the menu at the top of the diary."""
+    up()
+    tap('More', scroll=False)
+    tap('Paste AI Log', scroll=False)
+    time.sleep(0.6)
+
+
 def repair():
     """An answer that stops partway, which only Sanitize & Retry takes."""
     open_diary()
-    tap('Paste AI Log')
+    paste_log()
     text = json.dumps(ANSWER, separators=(',', ':'))
     shows('Paste AI Response')
     type_in('Paste AI Response', text[:text.index('Bok') + 20])

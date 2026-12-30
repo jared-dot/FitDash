@@ -65,7 +65,7 @@ fun ColumnScope.WidgetSettings(resumes: Int) {
     val manager = AppWidgetManager.getInstance(context)
     if (manager.isRequestPinAppWidgetSupported) {
         fun add(kind: Int) { manager.requestPinAppWidget(ComponentName(context, Widgets.kinds.first { it.first == kind }.second), null, null) }
-        MainButton("Add 4-in-1 widget", Modifier.fillMaxWidth()) { add(ALL) }
+        MainButton("Add 4-in-1 Widget", Modifier.fillMaxWidth()) { add(ALL) }
         listOf(listOf(0 to "Strength", 1 to "Steps"), listOf(2 to "Sleep", 3 to "Nutrition")).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { row.forEach { (kind, name) -> QuietButton(name, Modifier.weight(1f), icon = Ico.Plus) { add(kind) } } }
         }
@@ -81,7 +81,7 @@ fun ColumnScope.WidgetSettings(resumes: Int) {
             allowed == true -> Text("Steps, sleep and food refresh in the background about every 30 minutes.", color = Green, fontSize = 14.sp)
             allowed == false && Health.backgroundOffered(context) -> {
                 Text("Steps, sleep and food on widgets change when you open FitDash. Allow background access to refresh them about every 30 minutes.", color = Muted, fontSize = 13.sp)
-                QuietButton("Allow background updates", Modifier.fillMaxWidth(), icon = Ico.Refresh) { ask.go(context, setOf(Health.BACKGROUND)) }
+                QuietButton("Allow Background Updates", Modifier.fillMaxWidth(), icon = Ico.Refresh) { ask.go(context, setOf(Health.BACKGROUND)) }
             }
             allowed == false -> Text("This phone's Health Connect can't share data in the background, so steps, sleep and food on widgets change when you open FitDash.", color = Muted, fontSize = 13.sp)
         }

@@ -21,6 +21,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** How often Health Connect is asked for news while the app is open, in milliseconds. */
+private const val LOOK_EVERY = 60_000L
+
 class MainActivity : ComponentActivity() {
     private var resumes by mutableIntStateOf(0)
     // An answer that comes in while the app is on its way out counts as one you didn't see. `onStop` can be a second later than that.
@@ -87,7 +90,7 @@ class MainActivity : ComponentActivity() {
             if (RestTimer.running || RestTimer.paused) RestService.sync(this)
         }
         if (savedInstanceState == null) readCard(intent)
-        if (!Crashes.safe) { Crashes.guard(this, "Widgets") { Widgets.schedule(this) }; Crashes.guard(this, "Reminders") { Reminders.schedule(this) } }
+        if (!Crashes.safe) { Crashes.guard(this, "Widgets") { Widgets.schedule(this) }; Crashes.guard(this, "Background sync") { BackgroundSync.schedule(this) }; Crashes.guard(this, "Reminders") { Reminders.schedule(this) } }
         if (madeByNewer(this)) { setContent { AppTheme { NewerData() } }; return }
         openData()
         val dao = database(applicationContext).sets()
@@ -140,7 +143,8 @@ class MainActivity : ComponentActivity() {
                 val insights = CoachJob.insights
                 var syncs by remember { mutableIntStateOf(0) }
                 var asked by remember { mutableStateOf(false) }
-                // Reads on opening, on coming back to the app or the dashboard, on request, and every 2 minutes
+                var lastResume by remember { mutableIntStateOf(-1) }
+                // Reads on opening, on coming back to the app or the dashboard, on request, and every minute
                 val atHome = screen == "home"
                 LaunchedEffect(atHome, resumes, live, syncs, cardio) {
                     if (!live) {
@@ -148,8 +152,9 @@ class MainActivity : ComponentActivity() {
                         return@LaunchedEffect
                     }
                     if (Crashes.safe) return@LaunchedEffect
-                    // Going to another tab isn't a reason to read again. What's there is at most 2 minutes old.
-                    if (!atHome && !asked) delay((health.syncedAt + 120_000 - System.currentTimeMillis()).coerceIn(0L, 120_000L))
+                    // Coming back to the app reads right away, wherever you are in it: you may have just opened the app of your ring or watch. Going to another tab isn't a reason to.
+                    val back = resumes != lastResume; lastResume = resumes
+                    if (!atHome && !asked && !back) delay((health.syncedAt + LOOK_EVERY - System.currentTimeMillis()).coerceIn(0L, LOOK_EVERY))
                     var opened = false
                     while (true) {
                         // Always asks Health Connect again. A pull or the refresh button also drops what's remembered of older days. A read that fails is a banner, and never a crash.
@@ -158,7 +163,7 @@ class MainActivity : ComponentActivity() {
                         opened = opened || health.note == null
                         // Long enough for the indicator to be seen and to settle
                         if (asked) { delay(500); asked = false }
-                        delay(120_000)
+                        delay(LOOK_EVERY)
                     }
                 }
                 val reported = if (live) health.day else samples[mock.mod(samples.size)].let { if (cardio) it else it.copy(activities = emptyList()) }

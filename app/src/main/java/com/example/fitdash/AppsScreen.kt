@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private const val RENPHO = "com.renpho.health"
 /** Apps without a connection of their own, and what does work with each of them today. */
@@ -67,12 +68,12 @@ fun AppsAndDevices(granted: Set<String>?, resumes: Int, changed: () -> Unit, ope
         if (googleOn && googleError == null) Green else if (googleError != null) Orange else Muted) { open(SettingsPage.GOOGLE) }
     if (all || renpho != null) AppCard("Renpho Health", Violet, "Weight and body fat from your scale, through Health Connect",
         if (renpho != null) "Connected. Last weigh-in: ${dayTitle(renpho)}" else "Not set up", if (renpho != null) Green else Muted) { open(SettingsPage.RENPHO) }
-    val latest = ring?.values?.maxOrNull()
+    val latest = ring?.latest?.values?.maxOrNull()
     if (all || latest != null) AppCard("RingConn", Green, "Sleep, steps, heart rate and blood oxygen from your ring, through Health Connect",
         if (latest != null) "Connected. Last reading: ${dayTitle(latest.toLocalDate())}" else "Not set up", if (latest != null) Green else Muted) { open(SettingsPage.RINGCONN) }
     if (!all && !localOn && !googleOn && renpho == null) Text("Nothing is connected yet. Health Connect is the quickest way to start.", Modifier.padding(horizontal = 4.dp, vertical = 8.dp), color = Muted, fontSize = 14.sp)
 
-    val apps = HealthSources.shared.filter { a -> !Health.arrived[a.id].isNullOrEmpty() || HealthKind.entries.any { HealthSources.chosen(context, it) == a.id } }
+    val apps = HealthSources.shared.filter { a -> !Health.arrived[a.id]?.latest.isNullOrEmpty() || HealthKind.entries.any { HealthSources.chosen(context, it) == a.id } }
     if (googleOn || apps.isNotEmpty()) {
         GroupTitle("What Comes First")
         SourceOrder(googleOn, apps, changed)
@@ -80,7 +81,7 @@ fun AppsAndDevices(granted: Set<String>?, resumes: Int, changed: () -> Unit, ope
     if (all) {
         GroupTitle("Other Apps")
         var about by remember { mutableStateOf<Pair<String, String>?>(null) }
-        Rows(*others.map { o -> @Composable { SettingRow(o.first, "How", color = Faint) { about = o } } }.toTypedArray())
+        Rows(*others.map { o -> @Composable { SettingRow(o.first) { about = o } } }.toTypedArray())
         Text("FitDash doesn't connect to these directly. Most of them can share through Health Connect, and then their data is already here.", Modifier.padding(horizontal = 4.dp), color = Muted, fontSize = 13.sp)
         about?.let { (name, text) -> Panel(name, { about = null }) { Text(text, color = Ink, fontSize = 15.sp, lineHeight = 22.sp) } }
     }
@@ -199,43 +200,73 @@ fun RenphoPage(granted: Set<String>?, resumes: Int, ask: (Set<String>) -> Unit) 
     Group { Text("Renpho has no official sign-in for other apps. The unofficial one needs your password and signs you out of Renpho Health on your phone, so FitDash doesn't use it.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp) }
 }
 
-/** What RingConn put into Health Connect during the last week, by name. Null until it was looked up. */
+/** What RingConn put into Health Connect during the last week. Null until it was looked up. */
 @Composable
-private fun ringSeen(granted: Set<String>?, resumes: Int): Map<String, java.time.LocalDateTime>? {
+private fun ringSeen(granted: Set<String>?, resumes: Int): Health.FromApp? {
     val context = LocalContext.current
     LaunchedEffect(granted, resumes) { if (!granted.isNullOrEmpty()) attempt { Health.lookFor(context, RINGCONN) } }
     return Health.arrived[RINGCONN.id]
 }
 
-/** RingConn has no way in for other apps, so this is about the one that does work: Health Connect. It says what really arrived, and what never will. */
+private val clockTime = java.time.format.DateTimeFormatter.ofPattern("h:mm a")
+
+/** RingConn as a source like Google Health, over the one way there is: Health Connect. It says what really arrived and when, and what never will. */
 @Composable
 fun RingConnPage(granted: Set<String>?, resumes: Int, changed: () -> Unit, ask: (Set<String>) -> Unit) {
     val context = LocalContext.current
-    val seen = ringSeen(granted, resumes)
+    val ring = ringSeen(granted, resumes)
+    val on = !ring?.latest.isNullOrEmpty()
+    // Before the first look, nothing is said about it
+    val known = ring != null || granted?.isEmpty() == true
     val available = remember(resumes) { Health.available(context) }
     val missing = remember(granted) { Health.missingFromRing(granted.orEmpty()) }
-    var typing by remember { mutableStateOf(false) }
-    Group {
-        Text(when { !available -> "Health Connect isn't available on this phone"; granted == null -> "Checking…"; seen.isNullOrEmpty() -> "Nothing from RingConn in Health Connect yet"; else -> "Connected through Health Connect" },
-            color = if (seen.isNullOrEmpty()) Muted else Green, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-        seen?.forEach { (name, at) -> Fact(name.replaceFirstChar { it.uppercase() }, dayTitle(at.toLocalDate())) }
-        Text("1. In RingConn, tap Me, then Data Management, then Connect to Health Connect. Tap Sync to Health Connect and allow what you want to share.", color = Ink, fontSize = 15.sp, lineHeight = 21.sp)
-        MainButton("Open RingConn", Modifier.fillMaxWidth()) { openApp(context, RINGCONN.pkg) }
-        Text(if (missing.isEmpty() && granted != null) "2. FitDash may already read what the ring sends." else "2. Let FitDash read ${missing.joinToString(", ").ifEmpty { "sleep, steps and heart rate" }}.", color = Ink, fontSize = 15.sp, lineHeight = 21.sp)
-        if (missing.isNotEmpty() && available) QuietButton("Allow in Health Connect", Modifier.fillMaxWidth()) { ask(Health.permissions(context) + Health.recoveryPermissions + HealthSync.permissions.values) }
-        else QuietButton("Open Health Connect", Modifier.fillMaxWidth(), icon = Ico.Launch) { openHealthConnect(context) }
-        Text("3. Open RingConn once after you wake up, so the ring hands over the night. It shows up here with the next sync.", color = Ink, fontSize = 15.sp, lineHeight = 21.sp)
+    var live by remember(resumes) { mutableStateOf(prefs(context).getBoolean("live", false)) }
+    var typing by remember { mutableStateOf(false) }; var busy by remember { mutableStateOf(false) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val scope = rememberCoroutineScope()
+    // While this page is open, new data shows within seconds of RingConn handing it over
+    LaunchedEffect(granted, resumes, live) {
+        while (live && !granted.isNullOrEmpty()) {
+            if (!busy && attempt { Health.anythingNew(context) }.getOrDefault(false)) { attempt { Health.sync(context, "RingConn") }; attempt { Health.lookFor(context, RINGCONN) } }
+            now = System.currentTimeMillis(); delay(10_000)
+        }
     }
+    Group {
+        Text(when { !available -> "Health Connect isn't available on this phone"; busy -> "Syncing…"; !known -> "Checking…"; on -> "Connected through Health Connect"; else -> "Nothing from RingConn yet" }, color = if (on) Green else Muted, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        if (on) {
+            Fact("Last synced", SyncLog.lookedAt(context)?.let { ago(it, now) } ?: "Not yet")
+            ring?.sentAt?.let { Fact("RingConn last sent data", ago(it, now)) }
+            Rule()
+            ring?.latest?.forEach { (name, at) -> Fact(name.replaceFirstChar { it.uppercase() }, "${dayTitle(at.toLocalDate())}, ${at.format(clockTime)}") }
+        } else Text("RingConn shares with Health Connect, and FitDash reads it there. You set it up once.", color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+        if (on && !live) { Text("FitDash is still showing sample data.", color = Orange, fontSize = 14.sp); MainButton("Use Live Data", Modifier.fillMaxWidth()) { live = true; prefs(context).edit().putBoolean("live", true).apply(); changed() } }
+        else if (on) {
+            MainButton("Sync Now", Modifier.fillMaxWidth(), enabled = !busy) { busy = true; scope.launch {
+                val done = attempt { Health.sync(context, "Refresh", fresh = true); Health.syncBody(context); Health.lookFor(context, RINGCONN) }
+                busy = false; now = System.currentTimeMillis(); changed(); if (done.isFailure) toast(context, "Health Connect couldn't be read. Try again in a moment.")
+            } }
+            QuietButton("Open RingConn", Modifier.fillMaxWidth(), icon = Ico.Launch) { openApp(context, RINGCONN.pkg) }
+            Caption("RingConn decides when it sends something, usually when its own app syncs with the ring. If this looks old, open RingConn for a moment and come back.")
+        }
+    }
+    if (known && !on || granted != null && missing.isNotEmpty()) {
+        GroupTitle("One-Time Setup")
+        Group {
+            Text("1. In RingConn, tap Me, then Data Management, then Connect to Health Connect. Tap Sync to Health Connect and allow what you want to share.", color = Ink, fontSize = 15.sp, lineHeight = 21.sp)
+            if (!on) MainButton("Open RingConn", Modifier.fillMaxWidth()) { openApp(context, RINGCONN.pkg) }
+            Text(if (missing.isEmpty() && granted != null) "2. FitDash may already read what the ring sends." else "2. Let FitDash read ${missing.joinToString(", ").ifEmpty { "sleep, steps and heart rate" }}.", color = Ink, fontSize = 15.sp, lineHeight = 21.sp)
+            if (missing.isNotEmpty() && available) QuietButton("Allow in Health Connect", Modifier.fillMaxWidth()) { ask(Health.permissions(context) + Health.recoveryPermissions + HealthSync.permissions.values) }
+        }
+    }
+    if (on && live) Group { BackgroundSyncRow(resumes) }
     GroupTitle("Put RingConn First")
     Rows(*RINGCONN.kinds.map { kind -> @Composable {
-        var on by remember { mutableStateOf(HealthSources.chosen(context, kind) == RINGCONN.id) }
-        SettingSwitch(if (kind == HealthKind.HEART) "Heart Rate & Blood Oxygen" else kind.label, if (on) "RingConn counts. Other apps fill the days it has nothing for." else "Whichever app has the most for a day counts.", on) {
-            on = it; if (it) HealthSources.choose(context, kind, RINGCONN.id) else HealthSources.unchoose(context, kind); changed() }
+        var first by remember { mutableStateOf(HealthSources.chosen(context, kind) == RINGCONN.id) }
+        SettingSwitch(if (kind == HealthKind.HEART) "Heart Rate & Blood Oxygen" else kind.label, if (first) "RingConn counts. Other apps fill the days it has nothing for." else "Whichever app has the most for a day counts.", first) {
+            first = it; if (it) HealthSources.choose(context, kind, RINGCONN.id) else HealthSources.unchoose(context, kind); changed() }
     } }.toTypedArray())
-    GroupTitle("What Doesn't Come Along")
     Group {
-        Text("RingConn has no direct connection for other apps, so FitDash can't talk to the ring or to a RingConn account. Health Connect is the only way.", color = Ink, fontSize = 14.sp, lineHeight = 20.sp)
-        Text("RingConn doesn't share heart rate variability or its own scores, such as wellness and stress. You can type in what it shows, and it counts toward your baseline.", color = Ink, fontSize = 14.sp, lineHeight = 20.sp)
+        Text("Heart rate variability and RingConn's own scores stay in RingConn. What it shows there, you can type in, and it counts toward your baseline.", color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
         QuietButton("Type In a Reading", Modifier.fillMaxWidth(), icon = Ico.Plus) { typing = true }
     }
     if (typing) ReadingPanel { typing = false }

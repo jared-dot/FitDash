@@ -77,12 +77,11 @@ fun BodyScreen(dao: SetDao, raw: List<BodyEntry>, me: Me, bodySync: BodySync?, t
                 Stat("Body fat", stats.fat?.let { "%.1f%%".format(it.value) } ?: "No data", if (stats.fat == null) t.goalFat?.let { "Goal ${fmt(it)}%" } ?: "No goal set" else if (stats.rawFat?.source == DEXA) "From DEXA" else "Scale estimate", Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                MainButton("Log weight", Modifier.weight(1f)) { logging = true }
-                QuietButton("Set goals", Modifier.weight(1f)) { goals = true }
+                MainButton("Log Weight", Modifier.weight(1f)) { logging = true }
+                QuietButton("Set Goals", Modifier.weight(1f)) { goals = true }
             }
             Segments(listOf("Weight", "Body fat", "Lean mass"), showFat, compact = true) { showFat = it }
-            if (points.isEmpty()) Text(if (every.isEmpty()) (if (lean) "This needs days with both a weight and a body fat." else "Log a reading to start this graph.") else "Nothing in this range. Try a longer one.",
-                Modifier.padding(vertical = 16.dp), color = Muted)
+            if (points.isEmpty()) Group { Text(if (every.isEmpty()) (if (lean) "This needs days with both a weight and a body fat." else "Log a reading to start this graph.") else "Nothing in this range. Try a longer one.", color = Muted, fontSize = 15.sp, lineHeight = 21.sp) }
             else {
                 val goal = if (fat) t.goalFat else if (lean) null else t.goalWeight
                 Column(Modifier.card().padding(10.dp)) {
@@ -154,7 +153,7 @@ fun LogBodyPanel(entries: List<BodyEntry>, close: () -> Unit, save: (BodyEntry) 
     val f = number(fat)
     val valid = (w != null || f != null) && (weight.isBlank() || (w != null && w in 50.0..900.0)) && (fat.isBlank() || (f != null && f in 2.0..75.0))
     val old = entries.firstOrNull { it.date == date.toString() }
-    Panel("Log weight", close, listOf("Cancel" to close, "Save" to if (!valid) null else ({
+    Panel("Log Weight", close, listOf("Cancel" to close, "Save" to if (!valid) null else ({
         // A blank field keeps what that day already had
         save(BodyEntry(date.toString(), w ?: old?.weight, f ?: old?.fat, MANUAL))
         close()
@@ -175,7 +174,7 @@ private fun GoalsPanel(t: Targets, close: () -> Unit, changed: () -> Unit) {
     val p = prefs(LocalContext.current)
     var weight by remember { mutableStateOf(t.goalWeight?.let { fmt(it) }.orEmpty()) }
     var fat by remember { mutableStateOf(t.goalFat?.let { fmt(it) }.orEmpty()) }
-    Panel("Body goals", close, listOf("Cancel" to close, "Save" to {
+    Panel("Body Goals", close, listOf("Cancel" to close, "Save" to {
         p.edit().putString("goal_weight", weight.trim()).putString("goal_fat", fat.trim()).apply()
         changed()
         close()

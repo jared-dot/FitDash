@@ -75,7 +75,6 @@ fun AnalysisSection(w: World, from: LocalDate) {
     Group {
         // Tall enough to see the muscles, and on a phone low enough for what a tap brings up to show below it
         val tall = (LocalConfiguration.current.screenHeightDp * if (wide) 0.60f else 0.47f).coerceIn(320f, 720f).dp
-        if (!wide) Segments(listOf("Front", "Back"), if (back) 1 else 0, compact = true) { back = it == 1 }
         Box(Modifier.fillMaxWidth()) {
             if (wide) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { listOf(false, true).forEach { b ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally) { BodyFigure(b, colors, chosen, ::words, Modifier.height(tall), light, tap); Caption(if (b) "Back" else "Front") } } }

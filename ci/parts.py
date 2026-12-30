@@ -4,14 +4,17 @@ import json, os, re
 PARTS = ['app', 'looks', 'glass', 'food', 'meals', 'data', 'scan', 'ai', 'setup', 'update', 'timer', 'trackers', 'training', 'places', 'alarm']
 # The timer lives by Android's rules for background work, and those change with every version
 VERSIONS = {'timer': [33, 34, 35, 36]}
+# Asked for with "wide", and before a release: what people do most, from Android 14 to 17
+WIDE = {'timer': [33, 34, 35, 36, '37.0'], 'app': [34, 35, 36, '37.0'], 'setup': [34, 35, 36, '37.0'], 'food': [34, '37.0'], 'training': [34, '37.0'], 'places': [34, '37.0'], 'trackers': [34, 36, '37.0'], 'glass': [34, 36, '37.0']}
 
 message = os.environ.get('MESSAGE', '')
 # Typed in when the workflow is started by hand
 if os.environ.get('ASKED'):
     message = f"[emulator: {os.environ['ASKED']}]"
 asked = re.search(r'\[emulator(?::([a-z ,]*))?\]', message)
-if os.environ.get('ALL') == 'true' or asked and not (asked[1] or '').strip():
+wide = os.environ.get('ALL') == 'true' or bool(asked and 'wide' in (asked[1] or ''))
+if os.environ.get('ALL') == 'true' or asked and (asked[1] or '').strip() in ('', 'wide'):
     parts = PARTS
 else:
     parts = [p for p in PARTS + ['credits'] if asked and p in re.split('[ ,]+', asked[1])]
-print('list=' + json.dumps([{'part': p, 'api': api} for p in parts for api in VERSIONS.get(p, [34])]))
+print('list=' + json.dumps([{'part': p, 'api': api} for p in parts for api in (WIDE if wide else VERSIONS).get(p, [34])]))
