@@ -51,7 +51,7 @@ fun AppearancePicker(short: Boolean = false) {
     val now by store.appearance.collectAsState(Appearance(template = Look.now.template))
     val system = isSystemInDarkTheme()
     val locked = now.template.locked
-    remember { Wallpaper.read(context) }
+    remember { Wallpaper.apply { read(context) } }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         AppTemplate.entries.chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

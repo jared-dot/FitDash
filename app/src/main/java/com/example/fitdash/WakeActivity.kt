@@ -1,5 +1,6 @@
 package com.example.fitdash
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -56,6 +57,7 @@ class WakeActivity : ComponentActivity() {
         else if (!isChangingConfigurations && getSystemService(PowerManager::class.java)?.isInteractive == true) Wake.seen(this, false)
     }
     /** The volume keys do nothing here, or the first sleepy press would turn it down. */
+    @SuppressLint("RestrictedApi") // Meant for the library behind it, which passes on what every activity is allowed to override
     override fun dispatchKeyEvent(event: KeyEvent): Boolean = if (event.keyCode in listOf(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_MUTE)) true else super.dispatchKeyEvent(event)
 }
 

@@ -2,6 +2,7 @@ package com.example.fitdash
 
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.os.Build
 import android.util.SizeF
 import android.widget.FrameLayout
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,8 +39,9 @@ fun ColumnScope.WidgetSettings(resumes: Int) {
     val stats by produceState<List<Stat>?>(null, resumes) { value = Widgets.load(context.applicationContext) }
     // The wallpaper itself is off limits to apps, but its main colors aren't
     val backdrop = remember(resumes) {
-        wallpaperColors(context)?.let { w -> listOfNotNull(w.primaryColor, w.secondaryColor, w.tertiaryColor).map { Color(it.toArgb()) } }
-            ?.let { if (it.size == 1) it + it else it } ?: listOf(Color(0xFFFF7A59), Color(0xFFC2417C), Color(0xFF3B2A7A))
+        val w = wallpaperColors(context)
+        val own: List<Color> = if (w == null || Build.VERSION.SDK_INT < 27) emptyList() else listOfNotNull(w.primaryColor, w.secondaryColor, w.tertiaryColor).map { Color(it.toArgb()) }
+        if (own.isEmpty()) listOf(Color(0xFFFF7A59), Color(0xFFC2417C), Color(0xFF3B2A7A)) else if (own.size == 1) own + own else own
     }
     BoxWithConstraints(Modifier.fillMaxWidth().height(172.dp).clip(SmallShape).background(Brush.linearGradient(backdrop)).padding(10.dp)
         .semantics { contentDescription = "Widget preview" }) {

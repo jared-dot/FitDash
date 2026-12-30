@@ -52,9 +52,11 @@ def diary():
     paste_log()
     fill_in('Cooked Meat (g)', '150')
     tap('Copy Prompt')
+    # Android shows what was copied in a little window of its own over the bottom of the screen, and a tap there would be for that
+    time.sleep(8)
     tap('Paste from Clipboard')
     time.sleep(1)
-    shot('24_paste_error')
+    shot('24_paste_error', log=True)
     # The prompt itself was on the clipboard, and its empty form isn't an answer
     expect(shows('the prompt itself') and shows('Raw Clipboard') and shows('Copy Repair Prompt'), 'the prompt was copied, and an unusable answer is explained')
     tap('Raw Clipboard', exact=False)

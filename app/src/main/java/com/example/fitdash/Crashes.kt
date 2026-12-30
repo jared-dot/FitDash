@@ -76,7 +76,8 @@ object Crashes {
     private fun early(c: Context) = File(folder(c), "early")
     private fun settled(c: Context) = File(folder(c), "settled")
     fun version(c: Context): String = runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull() ?: "?"
-    private fun code(c: Context): Long = runCatching { c.packageManager.getPackageInfo(c.packageName, 0).longVersionCode }.getOrDefault(0)
+    @Suppress("DEPRECATION")
+    private fun code(c: Context): Long = runCatching { c.packageManager.getPackageInfo(c.packageName, 0).let { if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else it.versionCode.toLong() } }.getOrDefault(0)
     private fun phone() = "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (${Build.VERSION.SDK_INT})"
 
     fun listen(app: Application) {

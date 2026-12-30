@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 /*
  * Where health data comes from. Health Connect on this phone is always there and comes first, and a source with an account of its own can stand next to it.
@@ -165,7 +166,7 @@ fun recoveryFacts(d: Day): List<Pair<String, String>> {
     val n = d.night
     val stages = listOfNotNull(n?.deep?.let { "deep" to it }, n?.rem?.let { "REM" to it }, n?.light?.let { "light" to it }, n?.awake?.let { "awake" to it }).filter { it.second > 0 }
     // Only with stages, because without them nobody knows how long you lay awake
-    val efficiency = n?.takeIf { it.minutes > 0 && it.awake != null && (it.deep != null || it.rem != null || it.light != null) }?.let { it.minutes * 100 / (it.minutes + it.awake!!) }
+    val efficiency = n?.takeIf { it.minutes > 0 && it.awake != null && (it.deep != null || it.rem != null || it.light != null) }?.let { (it.minutes * 100.0 / (it.minutes + it.awake!!)).roundToInt() }
     return listOfNotNull(
         r?.resting?.let { "Resting heart rate" to "$it bpm" + (d.restingAvg?.let { a -> ", $a on average" } ?: "") },
         r?.hrv?.let { "Heart rate variability" to "$it ms" },

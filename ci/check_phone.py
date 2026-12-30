@@ -154,6 +154,10 @@ def saying_no():
     time.sleep(1.2)
     tap('Save', scroll=False)
     time.sleep(1.5)
+    # It asks once more, because an alarm can't show itself without them
+    if find('Don’t allow'):
+        tap('Don’t allow', scroll=False)
+        time.sleep(1)
     expect(sql('SELECT count(*) FROM WakeAlarm WHERE active=1') == '1' and f'{PKG}.WAKE' in sh('dumpsys alarm'), 'an alarm is set')
     shot('72_alarm', log=True)
     waiting = lambda: len(re.findall(r'tag=\*walarm\*:[^\n]*WAKE', sh('dumpsys alarm')))

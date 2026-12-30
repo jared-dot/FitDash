@@ -89,6 +89,8 @@ fun sleepScoreOf(asleep: Double, goal: Double, deep: Double?, rem: Double?, awak
     val long = ((asleep / goal - 0.4) / 0.6).coerceIn(0.0, 1.0); val good = ((deep + rem) / asleep / 0.45).coerceIn(0.0, 1.0); val calm = ((asleep / (asleep + awake) - 0.65) / 0.27).coerceIn(0.0, 1.0)
     return (50 * long + 25 * good + 25 * calm).roundToInt()
 }
+/** The day with that score, so the Sleep card, the Sleep page and the coach all have the same one. */
+fun Day.scored(goal: Int): Day = copy(sleepScore = night?.let { sleepScoreOf(it.minutes.toDouble(), goal.toDouble(), it.deep?.toDouble(), it.rem?.toDouble(), it.awake?.toDouble()) })
 fun scoreWord(score: Int) = if (score >= 90) "Excellent" else if (score >= 80) "Good" else if (score >= 60) "Fair" else "Poor"
 const val SCORE_NOTE = "FitDash works this out itself, because Google Health and RingConn don't share theirs. Up to 50 points are for time asleep against your goal, 25 for deep and REM sleep, and 25 for how little of the night you lay awake. From 80 it's good, and from 90 excellent.\n\nWatches and rings estimate stages from movement and heart rate, so read it as a trend."
 

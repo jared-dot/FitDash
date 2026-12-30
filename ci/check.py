@@ -124,8 +124,7 @@ def strength():
     sh('input swipe 540 1500 540 700 300')
     time.sleep(1)
     shot('03b_standards_more')
-    sh('input swipe 540 700 540 1700 200')
-    time.sleep(1)
+    up()
     tap('Exercise Mapping', scroll=False)
     shot('03c_mapping')
     tap('Lat Pulldown')
@@ -382,7 +381,9 @@ def remember_setting(**changes):
     path = f'{DATA}/shared_prefs/settings.xml'
     sh(f'am force-stop {PKG}')
     time.sleep(1)
-    tree = ElementTree.fromstring(sh(f'cat {path}'))
+    text = sh(f'cat {path} 2>/dev/null')
+    # The first release only has the file once something was changed
+    tree = ElementTree.fromstring(text or '<map></map>')
     for name, value in changes.items():
         for old in [x for x in tree if x.get('name') == name]:
             tree.remove(old)
@@ -393,6 +394,8 @@ def remember_setting(**changes):
     with open('settings.xml', 'w', encoding='utf-8') as f:
         f.write(ElementTree.tostring(tree, encoding='unicode'))
     adb('push', 'settings.xml', '/data/local/tmp/settings.xml')
+    if not text:
+        sh(f'mkdir -p {DATA}/shared_prefs; touch {path}; chown -R $(stat -c %u:%g {DATA}) {DATA}/shared_prefs; chmod 771 {DATA}/shared_prefs; chmod 660 {path}; restorecon -R {DATA}/shared_prefs')
     sh(f'cat /data/local/tmp/settings.xml > {path}')
 
 
@@ -559,7 +562,7 @@ def sheets(mode):
     shot(f'54r_{mode}_alarms', log=True)
     fresh()
     card('Sleep')
-    expect(shows('Deep • ', False) and find('REM • ', False) and find('Light • ', False) and find('Total awake • ', False), 'the night is a timeline with a row for each stage')
+    expect(shows('Deep • ') and find('REM • ', False) and find('Light • ', False) and find('Total awake • ', False), 'the night is a timeline with a row for each stage')
     shot(f'54s_{mode}_night', log=True)
     fresh()
     open_log()
@@ -1153,6 +1156,10 @@ def home_day():
 
 def food_parts():
     """Everything about food is next to the diary."""
+    # What was eaten before the update isn't needed anymore, and this wants an empty day
+    sh(f'am force-stop {PKG}')
+    sql('DELETE FROM FoodLogEntry')
+    sh(f'chown $(stat -c %u:%g {DATA}/databases) {DB}*')
     part('Food')
     expect(find('Diary') and find('Nutrition') and find('Recipes') and not find('Plan'), 'the diary has its parts')
     expect(len([x for x in nodes() if re.search(r'day, (logged|today|nothing|still)', x[0] + x[1])]) == 7, 'and the week as seven circles')

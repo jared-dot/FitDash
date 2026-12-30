@@ -147,6 +147,8 @@ class NutritionPageTest {
     @Test fun `the score is worked out from what's known`() {
         assertEquals("Fair", scoreWord(sleepScoreOf(336.0, 480.0, 70.0, 72.0, 84.0)!!)); assertEquals(100, sleepScoreOf(480.0, 480.0, 110.0, 110.0, 20.0)); assertNull("not without stages", sleepScoreOf(480.0, 480.0, null, null, null))
         assertTrue(sleepScoreOf(200.0, 480.0, 20.0, 20.0, 90.0)!! < 40)
+        val n = sampleNight()
+        assertEquals("the same on Home as on the Sleep page", sleepScoreOf(n.minutes.toDouble(), 480.0, n.deep!!.toDouble(), n.rem!!.toDouble(), n.awake!!.toDouble()), samples[0].scored(480).sleepScore); assertNull("and none for a night without stages", samples[1].scored(480).sleepScore)
     }
 
     @Test fun `the background only looks when it was asked to, and with live data`() {

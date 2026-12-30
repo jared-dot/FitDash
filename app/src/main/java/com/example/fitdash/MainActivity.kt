@@ -166,7 +166,7 @@ class MainActivity : ComponentActivity() {
                         delay(LOOK_EVERY)
                     }
                 }
-                val reported = if (live) health.day else samples[mock.mod(samples.size)].let { if (cardio) it else it.copy(activities = emptyList()) }
+                val reported = (if (live) health.day else samples[mock.mod(samples.size)].let { if (cardio) it else it.copy(activities = emptyList()) }).scored(t.sleepMin)
                 val details by myDetails.collectAsState(emptyList())
                 // What the coach gets to see of today and the week before it, item by item
                 val iso = LocalDate.now().toString()

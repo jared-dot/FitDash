@@ -27,8 +27,9 @@ fun glassLook(p: SharedPreferences) = GlassLook().let {
 /** Auto reads the wallpaper: a bright one gets light glass with dark text, anything else dark glass. */
 fun darkGlass(c: Context, style: Int): Boolean {
     if (style != 0) return style == 2
-    val colors = wallpaperColors(c) ?: return c.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    return if (Build.VERSION.SDK_INT >= 31) colors.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT == 0
+    val colors = wallpaperColors(c)
+    return if (Build.VERSION.SDK_INT < 27 || colors == null) c.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        else if (Build.VERSION.SDK_INT >= 31) colors.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT == 0
         else Color(colors.primaryColor.toArgb()).luminance() < 0.4f
 }
 

@@ -63,6 +63,7 @@ import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -518,6 +519,9 @@ fun Panel(title: String, close: () -> Unit, buttons: List<Pair<String, (() -> Un
     val high = LocalConfiguration.current.screenHeightDp
     val tallest = (high * if (p.glass && rises) 0.9f else 0.84f).dp
     val shape = if (p.glass) RoundedCornerShape(if (rises) 34.dp else 30.dp) else if (p.you) (if (rises) SheetShape else DialogShape) else CardShape
+    // A field on the page behind it lets go, or closing this would bring the keyboard back and jump up to that field
+    val page = LocalFocusManager.current
+    LaunchedEffect(Unit) { page.clearFocus() }
     Dialog(close, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         val dim = if (p.glass) (if (p.dark) 0.45f else 0.2f) else if (p.you) 0.32f else if (p.dark) 0.6f else 0.42f
