@@ -158,7 +158,7 @@ cd FitDash
 gradle assembleDebug
 ```
 
-The APK ends up in `app/build/outputs/apk/debug`. Every push to `main` also builds one on GitHub in a few minutes. Before a release, the app is also walked through on real Android versions in emulators. [SIGNING.md](SIGNING.md) explains the signing key.
+The APK ends up in `app/build/outputs/apk/debug`. Every push to `main` also builds one on GitHub in a few minutes. Before a release, the app is also walked through on Android 13 to 17 in emulators, and installed over earlier releases with data in them. [SIGNING.md](SIGNING.md) explains the signing key.
 
 </details>
 

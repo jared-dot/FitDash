@@ -214,11 +214,14 @@ def saying_no():
     time.sleep(3)
     alive('a refresh with nothing allowed')
     # What runs in the background
-    jobs = sorted(set(re.findall(rf'JOB #u?\w*?/(-?\d+): \w+ {re.escape(PKG)}/', sh('dumpsys jobscheduler'))))
-    for job in jobs:
-        sh(f'cmd jobscheduler run -f {PKG} {job}')
+    # From Android 14 on, a job can have the name of whoever made it in front of its number
+    jobs = sorted(set(re.findall(rf'JOB (?:([\w.]+):)?#?\w+/(-?\d+): \w+ {re.escape(PKG)}/', sh('dumpsys jobscheduler'))))
+    for space, job in jobs:
+        print('note:', sh(f"cmd jobscheduler run -f {'-n ' + space if space else ''} {PKG} {job}").strip())
     time.sleep(6)
-    print(f'note: ran {len(jobs)} background jobs')
+    print(f'note: ran {len(jobs)} background jobs: {jobs}')
+    if not jobs:
+        print('\n'.join(x for x in sh('dumpsys jobscheduler').splitlines() if PKG in x)[:1500])
     alive('the background jobs')
     # Allowed, and taken back while the app is open
     if api() >= 34:
