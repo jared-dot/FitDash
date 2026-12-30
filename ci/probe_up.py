@@ -19,11 +19,13 @@ def crash():
 
 
 boot()
+# Without a network, no update is offered on top of the page
+sh('svc wifi disable; svc data disable; settings put global airplane_mode_on 1')
 for old in olds:
     adb('uninstall', PKG); time.sleep(4)
     print(f'##### {old}', adb('install', old).strip()[-40:], flush=True)
-    start(); skip_setup(); time.sleep(1)
-    tabs = [x[0] for x in nodes() if x[3] > 2150 and x[0]] or ['Home']
+    start(); skip_setup(); time.sleep(1.5)
+    tabs = [x[0] for x in nodes() if x[3] > 2100 and x[0]] or ['Home']
     print('tabs', tabs, flush=True)
     spots = [[t] for t in dict.fromkeys(tabs)] + ([['Food', 'Plan'], ['Food', 'Recipes'], ['Workouts', 'Programs']] if '1.1.0' in old else []) + [['Settings']]
     for spot in spots:
@@ -33,7 +35,7 @@ for old in olds:
             if i and spot[0] != 'Settings': open_tab(s)
             else: tap(s, scroll=False)
             time.sleep(1.2)
-        at = [x[0] for x in nodes() if x[0]][:6]
+        at = [x[0][:30] for x in nodes() if x[0]][:9]
         sh('input keyevent HOME'); time.sleep(3)
         adb('logcat', '-b', 'crash', '-c')
         ok = 'Success' in adb('install', '-r', new)
