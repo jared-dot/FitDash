@@ -1662,6 +1662,8 @@ def older():
             launch()
             print(f"note: the last release {'opens' if sh(f'pidof {PKG}').strip() else 'closes'} after {name}, with version {sql('PRAGMA user_version')} of the data")
             sh(f'am force-stop {PKG}')
+            # That was the last release's own crash. From here on, every crash is this version's.
+            adb('logcat', '-c')
         expect('Success' in adb('install', '-r', sys.argv[1]), f'this version installs over {name}')
         launch()
         expect(find('Settings'), f'and opens after {name}')
