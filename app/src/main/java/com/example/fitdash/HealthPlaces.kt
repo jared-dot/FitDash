@@ -307,13 +307,15 @@ fun SleepPlace(w: World, night: LocalDate, turn: (LocalDate) -> Unit) {
     if (latest == null) Empty(Ico.Clock, "No sleep recorded yet", "Nights from your watch, ring or phone show up here once they arrive in Health Connect.", "Apps & Devices") { w.settings(SettingsPage.APPS) }
     else if (slept == null) Group { Text("Nothing recorded for this night", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium); MoreRow("Show the Latest Night" to { turn(latest) }) }
     else {
-        val stages = kinds.map { of(it)[night] }; val awake = of(TrackKind.AWAKE)[night]
-        val line = remember(daily, night) { daily.firstOrNull { it.kind == TrackKind.LINE && it.date == "$night" }?.let { NightLine.read(it.note) } }
+        // Last night is on Home before it's among the saved ones, and the sample night only ever is there
+        val own = w.day.night.takeIf { night == today && kinds.none { k -> of(k)[night] != null } }
+        val stages = if (own != null) listOf(own.deep, own.rem, own.light, own.awake).map { it?.toDouble() } else kinds.map { of(it)[night] }; val awake = stages[3]
+        val line = remember(daily, night, own) { daily.firstOrNull { it.kind == TrackKind.LINE && it.date == "$night" }?.let { NightLine.read(it.note) } ?: own?.line }
         SleepTiles(slept, goal, sleepScoreOf(slept, goal, stages[0], stages[1], awake)) { scoring = true }
         Group {
             if (line != null) Hypnogram(line) else if (stages.any { it != null }) SleepStages(SleepNight(slept.roundToInt(), deep = stages[0]?.roundToInt(), rem = stages[1]?.roundToInt(), light = stages[2]?.roundToInt(), awake = awake?.roundToInt())) else Caption("Its source didn't record stages.")
         }
-        val bed = of(TrackKind.BED)[night]; val up = of(TrackKind.WAKE)[night]
+        val bed = of(TrackKind.BED)[night] ?: own?.bed?.toDouble(); val up = of(TrackKind.WAKE)[night] ?: own?.wake?.toDouble()
         if (bed != null || up != null || awake != null) Group {
             if (bed != null) Fact("Asleep from", clock(bed.roundToInt())); if (up != null) Fact("Awake at", clock(up.roundToInt()))
             if (awake != null) Fact("Sleep efficiency", "${(slept / (slept + awake) * 100).roundToInt()}%")

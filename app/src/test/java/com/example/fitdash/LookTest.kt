@@ -39,6 +39,10 @@ class LookTest {
 
     @Test fun `the signature colors are what they always were`() {
         assertEquals(listOf(Color(0xFF0A0A0D), Color(0xFF141419), Color.White, Color(0xFFF2A7C3), Color(0xFF7FE3CF), Color(0xFFB9A2FF), Color(0xFFF2D36B)), Night.run { listOf(bg, card, ink, accent, main.teal, main.violet, main.gold) })
+        // Every one of them, as in 1.1.2
+        val pastel = Hues(Color(0xFFF2A7C3), Color(0xFF7FE3CF), Color(0xFFB9A2FF), Color(0xFFF2D36B), Color(0xFF7FB8FF), Color(0xFFFFA76B), Color(0xFFFF6B6B), Color(0xFF7DDC8A))
+        assertEquals(Palette(AppTemplate.GTA6, true, Color(0xFF0A0A0D), Color(0xFF141419), Color(0xFF1C1C23), Color(0xFF1A1F28), Color(0xFF141419), Color(0xFF0A0A0D), Color(0xFF33333D), Color(0x24FFFFFF), Color(0x2EFFFFFF),
+            Color.White, Color(0xFFD5D5DE), Color(0xFFABABB8), Color(0xFF7A7A86), Color(0xFF6A6A75), pastel, pastel, pastel, pastel.pink, Color(0xFF43293A), Color.White, Color.White, Color.White), Night)
         Look.show(Night)
         assertEquals("dark text on every pastel button", List(8) { Night.bg }, Night.main.run { listOf(pink, teal, violet, gold, blue, orange, red, green) }.map { textOn(it) })
     }

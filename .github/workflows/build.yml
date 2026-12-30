@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       checks: ${{ steps.checks.outputs.list }}
+      lint: ${{ steps.checks.outputs.lint }}
     steps:
       - uses: actions/checkout@v5
       # Which parts of the app the emulators try below. See ci/parts.py.
@@ -94,6 +95,35 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
+  # Android's own checker, next to the emulators: whenever all of them are asked for, and with the word "lint".
+  lint:
+    needs: build
+    if: needs.build.outputs.lint == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '9.8.0'
+      - name: Install the Android SDK
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (set +o pipefail; yes 2>/dev/null | "$sdk" --licenses > /dev/null)
+          "$sdk" --install 'platforms;android-37.0' 'build-tools;36.0.0' > /dev/null
+      - run: gradle lintDebug --build-cache --stacktrace
+      - if: always()
+        run: grep -aE "(error|warning):|^[0-9]+ errors" -i app/build/reports/lint-results-debug.txt | sort | uniq -c | sort -rn | head -150 || true
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: lint
+          path: app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
+
   # Tries the APK above on emulators, which takes a quarter of an hour. It never holds up the build: app-debug can be downloaded as soon as `build` is done. A check that fails does fail the run, and then it can't be released.
   # It runs when you start this workflow yourself, for release tags, and for a push with [emulator] in its commit message.
   # [emulator: ai scan] tries only those two parts. Everyday pushes end with the APK.
@@ -101,7 +131,7 @@ jobs:
     needs: build
     if: needs.build.outputs.checks != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
@@ -116,12 +146,12 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           pip install -q pillow
       # What people have now, to install this build over it
-      - if: matrix.part == 'trackers'
+      - if: matrix.part == 'trackers' || matrix.part == 'upgrade'
         run: |
           gh release download --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output old.apk
-          # And two from long before, because people skip releases
+          # And ones from before, because people skip releases
           mkdir older
-          for v in v0.9.1 v1.0.7; do gh release download $v --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output older/$v.apk; done
+          for v in v0.9.1 v1.0.7 v1.1.0 v1.1.1 v1.1.2; do gh release download $v --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --output older/$v.apk; done
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: reactivecircus/android-emulator-runner@v2
@@ -132,7 +162,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           # Real glass crashes the emulator's usual graphics
-          emulator-options: -no-window -gpu ${{ matrix.part == 'glass' && 'swangle_indirect' || 'swiftshader_indirect' }} -no-snapshot -noaudio -no-boot-anim
+          emulator-options: -no-window -gpu ${{ (matrix.part == 'glass' || matrix.part == 'phone') && 'swangle_indirect' || 'swiftshader_indirect' }} -no-snapshot -noaudio -no-boot-anim
           script: python3 ci/check.py app-debug.apk ${{ matrix.part }}
         env:
           OLD_APK: old.apk

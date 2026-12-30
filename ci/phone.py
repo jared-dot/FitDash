@@ -324,7 +324,7 @@ def fresh():
 HUBS = {'Goals & Body': ('Calories & Macros', 'Target Weight', 'Body Profile & DEXA', 'Strength Level', 'Daily & Weekly Goals', 'Active Day'), 'Workouts': ('Workout Defaults', 'Main Lift or Done Tired', 'Exercise Muscles', 'Deleted Exercises'),
         'Food': ('Meals', 'Nutrient Goals', 'Allergies & Diet', 'Food Databases', 'Portion References'), 'Appearance': ('Dashboard Cards', 'Home Screen Widgets', 'Units'),
         'Notifications': ('Reminders', 'Quick Logging & Automation'), 'AI & Coach': ('AI Provider', 'Without an API Key'), 'Updates & Setup': ('Check for Updates', 'Install Update', 'Re-run Setup Guide', 'Check on Startup', 'Crash Log'), 'Credits & Support': ('Support on Ko-fi',),
-        'Apps & Devices': ('Health Connect', 'Google Health', 'Renpho Health', 'RingConn'), 'Sleep & Bedtime': ('Alarms & Sound',)}
+        'Apps & Devices': ('Health Connect', 'Google Health', 'Renpho Health', 'RingConn')}
 
 
 def settings_page(row):
@@ -372,6 +372,11 @@ def alive(where):
 
 def sql(query):
     return sh(f'sqlite3 {DB} "{query}"').strip()
+
+
+def api():
+    """Android's number for its version: 33 is Android 13, and 37 is Android 17."""
+    return int(sh('getprop ro.build.version.sdk').strip() or 0)
 
 
 def boot():

@@ -2,7 +2,7 @@
 import datetime, glob, json, random, sys, time, traceback
 from xml.etree import ElementTree
 from phone import *
-import check_food, check_setup
+import check_food, check_phone, check_setup
 
 BENCH = 'Flat Barbell Bench Press'
 EXTRAS = ['EZ-Bar Preacher Curl', 'Lateral Raise', 'Cable Crossover', 'Hanging Leg Raise', 'Triceps Pushdown', 'Barbell Shrug', 'Calf Raise', 'Face Pull']
@@ -552,6 +552,10 @@ def sheets(mode):
     shot(f'54q_{mode}_alarm', log=True)
     tap('Save', scroll=False)
     time.sleep(1.5)
+    # Android's own question, which would still be there after the app was closed
+    if find('Don’t allow'):
+        tap('Don’t allow', scroll=False)
+        time.sleep(1)
     shot(f'54r_{mode}_alarms', log=True)
     fresh()
     card('Sleep')
@@ -1204,7 +1208,7 @@ def health_parts():
     shot('83_recovery', log=True)
     open_tab('Sleep')
     time.sleep(1)
-    expect(find('Last Night') and shows('Balance & Rhythm'), 'sleep has its details')
+    expect(find('Last Night') and shows('Sleep stages from ', False) and shows('Balance & Rhythm'), 'sleep has its night and its details')
     up()
     shot('83_sleep', log=True)
     open_tab('Vitals')
@@ -1439,6 +1443,7 @@ def alarm():
     expect(count('WakeAlarm WHERE recheck=10 AND days=63') == 1 and 'wake_rise_' in sh(f'cat {DATA}/shared_prefs/settings.xml'), 'every change is kept with this alarm')
     back()
     time.sleep(1)
+    card('Sleep')
     expect(find('Alarm at ', False), 'and the Sleep card says when it rings')
     shot('90_home_alarm', log=True)
     tap('Alarm at ', exact=False, scroll=False)
@@ -1692,6 +1697,17 @@ def dashboard_cards():
     alive('the dashboard cards')
 
 
+def look_at(l, t, r, b):
+    """This part of the screen, in grays."""
+    return Image.open(io.BytesIO(subprocess.run(['adb', 'exec-out', 'screencap', '-p'], capture_output=True).stdout)).convert('L').crop((l, t, r, b))
+
+
+def slots(before, after, n=8):
+    """In how many of the columns of a chart something is different."""
+    wide = before.width // n
+    return sum(sum(1 for a, z in zip(before.crop((i * wide, 0, (i + 1) * wide, before.height)).getdata(), after.crop((i * wide, 0, (i + 1) * wide, after.height)).getdata()) if abs(a - z) > 40) > 60 for i in range(n))
+
+
 def meals_and_recipes():
     """A meal with another name keeps its foods, and foods that are eaten together go into the diary with one tap."""
     foods = sql("SELECT count(*) FROM FoodLogEntry WHERE meal='Lunch'")
@@ -1708,6 +1724,10 @@ def meals_and_recipes():
     sh(f'am force-stop {PKG}')
     sql("INSERT INTO SavedRecipe(id,name,servings,lastUsed,uses,kind) VALUES(70,'Usual Breakfast',1,0,0,'MEAL'),(71,'Rice Bowl',2,0,0,'RECIPE'); INSERT INTO RecipeIngredient(recipeId,position,name,amountText,grams,kcal,protein,carbs,fat) "
         "VALUES(70,0,'Oats','80 g',80,300,10,54,5),(70,1,'Eggs','2 pcs',110,155,13,1,11),(71,0,'Rice','200 g',200,260,5,56,1)")
+    # And some days before this one, for the week and the month
+    now = datetime.date.fromisoformat(check_food.today())
+    for back_by, kcal in ((1, 1842), (2, 1507), (3, 2105), (5, 990)):
+        put('FoodLogEntry', date=str(now - datetime.timedelta(days=back_by)), meal='Dinner', name='Earlier Dinner', source='LOCAL', amount=100, unit='GRAM', amountText='100 g', grams=100, kcal=kcal, protein=kcal / 20, carbs=kcal / 10, fat=kcal / 22.5, at=1)
     sh(f'chown $(stat -c %u:%g {DATA}/databases) {DB}*')
     part('Food', 'Recipes')
     expect(find('Rice Bowl') and not find('Usual Breakfast'), 'recipes and meals are apart')
@@ -1749,15 +1769,16 @@ def meals_and_recipes():
         expect(find('This Week') and not find('Week') and lit(name), f'{name} has its week')
         if name != 'Nutrients':
             # A tap anywhere on it puts the numbers on all of them
-            bars = lambda: [x[0] for x in nodes() if re.fullmatch(r'[0-9]{1,2},?[0-9]{3}', x[0]) and x[3] < 1300]
-            before = len(bars())
-            tap('Average, ', exact=False, scroll=False)
-            time.sleep(0.8)
+            monday = now - datetime.timedelta(days=now.weekday())
+            logged = int(sql(f"SELECT count(DISTINCT date) FROM FoodLogEntry WHERE date BETWEEN '{monday}' AND '{now}'"))
+            l, t, r, b = find('Average, ', False)[5]
+            before = look_at(l, t, r, b)
+            touch(l + 30, b - 200)
             shot('88_bars_' + name.lower(), log=True)
-            expect(len(bars()) >= before + 2, f'{name}: a tap puts the calories on every bar: {bars()}')
-            tap('Average, ', exact=False, scroll=False)
+            expect(slots(before, look_at(l, t, r, b)) == logged + 1, f'{name}: a tap at its edge puts a number on each of the {logged} bars and the average: {slots(before, look_at(l, t, r, b))}')
+            touch((l + r) // 2, t + 40)
             time.sleep(0.8)
-            expect(len(bars()) == before, 'and another one takes them away')
+            expect(slots(before, look_at(l, t, r, b)) == 0, 'and another one somewhere else takes them away')
         tap('This Week', scroll=False)
         time.sleep(0.8)
         tap('Day', scroll=False)
@@ -1831,10 +1852,37 @@ def upgraded():
     alive('the upgrade')
 
 
+def put(table, **values):
+    """Adds a row to a table of whatever version of the app. Columns this version doesn't have are left out, and what it insists on is empty."""
+    row = {}
+    for line in sql(f'PRAGMA table_info({table})').splitlines():
+        _, name, kind, must, default, key = line.split('|')[:6]
+        if name in values:
+            row[name] = values[name]
+        elif must == '1' and not default and key == '0':
+            row[name] = '' if 'TEXT' in kind.upper() else 0
+    cells = ','.join("'" + v + "'" if isinstance(v, str) else str(v) for v in row.values())
+    sh(f"sqlite3 {DB} \"INSERT INTO {table}({','.join(row)}) VALUES({cells})\"")
+
+
+def everything():
+    """All that's saved, as {table: (its columns, its rows)}."""
+    tables = [t for t in sql("SELECT name FROM sqlite_master WHERE type='table'").splitlines() if not t.startswith(('android_', 'room_', 'sqlite_'))]
+    kept = {}
+    for t in tables:
+        columns = [line.split('|')[1] for line in sql(f'PRAGMA table_info({t})').splitlines()]
+        kept[t] = (columns, rows_of(t, columns))
+    return kept
+
+
+def rows_of(table, columns):
+    return sorted(sh(f"sqlite3 {DB} \"SELECT {','.join('quote(' + c + ')' for c in columns)} FROM {table}\"").strip().splitlines())
+
+
 def older():
-    """People don't install every release. This one also has to open what much older ones left behind."""
+    """People don't install every release. This one also has to open what each of the earlier ones left behind, with all of it still there."""
     apks = sorted(glob.glob('older/*.apk'))
-    expect(len(apks) >= 2, f'there are older releases to start from: {apks}')
+    expect(len(apks) >= 5, f'there are older releases to start from: {apks}')
     for old in apks:
         name = os.path.basename(old)[:-4]
         adb('uninstall', PKG)
@@ -1845,29 +1893,62 @@ def older():
         sh('svc wifi disable; svc data disable')
         launch()
         skip_setup()
+        expect(find('Settings'), f'{name} opens on this Android')
         before = sql('PRAGMA user_version')
         sh(f'am force-stop {PKG}')
         day = check_food.today()
-        sh(f"sqlite3 {DB} \"INSERT INTO SetEntry(date,exercise,category,weight,reps,notes,position,superset,done,sessionRole,roleFrom) VALUES('{day}','Old Row','Back',100,5,'',1,0,1,'PRIMARY','YOU')\"")
-        sh(f"sqlite3 {DB} \"INSERT INTO SavedRecipe(name,servings,lastUsed,uses) VALUES('Old Stew',2,1,1)\"")
-        expect(count("SetEntry WHERE exercise='Old Row'") == 1 and count("SavedRecipe WHERE name='Old Stew'") == 1, f'{name} has a workout and a recipe, in version {before} of the data')
-        if old == apks[-1]:
-            # Someone may have been through the last release on the way here. 1.1.1 couldn't open this data, and closed each time.
-            expect('Success' in adb('install', '-r', os.environ['OLD_APK']), f'the last release installs over {name}')
+        put('SetEntry', date=day, exercise='Old Row', category='Back', weight=100, reps=5, position=1, done=1, sessionRole='PRIMARY', roleFrom='YOU')
+        put('SavedRecipe', name='Old Stew', servings=2, lastUsed=1, uses=1, kind='RECIPE')
+        put('FoodLogEntry', date=day, meal='Dinner', name='Old Adobo', source='LOCAL', amount=100, unit='GRAM', amountText='100 g', grams=100, kcal=250, protein=20, carbs=5, fat=15, at=1)
+        put('BodyEntry', date=day, weight=171.4, fat=17.5, source='You')
+        sh(f'chown $(stat -c %u:%g {DATA}/databases) {DB}*')
+        remember_setting(goal_weight='158.5')
+        put_in = {t: count(where) for t, where in (('SetEntry', "SetEntry WHERE exercise='Old Row'"), ('SavedRecipe', "SavedRecipe WHERE name='Old Stew'"), ('FoodLogEntry', "FoodLogEntry WHERE name='Old Adobo'"), ('BodyEntry', 'BodyEntry WHERE weight=171.4'))}
+        expect(set(put_in.values()) == {1}, f'{name} has a workout, a recipe, a dinner and a weigh-in, in version {before} of the data: {put_in}')
+        # It has to be able to open that itself
+        launch()
+        expect(find('Settings'), f'{name} opens with them')
+        sh(f'am force-stop {PKG}')
+        if name == 'v1.0.7':
+            # Someone may have been through 1.1.1 on the way here. It couldn't open this data, and closed each time.
+            expect('Success' in adb('install', '-r', 'older/v1.1.1.apk'), f'1.1.1 installs over {name}')
             launch()
             launch()
-            print(f"note: the last release {'opens' if sh(f'pidof {PKG}').strip() else 'closes'} after {name}, with version {sql('PRAGMA user_version')} of the data")
+            print(f"note: 1.1.1 {'opens' if sh(f'pidof {PKG}').strip() else 'closes'} after {name}, with version {sql('PRAGMA user_version')} of the data")
             sh(f'am force-stop {PKG}')
-            # That was the last release's own crash. From here on, every crash is this version's.
+            # That was its own crash. From here on, every crash is this version's.
             adb('logcat', '-c')
+        had = everything()
         expect('Success' in adb('install', '-r', sys.argv[1]), f'this version installs over {name}')
         launch()
-        expect(find('Settings'), f'and opens after {name}')
-        expect(sql('PRAGMA user_version') == '14' and count("SetEntry WHERE exercise='Old Row' AND roleFrom='YOU'") == 1 and count("SavedRecipe WHERE name='Old Stew' AND kind='RECIPE'") == 1, f'with everything {name} had')
+        expect(find('Settings') and not find("couldn't open", False) and not find("can't read", False), f'and opens after {name}')
+        expect(sql('PRAGMA user_version') == '14' and sql('PRAGMA integrity_check') == 'ok', f"{name}: the data is brought up to date, and sound: {sql('PRAGMA user_version')}")
+        # The app was open for a moment and may have added to it, but nothing that was there can be gone or different
+        lost = {}
+        for table, (columns, rows) in had.items():
+            now = [line.split('|')[1] for line in sql(f'PRAGMA table_info({table})').splitlines()]
+            same = [c for c in columns if c in now]
+            if same != columns:
+                lost[table] = f'columns {[c for c in columns if c not in now]}'
+            gone = [x for x in rows if x not in rows_of(table, columns)] if same == columns else []
+            if gone:
+                lost[table] = gone[:3]
+        expect(not lost, f'{name}: all {sum(len(r) for _, r in had.values())} rows in {len(had)} tables are as they were: {lost}')
+        expect(setting('goal_weight') == '158.5', f'{name}: and so are the settings')
+        expect(count("SetEntry WHERE exercise='Old Row' AND roleFrom='YOU'") == 1 and count("SavedRecipe WHERE name='Old Stew' AND kind='RECIPE'") == 1, f'{name}: the workout has its tag and the recipe is a recipe')
+        check_food.open_diary()
+        expect(shows('Old Adobo'), f'{name}: the dinner is in the diary')
+        up()
+        open_tab('Recipes')
+        time.sleep(1.5)
+        expect(shows('Old Stew'), f'{name}: the recipe is with the recipes')
         launch()
+        fresh()
+        open_log()
+        expect(shows('Old Row'), f'{name}: the workout is in the log')
+        fresh()
         alive(f'the update from {name}')
         sh('svc wifi enable; svc data enable')
-
 
 
 def crash_log():
@@ -2001,7 +2082,9 @@ if __name__ == '__main__':
              'scan': (seed, dexa_data, check_food.labels, check_food.usda),
              'ai': (seed, check_food.angles, check_food.pieces, check_food.background),
              'setup': (check_setup.guide,),
-             'trackers': (older, upgraded, superset, home_day, food_parts, health_parts),
+             'upgrade': (older,),
+             'phone': (seed, lambda: check_phone.every_look(), lambda: check_phone.every_page(PARTS), check_phone.saying_no, check_phone.no_trouble),
+             'trackers': (upgraded, superset, home_day, food_parts, health_parts),
              'training': (seed, workout_parts, exercises_and_muscles, program, progress_parts, set_order),
              'alarm': (seed, alarm, drive),
              'places': (seed, dashboard_cards, check_food.plates, meals_and_recipes, sideways, rings, crash_log)}
