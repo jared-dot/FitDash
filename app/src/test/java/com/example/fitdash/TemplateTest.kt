@@ -144,6 +144,9 @@ class TemplateTest {
         swipe(0.12f); compose.waitForIdle(); assertEquals("a nudge does nothing", 0, gone); compose.onNodeWithContentDescription("Delete set 1", useUnmergedTree = true).assertDoesNotExist()
         swipe(0.35f); compose.waitForIdle(); assertEquals(0, gone); compose.onNodeWithContentDescription("Delete set 1", useUnmergedTree = true).performClick(); assertEquals("the button", 1, gone)
         swipe(0.7f); compose.waitUntil(5_000) { gone == 2 }
+        // A slow phone sees how it begins, and then only where the finger left
+        compose.onNodeWithTag("row").performTouchInput { down(Offset(width * 0.95f, height / 2f)); moveBy(Offset(-width * 0.12f, 0f)); updatePointerBy(0, Offset(-width * 0.58f, 0f)); advanceEventTime(300); up() }
+        compose.waitUntil(5_000) { gone == 3 }
         runBlocking { lookStore(app).setTemplate(AppTemplate.GTA6) }
     }
 

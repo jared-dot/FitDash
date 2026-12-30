@@ -7,13 +7,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -42,6 +40,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.Layout
@@ -231,26 +230,32 @@ fun rememberPull(close: () -> Unit): Pull {
 }
 
 /**
- * The part of a sheet that it can be held by. The sheet moves along under the finger, so the way is measured on the window and up to the very end.
- * Counted in steps on the sheet itself, a slow phone lost the last of them, and the sheet went back up.
+ * Follows a finger along one line, up to the very place where it leaves the screen. `at` is where that is, `move` gets the way since it began, and `end` its speed.
+ * Counted in the steps that arrive in between, a slow phone lost the last of them, so a sheet went back up and a long swipe was taken for a short one.
  */
+private suspend fun PointerInputScope.followFinger(across: Boolean, at: (PointerInputChange) -> Float, begin: () -> Unit, move: (Float) -> Unit, end: (Float) -> Unit) = awaitEachGesture {
+    val down = awaitFirstDown(requireUnconsumed = false)
+    val start = at(down)
+    val speed = VelocityTracker().apply { addPosition(down.uptimeMillis, Offset(0f, start)) }
+    val first = (if (across) awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() } else awaitVerticalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }) ?: return@awaitEachGesture
+    // It doesn't jump by the little way that only told a swipe from a tap
+    val from = start + if (at(first) > start) viewConfiguration.touchSlop else -viewConfiguration.touchSlop
+    begin()
+    var c: PointerInputChange? = first
+    while (c != null) {
+        val now = at(c); speed.addPosition(c.uptimeMillis, Offset(0f, now)); move(now - from); c.consume()
+        c = if (c.pressed) awaitPointerEvent().changes.firstOrNull { it.id == down.id } else null
+    }
+    end(speed.calculateVelocity().y)
+}
+
+/** The part of a sheet that it can be held by. The sheet moves along under the finger, so the way is measured on the window. */
 @Composable
 fun Modifier.grip(pull: Pull): Modifier {
     val sheet = remember { arrayOfNulls<LayoutCoordinates>(1) }
     return onPlaced { sheet[0] = it }.pointerInput(pull) {
-        fun at(c: PointerInputChange) = sheet[0]?.takeIf { it.isAttached }?.localToRoot(c.position)?.y ?: c.position.y
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            val speed = VelocityTracker().apply { addPosition(down.uptimeMillis, Offset(0f, at(down))) }
-            val from = at(down) + viewConfiguration.touchSlop - pull.y
-            var c = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
-            if (c == null) return@awaitEachGesture
-            while (c != null) {
-                val now = at(c); speed.addPosition(c.uptimeMillis, Offset(0f, now)); pull.to(now - from); c.consume()
-                c = if (c.pressed) awaitPointerEvent().changes.firstOrNull { it.id == down.id } else null
-            }
-            pull.letGo(speed.calculateVelocity().y)
-        }
+        var base = 0f
+        followFinger(false, { c -> sheet[0]?.takeIf { it.isAttached }?.localToRoot(c.position)?.y ?: c.position.y }, { base = pull.y }, { pull.to(base + it) }, { pull.letGo(it) })
     }
 }
 
@@ -388,15 +393,19 @@ fun SwipeAway(what: String, modifier: Modifier = Modifier, delete: () -> Unit, c
     val width = remember { IntArray(1) }
     var going by remember { mutableStateOf<Job?>(null) }
     fun move(to: Float, then: () -> Unit = {}) { going?.cancel(); going = scope.launch { animate(x, to, animationSpec = spring(0.9f, 500f)) { v, _ -> x = v }; then() } }
+    val gone by rememberUpdatedState(delete)
     Layout({
         Box(Modifier.background(fillOf(Red)).clickable(open, role = Role.Button) { delete() }, contentAlignment = Alignment.CenterStart) { if (open) Box(Modifier.padding(start = 30.dp)) { Icon24(Ico.Trash, "Delete $what", textOn(fillOf(Red)), 24.dp) } }
         Box { content() }
         // The button moves along with the row, so a swipe can start on it as well
-    }, modifier.clip(SmallShape).draggable(rememberDraggableState { d ->
-        going?.cancel(); x = (x + d).coerceIn(-width[0].toFloat(), 0f)
-        val far = x < -width[0] * 0.55f
-        if (far != sure) { sure = far; haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate) }
-    }, Orientation.Horizontal, onDragStopped = { speed -> if (sure) move(-width[0].toFloat()) { delete() } else move(if (x < -shown * 0.5f && speed < 300f) -shown else 0f) })) { both, c ->
+    }, modifier.clip(SmallShape).pointerInput(Unit) {
+        var from = 0f
+        followFinger(true, { it.position.x }, { going?.cancel(); from = x }, { way ->
+            x = (from + way).coerceIn(-width[0].toFloat(), 0f)
+            val far = x < -width[0] * 0.55f
+            if (far != sure) { sure = far; haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate) }
+        }, { speed -> if (sure) move(-width[0].toFloat()) { gone() } else move(if (x < -shown * 0.5f && speed < 300f) -shown else 0f) })
+    }) { both, c ->
         val row = both[1].measure(c)
         width[0] = row.width
         val shift = x.roundToInt()
