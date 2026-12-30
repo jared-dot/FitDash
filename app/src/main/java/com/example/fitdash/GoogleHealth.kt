@@ -81,7 +81,7 @@ fun googleHeart(rollup: String, resting: String): Map<LocalDate, HeartDay> {
     return (days.keys + rest.keys).associateWith { (days[it] ?: HeartDay()).copy(resting = rest[it]) }
 }
 
-private class SleepStretch(val start: Instant, val end: Instant, val minutes: Int, val stages: Map<String, Int>)
+private class SleepStretch(val start: Instant, val end: Instant, val minutes: Int, val stages: Map<String, Int>, val line: NightLine?)
 
 /** exercise, dataPoints. What wasn't measured stays out. */
 fun googleActivities(pages: List<String>, zone: ZoneId): List<Activity> = pages.flatMap { JSONObject(it).list("dataPoints") }.mapNotNull { it.optJSONObject("exercise") }.mapNotNull { googleActivity(it, zone) }
@@ -108,7 +108,9 @@ fun googleSleep(pages: List<String>, zone: ZoneId): Map<LocalDate, SleepNight> {
         val stages = s.list("stages").groupBy { it.optString("type") }.mapValues { (_, l) ->
             l.sumOf { x -> x.instant("startTime")?.let { a -> x.instant("endTime")?.let { b -> Duration.between(a, b).toMinutes() } } ?: 0L }.toInt() }
         val asleep = s.optJSONObject("summary")?.num("minutesAsleep")?.roundToInt() ?: (Duration.between(start, end).toMinutes() - (stages["AWAKE"] ?: 0)).toInt()
-        SleepStretch(start, end, asleep, stages)
+        fun parts(key: String, stage: (JSONObject) -> SleepStage?) = s.list(key).mapNotNull { x -> stage(x)?.let { k -> x.instant("startTime")?.let { a -> x.instant("endTime")?.let { b -> Triple(k, a, b) } } } }
+        // Short awakenings lie over the stages and aren't part of the time awake. Google Health calls them restlessness.
+        SleepStretch(start, end, asleep, stages, NightLine.of(start, end, parts("stages") { x -> SleepStage.entries.firstOrNull { it.name == x.optString("type") } } + parts("shortAwakenings") { SleepStage.RESTLESS }))
     }.filter { it.minutes > 0 }
     val kept = mutableListOf<SleepStretch>()
     for (s in sessions.sortedByDescending { it.minutes }) if (kept.none { s.start < it.end && s.end > it.start }) kept += s
@@ -117,7 +119,7 @@ fun googleSleep(pages: List<String>, zone: ZoneId): Map<LocalDate, SleepNight> {
         val main = day.maxBy { it.minutes }
         // A nap's stages say nothing about a night without any
         fun stage(name: String): Int? = if (main.stages.isEmpty()) null else day.mapNotNull { it.stages[name] }.takeIf { it.isNotEmpty() }?.sum()
-        main.let { SleepNight(day.sumOf { s -> s.minutes }, minute(it.start), minute(it.end), stage("DEEP"), stage("REM"), stage("LIGHT"), stage("AWAKE")) }
+        main.let { SleepNight(day.sumOf { s -> s.minutes }, minute(it.start), minute(it.end), stage("DEEP"), stage("REM"), stage("LIGHT"), stage("AWAKE"), it.line) }
     }
 }
 

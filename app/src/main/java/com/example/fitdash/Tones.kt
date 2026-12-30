@@ -97,9 +97,9 @@ internal fun materialPalette(dark: Boolean, roles: Roles): Palette {
     val grounds = listOf(roles.surface, roles.container, roles.high)
     fun text(c: Color) = readable(c, grounds, dark, 4.6f)
     val lead = Tones.of(roles.primary)
-    // The colors with a meaning keep it, lean a little toward the rest, and stay soft next to the one color that says what can be tapped
-    fun hue(degrees: Double, chroma: Double = 0.075, own: Boolean = false) = Tones(if (own || lead.chroma < 0.02) degrees else hueToward(degrees, lead.hue), chroma)
-    val tones = listOf(hue(8.0), hue(192.0), hue(300.0), hue(84.0), hue(253.0), hue(52.0, 0.09), hue(25.0, 0.11, own = true), hue(150.0))
+    // The colors with a meaning keep it, lean a little toward the rest
+    fun hue(degrees: Double, chroma: Double = 0.13, own: Boolean = false) = Tones(if (own || lead.chroma < 0.02) degrees else hueToward(degrees, lead.hue), chroma)
+    val tones = listOf(hue(14.0, 0.16), hue(186.0, 0.11), hue(293.0, 0.16), hue(76.0), hue(256.0, 0.15), hue(50.0, 0.15), hue(27.0, 0.18, own = true), hue(149.0, 0.14))
     fun hues(of: (Tones) -> Color) = tones.map(of).let { Hues(it[0], it[1], it[2], it[3], it[4], it[5], it[6], it[7]) }
     val main = hues { text(it.at(if (dark) 80 else 40)) }
     val accent = text(roles.primary); val muted = text(roles.onVariant)

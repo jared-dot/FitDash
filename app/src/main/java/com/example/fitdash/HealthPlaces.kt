@@ -273,10 +273,11 @@ fun OutlookPlace(w: World) {
 
 private val stageColors get() = listOf(fillOf(Violet), fillOf(Blue), fillOf(Teal), Track)
 
-/** One night's stages under their name, as a bar across and as many side by side as fit. */
+/** One night's stages as a timeline. When its source only says how long each took, they're a bar with as many names side by side as fit. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SleepStages(n: SleepNight) {
+    if (n.line != null) { Hypnogram(n.line); return }
     val colors = stageColors
     val stages = listOf("Deep" to n.deep, "REM" to n.rem, "Light" to n.light, "Awake" to n.awake).mapIndexedNotNull { i, (name, min) -> min?.takeIf { it > 0 }?.let { Triple(name, it, colors[i]) } }
     if (stages.isEmpty()) return
@@ -290,17 +291,6 @@ fun SleepStages(n: SleepNight) {
     }
 }
 
-/** Stages of the nights that have them, newest last, one bar each. */
-@Composable
-private fun StageBars(nights: List<Pair<LocalDate, List<Double>>>, colors: List<Color>) = Canvas(Modifier.fillMaxWidth().height(130.dp).semantics { contentDescription = "Sleep stages each night" }) {
-    val most = nights.maxOf { it.second.sum() }.coerceAtLeast(1.0)
-    val gap = 4.dp.toPx(); val wide = (size.width - gap * (nights.size - 1)) / nights.size
-    nights.forEachIndexed { i, (_, stages) ->
-        var y = size.height
-        stages.forEachIndexed { s, m -> val h = (m / most * size.height).toFloat(); if (h > 0) drawRoundRect(colors[s], Offset(i * (wide + gap), y - h), Size(wide, (h - 1.dp.toPx()).coerceAtLeast(1f)), CornerRadius(2.dp.toPx())); y -= h }
-    }
-}
-
 @Composable
 fun SleepPlace(w: World, night: LocalDate, turn: (LocalDate) -> Unit) {
     val today = LocalDate.now()
@@ -309,30 +299,32 @@ fun SleepPlace(w: World, night: LocalDate, turn: (LocalDate) -> Unit) {
     val by = remember(daily) { daily.groupBy { it.kind }.mapValues { (_, l) -> l.associate { LocalDate.parse(it.date) to it.value } } }
     fun of(kind: String) = by[kind].orEmpty()
     val nights = of(TrackKind.SLEEP).ifEmpty { w.day.sleepDays.reversed().mapIndexed { i, m -> today.minusDays(i.toLong()) to m.toDouble() }.filter { it.second > 0 }.toMap() }
-    val colors = stageColors
+    var scoring by remember { mutableStateOf(false) }
     val kinds = listOf(TrackKind.DEEP, TrackKind.REM, TrackKind.LIGHT, TrackKind.AWAKE); val names = listOf("Deep", "REM", "Light", "Awake")
     val latest = nights.keys.maxOrNull()
     val goal = w.t.sleepMin.toDouble()
     val slept = nights[night]
     if (latest == null) Empty(Ico.Clock, "No sleep recorded yet", "Nights from your watch, ring or phone show up here once they arrive in Health Connect.", "Apps & Devices") { w.settings(SettingsPage.APPS) }
-    else Group {
-        if (slept == null) { Text("Nothing recorded for this night", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium); MoreRow("Show the Latest Night" to { turn(latest) }) }
-        else {
-            Big(hm(slept.roundToInt()), "of ${hm(goal.roundToInt())}")
-            Bar((slept / goal).toFloat(), if (slept >= goal) Green else Violet, Modifier.fillMaxWidth().height(8.dp))
-            val stages = kinds.map { of(it)[night] }
-            if (stages.any { it != null }) kinds.indices.forEach { i -> stages[i]?.let { Fact(names[i], "${hm(it.roundToInt())}, ${(it / (stages.filterNotNull().sum()) * 100).roundToInt()}%") } } else Caption("Its source didn't record stages.")
-            of(TrackKind.AWAKE)[night]?.let { a -> Fact("Sleep efficiency", "${(slept / (slept + a) * 100).roundToInt()}%") }
-            of(TrackKind.BED)[night]?.let { b -> Fact("Asleep from", clock(b.roundToInt())) }; of(TrackKind.WAKE)[night]?.let { Fact("Awake at", clock(it.roundToInt())) }
+    else if (slept == null) Group { Text("Nothing recorded for this night", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium); MoreRow("Show the Latest Night" to { turn(latest) }) }
+    else {
+        val stages = kinds.map { of(it)[night] }; val awake = of(TrackKind.AWAKE)[night]
+        val line = remember(daily, night) { daily.firstOrNull { it.kind == TrackKind.LINE && it.date == "$night" }?.let { NightLine.read(it.note) } }
+        SleepTiles(slept, goal, sleepScoreOf(slept, goal, stages[0], stages[1], awake)) { scoring = true }
+        Group {
+            if (line != null) Hypnogram(line) else if (stages.any { it != null }) SleepStages(SleepNight(slept.roundToInt(), deep = stages[0]?.roundToInt(), rem = stages[1]?.roundToInt(), light = stages[2]?.roundToInt(), awake = awake?.roundToInt())) else Caption("Its source didn't record stages.")
+        }
+        val bed = of(TrackKind.BED)[night]; val up = of(TrackKind.WAKE)[night]
+        if (bed != null || up != null || awake != null) Group {
+            if (bed != null) Fact("Asleep from", clock(bed.roundToInt())); if (up != null) Fact("Awake at", clock(up.roundToInt()))
+            if (awake != null) Fact("Sleep efficiency", "${(slept / (slept + awake) * 100).roundToInt()}%")
         }
     }
+    if (scoring) Panel("How the Score Works", { scoring = false }) { Text(SCORE_NOTE, color = Ink, fontSize = 15.sp, lineHeight = 22.sp) }
     val staged = nights.keys.filter { d -> kinds.any { of(it)[d] != null } }.sorted().takeLast(14)
-    if (staged.isNotEmpty()) Group {
-        CardHead("Stages", Violet)
-        StageBars(staged.map { d -> d to kinds.map { of(it)[d] ?: 0.0 } }, colors)
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) { names.forEachIndexed { i, n -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) { Box(Modifier.size(10.dp).clip(SmallShape).background(colors[i])); Caption(n) } } }
-        kinds.take(3).forEachIndexed { i, k -> staged.mapNotNull { of(k)[it] }.takeIf { it.isNotEmpty() }?.let { Fact("Average ${names[i].lowercase()}", hm(it.average().roundToInt())) } }
-        Caption("Watches estimate stages from movement and heart rate, so read them as a trend.")
+    if (staged.size > 1) Group {
+        CardHead("Your Average Night", Violet)
+        kinds.forEachIndexed { i, k -> staged.mapNotNull { of(k)[it] }.takeIf { it.isNotEmpty() }?.let { Fact(names[i], hm(it.average().roundToInt())) } }
+        Caption("Over the last ${plural(staged.size, "night")} with stages. Watches estimate them from movement and heart rate, so read them as a trend.")
     }
     Group {
         CardHead("Balance & Rhythm", Violet)
@@ -347,7 +339,7 @@ fun SleepPlace(w: World, night: LocalDate, turn: (LocalDate) -> Unit) {
     }
     Group { CardHead("Over Time", Violet); TrendChart(nights.toSortedMap().map { Point(it.key, it.value / 60) }, Violet, "Sleep", goal / 60) { hm((it * 60).roundToInt()) } }
     fun evening(m: Double) = (m - 720 + 1440) % 1440
-    rememberNextAlarm().let { a -> Rows({ SettingRow("Wake-Up Alarm", a?.let { clock(it.first.minute) } ?: "Off", detail = a?.let { "Rings ${ringsIn(it.second, System.currentTimeMillis())}" } ?: "Rings until a small task is done") { w.settings(SettingsPage.SLEEP) } }) }
+    rememberNextAlarm().let { a -> Rows({ SettingRow("Alarms", a?.let { clock(it.first.minute) } ?: "Off", detail = a?.let { "Rings ${ringsIn(it.second, System.currentTimeMillis())}" } ?: "Ring until a small task is done") { w.settings(SettingsPage.ALARM) } }) }
     of(TrackKind.BED).takeIf { it.size > 1 }?.let { l -> Group { CardHead("Bedtime", Violet); TrendChart(l.toSortedMap().map { Point(it.key, evening(it.value)) }, Violet, "Bedtime") { clock(((it.roundToInt() + 720) % 1440)) } } }
 }
 

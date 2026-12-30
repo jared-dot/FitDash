@@ -101,8 +101,8 @@ fun WeekStrip(date: LocalDate, logged: Set<String>, open: (LocalDate) -> Unit) {
 /** The four ways to look at what you ate. */
 enum class NutritionTab(val label: String) { CALORIES("Calories"), NUTRIENTS("Nutrients"), MACROS("Macros"), AI("AI Analysis") }
 
-/** Which part of Nutrition is open, and whether it's about a day or a week. It's kept outside the page, because the cards in the diary lead straight to a part of it. */
-object NutritionView { var tab by mutableStateOf(NutritionTab.CALORIES); var week by mutableStateOf(false) }
+/** Which part of Nutrition is open, whether it's about a day or a week, and whether the bars of a week have their numbers on. It's kept outside the page, because the cards in the diary lead straight to a part of it. */
+object NutritionView { var tab by mutableStateOf(NutritionTab.CALORIES); var week by mutableStateOf(false); var labels by mutableStateOf(false) }
 
 /** What you ate on a day or in a week. Everything is there on an empty day too, at zero, so nothing jumps when the first food comes in. */
 @Composable
@@ -133,17 +133,12 @@ fun NutritionSection(w: World, date: LocalDate) {
     } }
 }
 
-/** The bars of a week and their average, with what each of them says when it's tapped. `parts` splits a bar, and `detail` is a second line for it. */
+/** The bars of a week and their average. A tap puts the calories on all of them. `parts` splits a bar. */
 @Composable
-private fun WeekOf(days: List<LocalDate>, each: List<Macros?>, goal: Double?, parts: (Macros) -> List<Pair<Double, Color>>, detail: (Macros) -> String?) {
-    val today = LocalDate.now()
-    fun bar(letter: String, name: String, m: Macros?, later: Boolean): WeekBarData {
-        val value = if (m != null) "%,d kcal".format(m.kcal.roundToInt()) else if (later) "Still to come" else "Nothing logged"
-        val more = m?.let(detail)
-        return WeekBarData(letter, m?.let(parts).orEmpty(), value, more, listOfNotNull(name, value, more).joinToString())
-    }
-    val all = days.mapIndexed { i, d -> bar("MTWTFSS"[i].toString(), dayTitle(d), each[i], d > today) } + bar("Avg", "Average", each.meanDay().takeIf { each.any { it != null } }, false)
-    WeekChart(all, days.first(), goal)
+private fun WeekOf(days: List<LocalDate>, each: List<Macros?>, goal: Double?, parts: (Macros) -> List<Pair<Double, Color>>) {
+    fun bar(letter: String, name: String, m: Macros?) = "%,d".format(m?.kcal?.roundToInt() ?: 0).let { n -> WeekBarData(letter, m?.let(parts).orEmpty(), n, "$name, $n kcal") }
+    val all = days.mapIndexed { i, d -> bar("MTWTFSS"[i].toString(), dayTitle(d), each[i]) } + bar("Avg", "Average", each.meanDay().takeIf { each.any { it != null } })
+    WeekChart(all, NutritionView.labels, goal) { NutritionView.labels = !NutritionView.labels }
 }
 
 private fun byDay(entries: List<FoodLogEntry>, days: List<LocalDate>): List<Macros?> = entries.groupBy { it.date }.let { all -> days.map { d -> all["$d"]?.map { it.macros }?.total() } }
@@ -166,7 +161,7 @@ private fun CaloriesTab(w: World, entries: List<FoodLogEntry>, days: List<LocalD
             val had = each.count { it != null }; val mean = each.meanDay().kcal; val gap = w.t.kcal.toDouble() * had - sum
             Big("%,d".format(mean.roundToInt()), "kcal a day on average")
             val tint = fillOf(Gold)
-            WeekOf(days, each, w.t.kcal.toDouble(), { listOf(it.kcal to tint) }) { null }
+            WeekOf(days, each, w.t.kcal.toDouble(), { listOf(it.kcal to tint) })
             Rule()
             Fact(if (gap >= 0) "Under your goal so far" else "Over your goal so far", "%,d kcal".format(kotlin.math.abs(gap).roundToInt()), if (gap >= 0) Green else Orange)
             Fact("Goal", "%,d kcal a day".format(w.t.kcal))
@@ -191,7 +186,7 @@ private fun MacrosTab(w: World, entries: List<FoodLogEntry>, days: List<LocalDat
     val tints = listOf(Pink, Teal, Violet)
     val grams = listOf(mean.protein, mean.carbs, mean.fat)
     Group {
-        if (week) { val (p, c, f) = tints.map { fillOf(it) }; WeekOf(days, each, null, { listOf(it.carbs * 4 to c, it.fat * 9 to f, it.protein * 4 to p) }) { "P ${it.protein.roundToInt()}  C ${it.carbs.roundToInt()}  F ${it.fat.roundToInt()} g" } }
+        if (week) { val (p, c, f) = tints.map { fillOf(it) }; WeekOf(days, each, null, { listOf(it.carbs * 4 to c, it.fat * 9 to f, it.protein * 4 to p) }) }
         else Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
             Donut(now.mapIndexed { i, x -> x to fillOf(tints[i]) }, listOf("Protein", "Carbs", "Fat").mapIndexed { i, n -> "$n ${(now[i] * 100).roundToInt()}%" }.joinToString()) {
                 Text("%,d".format(mean.kcal.roundToInt()), color = Ink, fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold); Text("kcal", color = Muted, fontSize = 13.sp)

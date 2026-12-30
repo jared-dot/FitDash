@@ -108,21 +108,45 @@ class NutritionPageTest {
         assertEquals(listOf("This Week", "Last Week"), listOf(now, now.minusWeeks(1)).map(::weekName)); assertEquals(weekRange(now.minusWeeks(2)), weekName(now.minusWeeks(2)))
     }
 
-    @Test fun `a tap on a bar shows its exact number, and another one lets go`() {
-        val bars = listOf("Monday" to 1742.0, "Tuesday" to 0.0, "Average" to 1742.0).map { (n, x) -> WeekBarData(n.take(1), listOf(x * 0.4 to Teal, x * 0.6 to Pink), if (x > 0) "1,742 kcal" else "Nothing logged", if (x > 0) "P 120  C 180  F 43 g" else null, "$n, $x") }
-        var of by mutableStateOf(1)
-        for (look in listOf(AppTemplate.GTA6, AppTemplate.LIQUID_GLASS)) {
-            runBlocking { lookStore(app).setTemplate(look) }
-            if (look == AppTemplate.GTA6) compose.setContent { AppTheme { WeekChart(bars, of, 1800.0) } }
-            compose.waitUntil(5_000) { Look.now.template == look }
-            assertFalse("nothing is chosen at first", there("1,742 kcal"))
-            compose.onNodeWithContentDescription("Monday", substring = true).performClick(); compose.waitForIdle(); assertTrue(there("1,742 kcal") && there("P 120  C 180  F 43 g")); compose.onNodeWithContentDescription("Monday", substring = true).assertIsSelected()
-            compose.onNodeWithContentDescription("Tuesday", substring = true).performClick(); compose.waitForIdle(); assertTrue("a day without food says so", there("Nothing logged")); compose.onNodeWithContentDescription("Monday", substring = true).assertIsNotSelected()
-            compose.onNodeWithContentDescription("Average", substring = true).performClick(); compose.waitForIdle(); assertTrue(there("1,742 kcal"))
-            compose.onNodeWithContentDescription("Average", substring = true).performClick(); compose.waitForIdle(); assertFalse("the same bar again", there("1,742 kcal"))
-            compose.onNodeWithContentDescription("Monday", substring = true).performClick(); compose.waitForIdle(); compose.runOnIdle { of++ }; compose.waitForIdle(); assertFalse("another week starts without a choice", there("1,742 kcal"))
+    @Test fun `a tap anywhere on the week puts the calories on every bar, and another one takes them away`() {
+        val bars = listOf("Monday" to 1742.0, "Tuesday" to 0.0, "Average" to 1535.0).map { (n, x) -> WeekBarData(n.take(1), listOf(x * 0.4 to Teal, x * 0.6 to Pink), "%,d".format(x.toInt()), "$n, ${x.toInt()} kcal") }
+        var on by mutableStateOf(false)
+        compose.setContent { AppTheme { WeekChart(bars, on, 1800.0) { on = !on } } }
+        val chart = compose.onNodeWithContentDescription("Monday, 1742 kcal, Average, 1535 kcal", useUnmergedTree = true)
+        assertFalse(there("1,742"))
+        for (spot in listOf(0.1f, 0.5f, 0.9f)) {
+            chart.performTouchInput { click(androidx.compose.ui.geometry.Offset(width * spot, height * 0.4f)) }; compose.waitForIdle()
+            assertTrue("all that have something, at once", on && there("1,742") && there("1,535")); assertFalse("and no zeros", there("0"))
+            chart.performTouchInput { click(androidx.compose.ui.geometry.Offset(width * spot, height * 0.4f)) }; compose.waitForIdle(); assertFalse(on || there("1,742") || there("1,535"))
         }
-        runBlocking { lookStore(app).setTemplate(AppTemplate.GTA6) }
+    }
+
+    @Test fun `a night is drawn from its stages, and says nothing it doesn't know`() {
+        val start = java.time.Instant.parse("2026-12-29T07:28:00Z"); fun at(m: Int) = start.plusSeconds(m * 60L)
+        val night = NightLine.of(start, at(420), listOf(Triple(SleepStage.AWAKE, at(0), at(7)), Triple(SleepStage.LIGHT, at(7), at(20)), Triple(SleepStage.LIGHT, at(20), at(30)), Triple(SleepStage.DEEP, at(30), at(100)), Triple(SleepStage.LIGHT, at(100), at(101)), Triple(SleepStage.REM, at(101), at(173)), Triple(SleepStage.LIGHT, at(173), at(420)), Triple(SleepStage.RESTLESS, at(180), at(182))))!!
+        assertEquals("two pieces of one stretch are one", 7, night.parts.size); assertEquals(night, NightLine.read(night.text())); assertNull(NightLine.read("")); assertNull(NightLine.read(null))
+        assertEquals(listOf(7, 2, 72, 271, 70), SleepStage.entries.map { night.minutes(it) })
+        assertEquals("a minute in between draws no line", listOf(SleepStage.AWAKE to SleepStage.LIGHT, SleepStage.LIGHT to SleepStage.DEEP, SleepStage.DEEP to SleepStage.REM, SleepStage.REM to SleepStage.LIGHT), nightSteps(night).map { it.from to it.to })
+        assertNull("only awake and asleep isn't a chart", NightLine.of(start, at(60), listOf(Triple(SleepStage.AWAKE, at(0), at(5)))))
+        var shown by mutableStateOf(night)
+        compose.setContent { AppTheme { Hypnogram(shown) } }
+        for (x in listOf("Total awake • 7m", "Restlessness • 2m", "REM • 1h 12m", "Light • 4h 31m", "Deep • 1h 10m")) assertTrue(x, there(x))
+        compose.runOnIdle { shown = night.copy(parts = night.parts.filter { it.stage != SleepStage.RESTLESS }) }; compose.waitForIdle()
+        assertFalse("no row for what the source doesn't share", compose.onAllNodesWithText("Restlessness", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        val known = SleepNight(336, 148, 568, 70, 72, 194, 84, night)
+        assertEquals("kept with the other numbers", known, unpackSource(packSource(SourceData(sleep = mapOf(today to known)))).sleep[today])
+        assertEquals(night, NightLine.read(dailyRows(SourceData(sleep = mapOf(today to known)), 5) { _, _ -> "Google Health" }.single { it.kind == TrackKind.LINE }.note))
+    }
+
+    @Test fun `Google's stages and short awakenings become one night`() {
+        val x = """{"dataPoints":[{"sleep":{"interval":{"startTime":"2026-12-29T07:28:00Z","endTime":"2026-12-29T14:28:00Z"},"stages":[{"startTime":"2026-12-29T07:28:00Z","endTime":"2026-12-29T07:40:00Z","type":"AWAKE"},{"startTime":"2026-12-29T07:40:00Z","endTime":"2026-12-29T10:00:00Z","type":"LIGHT"},{"startTime":"2026-12-29T10:00:00Z","endTime":"2026-12-29T14:28:00Z","type":"DEEP"}],"shortAwakenings":[{"startTime":"2026-12-29T09:00:00Z","endTime":"2026-12-29T09:02:00Z","type":"AWAKE"}],"summary":{"minutesAsleep":"408"}}}]}"""
+        val n = googleSleep(listOf(x), java.time.ZoneId.of("UTC")).values.single()
+        assertEquals(listOf(12, 2, 0, 140, 268), SleepStage.entries.map { n.line!!.minutes(it) }); assertEquals("short ones aren't time awake", 12, n.awake)
+    }
+
+    @Test fun `the score is worked out from what's known`() {
+        assertEquals("Fair", scoreWord(sleepScoreOf(336.0, 480.0, 70.0, 72.0, 84.0)!!)); assertEquals(100, sleepScoreOf(480.0, 480.0, 110.0, 110.0, 20.0)); assertNull("not without stages", sleepScoreOf(480.0, 480.0, null, null, null))
+        assertTrue(sleepScoreOf(200.0, 480.0, 20.0, 20.0, 90.0)!! < 40)
     }
 
     @Test fun `the background only looks when it was asked to, and with live data`() {

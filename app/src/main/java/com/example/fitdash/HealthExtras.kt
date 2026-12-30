@@ -30,7 +30,7 @@ fun dailyRows(all: SourceData, now: Long, giver: (HealthKind, LocalDate) -> Stri
     fun row(d: LocalDate, kind: String, value: Double?, from: HealthKind) = value?.let { DailyMetric("$d", kind, it, giver(from, d), at = now) }
     return all.steps.filterValues { it > 0 }.mapNotNull { (d, n) -> row(d, TrackKind.STEPS, n.toDouble(), HealthKind.STEPS) } +
         all.sleep.filterValues { it.minutes > 0 }.flatMap { (d, n) -> listOfNotNull(row(d, TrackKind.SLEEP, n.minutes.toDouble(), HealthKind.SLEEP), row(d, TrackKind.DEEP, n.deep?.toDouble(), HealthKind.SLEEP), row(d, TrackKind.REM, n.rem?.toDouble(), HealthKind.SLEEP), row(d, TrackKind.LIGHT, n.light?.toDouble(), HealthKind.SLEEP),
-            row(d, TrackKind.AWAKE, n.awake?.toDouble(), HealthKind.SLEEP), row(d, TrackKind.BED, n.bed?.toDouble(), HealthKind.SLEEP), row(d, TrackKind.WAKE, n.wake?.toDouble(), HealthKind.SLEEP)) } +
+            row(d, TrackKind.AWAKE, n.awake?.toDouble(), HealthKind.SLEEP), row(d, TrackKind.BED, n.bed?.toDouble(), HealthKind.SLEEP), row(d, TrackKind.WAKE, n.wake?.toDouble(), HealthKind.SLEEP), n.line?.let { DailyMetric("$d", TrackKind.LINE, n.minutes.toDouble(), giver(HealthKind.SLEEP, d), it.text(), now) }) } +
         all.recovery.flatMap { (d, r) -> listOfNotNull(row(d, TrackKind.RESTING, r.resting?.toDouble(), HealthKind.HEART), row(d, TrackKind.HRV, r.hrv?.toDouble(), HealthKind.HEART), row(d, TrackKind.SPO2, r.spo2, HealthKind.HEART), row(d, TrackKind.BREATHING, r.breathing, HealthKind.HEART), row(d, TrackKind.VO2, r.vo2, HealthKind.HEART)) }
 }
 
@@ -39,7 +39,7 @@ suspend fun keepDaily(c: Context, rows: List<DailyMetric>) {
     val first = rows.minOfOrNull { it.date } ?: return
     val track = database(c).track()
     val have = track.dailySince(first).associateBy { it.date to it.kind }
-    rows.filter { r -> have[r.date to r.kind]?.let { abs(it.value - r.value) > 1e-6 || it.source != r.source } ?: true }.takeIf { it.isNotEmpty() }?.let { track.saveDaily(it) }
+    rows.filter { r -> have[r.date to r.kind]?.let { abs(it.value - r.value) > 1e-6 || it.source != r.source || r.kind == TrackKind.LINE && it.note != r.note } ?: true }.takeIf { it.isNotEmpty() }?.let { track.saveDaily(it) }
 }
 
 object HealthExtras {

@@ -155,6 +155,9 @@ object Health {
         if (available(c)) HealthConnectClient.getOrCreate(c).permissionController.getGrantedPermissions()
         else emptySet()
 
+    /** Health Connect knows nothing about restlessness. */
+    private fun stageOf(type: Int): SleepStage? = when (type) { SleepSessionRecord.STAGE_TYPE_DEEP -> SleepStage.DEEP; SleepSessionRecord.STAGE_TYPE_REM -> SleepStage.REM; SleepSessionRecord.STAGE_TYPE_LIGHT -> SleepStage.LIGHT; in awake -> SleepStage.AWAKE; else -> null }
+
     private fun asleep(r: SleepSessionRecord): Long =
         Duration.between(r.startTime, r.endTime).toMinutes() -
             r.stages.filter { it.stage in awake }.sumOf { Duration.between(it.startTime, it.endTime).toMinutes() }
@@ -379,7 +382,9 @@ object Health {
                     val stages = if (night.maxBy { asleep(it) }.stages.isEmpty()) emptyList() else night.flatMap { it.stages }
                     fun minutes(vararg kinds: Int): Int? = stages.filter { it.stage in kinds }.takeIf { it.isNotEmpty() }?.sumOf { Duration.between(it.startTime, it.endTime).toMinutes() }?.toInt()
                     night.maxBy { asleep(it) }.let { SleepNight(on(d), minute(it.startTime), minute(it.endTime), minutes(SleepSessionRecord.STAGE_TYPE_DEEP), minutes(SleepSessionRecord.STAGE_TYPE_REM),
-                        minutes(SleepSessionRecord.STAGE_TYPE_LIGHT), minutes(*awake.toIntArray())) }
+                        minutes(SleepSessionRecord.STAGE_TYPE_LIGHT), minutes(*awake.toIntArray()),
+                        // Only the main stretch, because a nap in the afternoon would leave a night of hours
+                        NightLine.of(it.startTime, it.endTime, it.stages.mapNotNull { s -> stageOf(s.stage)?.let { k -> Triple(k, s.startTime, s.endTime) } })) }
                 })
                 // Last night is over once it has been recorded, so a short night ends the streak
                 day = day.copy(sleepMin = on(today), sleepStreak = currentStreak(lastMonth { on(it) >= t.sleepMin }, todayOpen = on(today) == 0), sleepDays = last(7) { on(it) },

@@ -50,55 +50,31 @@ private fun AlarmPermits(resumes: Int, allowed: Boolean, ask: () -> Unit) {
         if (Build.VERSION.SDK_INT >= 34) openFirst(context, Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.fromParts("package", context.packageName, null)), Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) } }
 }
 
-/** The alarm that goes with the wake time, right under the bedtime. Everything about it is one tap away, and more alarms are behind the last row. */
+/** "5:45 am", with the day in front when it isn't within the next 24 hours. */
+fun nextRing(at: Long, now: Long): String = java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).let { t -> (if (at - now < 24 * 3_600_000L) "" else t.dayOfWeek.name.take(3).lowercase().replaceFirstChar { it.uppercase() } + " ") + clock(t.hour * 60 + t.minute) }
+
+/** On the Sleep card: when the next alarm rings, or just the way to them. */
 @Composable
-fun WakeCard(t: Targets, resumes: Int, changed: () -> Unit, more: () -> Unit) {
-    val context = LocalContext.current
-    val all by remember { database(context).wake().alarms() }.collectAsState(null)
-    var allowed by remember(resumes) { mutableStateOf(RestNotes.allowed(context)) }
-    val ask = rememberNotificationRequest { allowed = it }
-    var timing by remember { mutableStateOf(false) }
-    var part by remember { mutableStateOf<String?>(null) }
-    var asking by remember { mutableStateOf(false) }
-    val list = all ?: return
-    val saved = mainAlarm(list, Wake.mainId(context))
-    // Before there's one, this is what it would be
-    val a = saved ?: WakeAlarm(minute = t.wakeTarget ?: (7 * 60), days = 0b0011111, active = false)
-    fun save(x: WakeAlarm) { keep { Wake.keep(context, x, main = true); changed() } }
-    fun on(minute: Int) { save(a.copy(active = true, minute = minute)); if (!allowed) ask() }
-    val rings = a.ringsAt(System.currentTimeMillis())
-    GroupTitle("Wake-Up Alarm")
-    if (a.active) AlarmPermits(resumes, allowed) { ask() }
-    Rows(
-        { SettingSwitch("Wake-Up Alarm", if (rings != null) "${clock(a.minute)}, ${ringsIn(rings, System.currentTimeMillis())}" else if (t.wakeTarget == null && saved == null) "Rings at your wake time until a small task is done" else "Off. Rings at ${clock(t.wakeTarget ?: a.minute)} when it's on", a.active) { want ->
-            if (!want) save(a.copy(active = false)) else if (t.wakeTarget == null && saved == null) timing = true else on(t.wakeTarget ?: a.minute) } },
-        { Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { DayDots(a.days) { save(a.copy(days = it)) }; Caption(if (a.days == 0) "Rings once" else a.daysText) } },
-        { SettingRow("Challenge", a.taskText, detail = "What turns it off") { part = "task" } },
-        { SettingRow("Snooze", if (a.snoozes == 0) "Off" else "${a.snoozes}×, ${a.snoozeMinutes} min", detail = "How often at most, and for how long") { part = "snooze" } },
-        { RiseRow() },
-        { Box { SettingRow("Are You Still Up?", if (a.recheck == 0) "Off" else "After ${a.recheck} min", detail = "Asks later. Without a tap, it rings again") { asking = true }
-            Box(Modifier.align(Alignment.BottomEnd)) { Menu(asking, { asking = false }) { listOf(0, 5, 10, 20).forEach { m -> MenuItem(if (m == 0) "Off" else "After $m minutes", m == a.recheck) { asking = false; save(a.copy(recheck = m)) } } } } } },
-        { SettingRow("Alarms & Sound", if (list.size > 1) "${list.size} alarms" else null, detail = "More alarms, the sound and vibration", onClick = more) },
-        { Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) { QuietButton("Test Alarm", Modifier.fillMaxWidth(), icon = Ico.Play) { keep { Wake.test(context, if (a.id == 0L) Wake.keep(context, a, main = true) else a); changed() } } } },
-        { Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon24(Ico.Info, null, Muted, 17.dp)
-            Text("Android always wins: switching the phone off, force-stopping FitDash or uninstalling it bypasses the alarm. After a restart, it goes on once you've unlocked the phone. Emergency Stop ends it without the challenge after 30 seconds.", Modifier.weight(1f), color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
-        } }
-    )
-    if (timing) TimePanel("Wake time", 7 * 60, canClear = false, { timing = false }) { m -> timing = false; if (m != null) on(m) }
-    part?.let { p ->
-        var x by remember { mutableStateOf(a) }
-        var scanning by remember { mutableStateOf(false) }
-        Panel(if (p == "task") "Challenge" else "Snooze", { part = null }, listOf("Cancel" to { part = null }, "Save" to if (p == "task" && !x.ready) null else ({ save(x); part = null })), sheet = true) {
-            if (p == "task") TaskPick(x, { scanning = true }) { x = it } else SnoozePick(x) { x = it }
-        }
-        if (scanning) ScanPanel({ scanning = false }) { x = x.copy(code = it) }
+fun AlarmPill(open: () -> Unit) {
+    val next = rememberNextAlarm()?.second
+    val time = next?.let { nextRing(it, System.currentTimeMillis()) }
+    Row(Modifier.padding(top = 5.dp).clip(Pill).background(Ink.copy(alpha = if (Look.now.dark) 0.10f else 0.06f)).clickable(role = Role.Button, onClickLabel = "Open alarms", onClick = open).semantics(mergeDescendants = true) { contentDescription = if (time != null) "Alarm at $time" else "Alarms, none is on" }
+        .heightIn(min = 40.dp).padding(start = 11.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Icon24(Ico.Clock, null, if (time != null) Violet else Muted, 18.dp)
+        Text(time ?: "Alarm", color = if (time != null) Ink else Muted, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = if (time != null) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
     }
 }
 
-/** Every alarm, with a switch each. The first visit says plainly what it does before anything is set. */
+/** Under the bedtime: the one way from there to the alarms. */
 @Composable
-fun AlarmSettings(resumes: Int, changed: () -> Unit) {
+fun AlarmsRow(open: () -> Unit) {
+    val next = rememberNextAlarm()
+    Rows({ SettingRow("Alarms", next?.let { nextRing(it.second, System.currentTimeMillis()) } ?: "Off", detail = next?.let { "Rings ${ringsIn(it.second, System.currentTimeMillis())}" } ?: "Ring until a small task is done", onClick = open) })
+}
+
+/** Every alarm, with a switch each. A tap opens everything about one of them, and a swipe to the left deletes it. `adding` is on while a new one is made, which the plus at the top starts. */
+@Composable
+fun AlarmSettings(resumes: Int, adding: Boolean, add: (Boolean) -> Unit, changed: () -> Unit) {
     val context = LocalContext.current
     val dao = remember { database(context).wake() }
     val all by remember { dao.alarms() }.collectAsState(null)
@@ -106,89 +82,83 @@ fun AlarmSettings(resumes: Int, changed: () -> Unit) {
     var allowed by remember(resumes) { mutableStateOf(RestNotes.allowed(context)) }
     val ask = rememberNotificationRequest { allowed = it }
     val list = all ?: return
-    fun save(a: WakeAlarm) = keep { Wake.keep(context, a); changed() }
-    val fresh = { editing = WakeAlarm(minute = Bedtime.wake(prefs(context)) ?: (7 * 60), days = 0b0011111) }
-    if (list.isEmpty()) Empty(Ico.Clock, "An alarm you can't sleep through", "It rings until you've done a small task, such as a few sums or scanning a barcode in another room. You choose the task, how often it can be snoozed, and whether it checks later that you're still up.", "Add an Alarm") { fresh() }
+    fun remove(a: WakeAlarm) { keep { dao.delete(a); Wake.schedule(context) }; Undo.offer("${clock(a.minute)} alarm deleted") { dao.add(a); Wake.schedule(context) } }
+    if (list.isEmpty()) Empty(Ico.Clock, "An alarm you can't sleep through", "It rings until you've done a small task, such as a few sums or scanning a barcode in another room. You choose the task, how often it can be snoozed, and whether it checks later that you're still up.", "Add an Alarm") { add(true) }
     else {
-        AlarmPermits(resumes, allowed) { ask() }
-        rememberNextAlarm()?.let { (_, at) -> Text("Rings ${ringsIn(at, System.currentTimeMillis())}", Modifier.padding(horizontal = 4.dp), color = Gold, fontSize = 15.sp, fontWeight = FontWeight.Medium) }
-        Rows(*list.map { a -> @Composable {
-            Row(Modifier.clickable(role = Role.Button, onClickLabel = "Change this alarm") { editing = a }.padding(start = 16.dp, end = 14.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(clock(a.minute), color = if (a.active) Ink else Muted, fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Light)
-                    Text(listOf(a.label, a.daysText, a.task.label).filter { it.isNotBlank() }.joinToString(", "), color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
+        if (list.any { it.active }) AlarmPermits(resumes, allowed) { ask() }
+        rememberNextAlarm()?.let { (_, at) -> Text("Rings ${ringsIn(at, System.currentTimeMillis())}", Modifier.padding(horizontal = 16.dp), color = Muted, fontSize = 15.sp, fontWeight = FontWeight.Medium) }
+        Rows(*list.map { a -> @Composable { key(a.id) {
+            SwipeAway("the ${clock(a.minute)} alarm", delete = { remove(a) }) {
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Change this alarm") { editing = a }.padding(start = 16.dp, end = 14.dp, top = 10.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(clock(a.minute), color = smooth(if (a.active) Ink else Muted), fontSize = 38.sp, lineHeight = 46.sp, fontWeight = FontWeight.Light, maxLines = 1)
+                        Text(listOf(a.label, a.daysText, a.task.label).filter { it.isNotBlank() }.joinToString(", "), color = Muted, fontSize = 14.sp, lineHeight = 19.sp)
+                    }
+                    Switcher(a.active, "${clock(a.minute)} alarm") { on -> keep { Wake.keep(context, a.copy(active = on)); changed() }; if (on && !allowed) ask() }
                 }
-                Switcher(a.active, "${clock(a.minute)} alarm") { on -> save(a.copy(active = on)) }
             }
-        } }.toTypedArray())
-        QuietButton("Add an Alarm", Modifier.fillMaxWidth(), icon = Ico.Plus) { fresh() }
-        GroupTitle("Sound")
-        SoundRows()
+        } } }.toTypedArray())
     }
     GroupTitle("Good to Know")
     Group {
-        Help("What it does while it rings", "• It rings until the task is done, for an hour at most.\n• It gets louder, and brings your phone's alarm volume back up to two thirds if it's turned down. Afterwards, your volume is as it was.\n• It gets quiet for a moment while you work on the task.\n• Snoozing works as often as you allowed.\n• Emergency Stop turns it off without the task after 30 seconds. It's always there.")
-        Help("What always beats it", "Switching off the phone, force-stopping FitDash or uninstalling it. After a restart, it can only go on ringing once you've unlocked the phone. Do Not Disturb lets alarms through on most phones, but Total Silence doesn't.\n\nFor something you really can't miss, set a second alarm in your phone's clock.")
+        Help("What It Does While It Rings", "• It rings until the task is done, for an hour at most.\n• It gets louder, and brings your phone's alarm volume back up to two thirds if it's turned down. Afterwards, your volume is as it was.\n• It gets quiet for a moment while you work on the task.\n• Snoozing works as often as you allowed, and not once more.\n• Emergency Stop ends it without the task, after 30 seconds of waiting.")
+        Help("What Always Beats It", "Switching off the phone, force-stopping FitDash or uninstalling it. After a restart, it can only go on ringing once you've unlocked the phone. Do Not Disturb lets alarms through on most phones, but Total Silence doesn't.\n\nFor something you really can't miss, set a second alarm in your phone's own clock.")
         Help("On HONOR, Huawei and Samsung", "These phones close apps to save power, and that can hold back an alarm. On HONOR and Huawei, open Settings, Apps, App launch, find FitDash, turn off automatic management and allow all three switches. On Samsung, set Battery to Unrestricted. Then use Test Alarm once, with the phone locked.")
         QuietButton("Open App Settings", Modifier.fillMaxWidth()) { openAppSettings(context) }
     }
-    editing?.let { a -> AlarmPanel(a, { editing = null }, if (a.id > 0) ({ keep { dao.delete(a); Wake.schedule(context); Undo.offer("${clock(a.minute)} alarm deleted") { dao.add(a); Wake.schedule(context) } } }) else null, if (a.id > 0) ({ keep { Wake.test(context, a) } }) else null) { save(it); if (!allowed) ask() } }
-}
-
-/** How long it takes to get to its loudest. */
-@Composable
-private fun RiseRow() {
-    val context = LocalContext.current
-    var rising by remember { mutableStateOf(false) }
-    var rise by remember { mutableIntStateOf(WakeSound.rise(context)) }
-    val steps = listOf(0 to "Right away", 20 to "20 seconds", 45 to "45 seconds", 90 to "90 seconds")
-    Box {
-        SettingRow("Gets Louder", if (rise == 0) "Loud right away" else "Over $rise seconds", detail = "Up to at least two thirds of your phone's alarm volume") { rising = true }
-        Box(Modifier.align(Alignment.BottomEnd)) { Menu(rising, { rising = false }) { steps.forEach { (s, words) -> MenuItem(if (s == 0) "Loud right away" else "Over $words", s == rise) { rising = false; rise = s; prefs(context).edit().putString("wake_rise", "$s").apply() } } } }
+    val a = editing ?: if (adding) remember { WakeAlarm(minute = Bedtime.wake(prefs(context)) ?: (7 * 60), days = 0b0011111) } else null
+    if (a != null) AlarmPanel(a, WakeSound.of(context, a.id), { editing = null; add(false) }, if (a.id > 0) ({ remove(a) }) else null) { x, tone, tryIt ->
+        keep { val kept = Wake.keep(context, x); WakeSound.save(context, kept.id, tone); changed(); if (tryIt) Wake.test(context, kept) }
+        if (!allowed) ask()
     }
 }
 
+/** Everything about one alarm on one sheet: the time, the days, how it sounds, and what it takes to turn it off. The longer choices open under their own row. */
 @Composable
-private fun SoundRows() {
+private fun AlarmPanel(a: WakeAlarm, was: AlarmTone, close: () -> Unit, delete: (() -> Unit)?, save: (WakeAlarm, AlarmTone, Boolean) -> Unit) {
     val context = LocalContext.current
-    val p = prefs(context)
-    var edits by remember { mutableIntStateOf(0) }
-    val pick = rememberLauncherForActivityResult(StartActivityForResult()) { r ->
-        @Suppress("DEPRECATION") val uri = r.data?.getParcelableExtra<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
-        if (uri != null) { p.edit().putString("wake_sound", "$uri").apply(); edits++ }
-    }
-    var buzz by remember { mutableStateOf(WakeSound.buzzes(context)) }
-    Rows(
-        { SettingRow("Sound", remember(edits) { WakeSound.name(context) }) { runCatching { pick.launch(Intent(RingtoneManager.ACTION_RINGTONE_PICKER).putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM).putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false).putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
-            .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, WakeSound.uri(context))) }.onFailure { toast(context, "This phone has no sound picker") } } },
-        { RiseRow() },
-        { SettingSwitch("Vibrate", "Along with the sound", buzz) { buzz = it; p.edit().putBoolean("wake_buzz", it).apply() } }
-    )
-}
-
-@Composable
-private fun AlarmPanel(a: WakeAlarm, close: () -> Unit, delete: (() -> Unit)?, tryIt: (() -> Unit)?, save: (WakeAlarm) -> Unit) {
     var now by remember { mutableStateOf(a) }
+    var tone by remember { mutableStateOf(was) }
+    var open by remember { mutableStateOf("") }
     var timing by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
-    Panel(if (a.id > 0) "Edit Alarm" else "New Alarm", close, listOfNotNull("Cancel" to close, "Save" to if (!now.ready) null else ({ save(now.copy(active = true, label = now.label.trim())); close() })), sheet = true) {
-        Text(clock(now.minute), Modifier.fillMaxWidth().clip(SmallShape).clickable(role = Role.Button, onClickLabel = "Change the time") { timing = true }.padding(vertical = 4.dp), color = Ink, fontSize = 54.sp, lineHeight = 62.sp, fontWeight = FontWeight.Light, textAlign = TextAlign.Center)
+    val pick = rememberLauncherForActivityResult(StartActivityForResult()) { r ->
+        @Suppress("DEPRECATION") val uri = r.data?.getParcelableExtra<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+        if (uri != null) tone = tone.copy(sound = "$uri")
+    }
+    fun done(tryIt: Boolean) { save(now.copy(active = true, label = now.label.trim()), tone, tryIt); close() }
+    @Composable fun More(name: String, value: String, detail: String, content: @Composable ColumnScope.() -> Unit) = Column {
+        SettingRow(name, value, detail = detail) { open = if (open == name) "" else name }
+        Unfold(open == name) { Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content) }
+    }
+    Panel(if (a.id > 0) "Edit Alarm" else "New Alarm", close, listOf("Cancel" to close, "Save" to if (!now.ready) null else ({ done(false) })), sheet = true) {
+        if (Look.now.glass) TimeWheels(now.minute) { now = now.copy(minute = it) }
+        else Text(clock(now.minute), Modifier.fillMaxWidth().clip(SmallShape).clickable(role = Role.Button, onClickLabel = "Change the time") { timing = true }.padding(vertical = 4.dp), color = Ink, fontSize = 54.sp, lineHeight = 62.sp, fontWeight = FontWeight.Light, textAlign = TextAlign.Center)
         DayDots(now.days) { now = now.copy(days = it) }
-        Caption(if (now.days == 0) "Rings once, ${ringsIn(now.nextTime(LocalDateTime.now()).millis(), System.currentTimeMillis())}." else now.daysText)
+        Text(if (now.days == 0) "Rings once, ${ringsIn(now.nextTime(LocalDateTime.now()).millis(), System.currentTimeMillis())}" else now.daysText, Modifier.fillMaxWidth(), color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
         Entry(now.label, { now = now.copy(label = it.take(40)) }, "Name, optional")
-        CardHead("To Turn It Off", Gold)
-        TaskPick(now, { scanning = true }) { now = it }
-        CardHead("Snooze", Violet)
-        SnoozePick(now) { now = it }
-        CardHead("Are You Still Up?", Teal)
-        Segments(listOf("Off", "5 min", "10 min", "20 min"), listOf(0, 5, 10, 20).indexOf(now.recheck), compact = true) { now = now.copy(recheck = listOf(0, 5, 10, 20)[it]) }
-        Caption(if (now.recheck == 0) "It can ask a little later whether you stayed up." else "${now.recheck} minutes after you turned it off, it asks quietly. Without a tap within 2 minutes, it rings again.")
-        if (tryIt != null && now == a) QuietButton("Test Alarm", Modifier.fillMaxWidth(), icon = Ico.Play) { close(); tryIt() }
+        Rows(
+            { More("Challenge", now.taskText, "What turns it off") { TaskPick(now, { scanning = true }) { now = it } } },
+            { More("Snooze", if (now.snoozes == 0) "Off" else "${now.snoozes}×, ${now.snoozeMinutes} min", "How often at most, and for how long") { SnoozePick(now) { now = it } } },
+            { More("Are You Still Up?", if (now.recheck == 0) "Off" else "After ${now.recheck} min", "Asks later. Without a tap, it rings again") {
+                Segments(listOf("Off", "5 min", "10 min", "20 min"), listOf(0, 5, 10, 20).indexOf(now.recheck), compact = true) { now = now.copy(recheck = listOf(0, 5, 10, 20)[it]) }
+            } })
+        Rows(
+            { SettingRow("Sound", remember(tone.sound) { WakeSound.name(context, tone.sound) }) { runCatching { pick.launch(Intent(RingtoneManager.ACTION_RINGTONE_PICKER).putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM).putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true).putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, WakeSound.uri(context, tone.sound))) }.onFailure { toast(context, "This phone has no sound picker") } } },
+            { SettingSwitch("Vibration", "Along with the sound", tone.buzz) { tone = tone.copy(buzz = it) } },
+            { More("Gets Louder", if (tone.rise == 0) "Loud right away" else "Over ${tone.rise} seconds", "Up to at least two thirds of your phone's alarm volume") {
+                Segments(listOf("At once", "20 s", "45 s", "90 s"), rises.indexOf(tone.rise), compact = true) { tone = tone.copy(rise = rises[it]) }
+            } })
+        QuietButton(if (now == a && tone == was && a.id > 0) "Test Alarm" else "Save and Test", Modifier.fillMaxWidth(), enabled = now.ready, icon = Ico.Play) { done(true) }
         if (delete != null) QuietButton("Delete Alarm", Modifier.fillMaxWidth(), Red, icon = Ico.Trash) { delete(); close() }
     }
     if (timing) TimePanel("Alarm", now.minute, canClear = false, { timing = false }) { m -> timing = false; if (m != null) now = now.copy(minute = m) }
     if (scanning) ScanPanel({ scanning = false }) { now = now.copy(code = it) }
 }
+
+/** Seconds until it's at its loudest. */
+private val rises = listOf(0, 20, 45, 90)
 
 private val WakeAlarm.ready get() = task != WakeTask.SCAN || code.isNotBlank()
 

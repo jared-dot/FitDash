@@ -64,6 +64,7 @@ object TrackKind {
     const val HRV = "hrv"; const val RESTING = "resting"; const val SPO2 = "spo2"; const val BREATHING = "breathing"; const val VO2 = "vo2max"
     const val STEPS = "steps"; const val SLEEP = "sleep"; const val DEEP = "sleep_deep"; const val REM = "sleep_rem"; const val LIGHT = "sleep_light"; const val AWAKE = "sleep_awake"
     const val BED = "sleep_bed"; const val WAKE = "sleep_wake"
+    const val LINE = "sleep_line"      // minutes asleep, and which stage came when in the note, as NightLine writes it
 }
 
 /** The optional questions of the daily check-in, from 1 to 5. */

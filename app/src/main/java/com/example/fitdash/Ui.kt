@@ -205,7 +205,7 @@ private class VeilNode(private val source: InteractionSource, private val color:
 }
 
 enum class Ico {
-    Back, Left, Right, Down, Up, Calendar, Plus, More, Trophy, Star, StarOutline, Comment, Clock, Info, Pencil, Check, Close, Drag,
+    Back, Bell, Left, Right, Down, Up, Calendar, Plus, More, Trophy, Star, StarOutline, Comment, Clock, Info, Pencil, Check, Close, Drag,
     Hourglass, Launch, Trash, Link, Refresh, Copy, Alert, Camera, Barcode, Torch, Person, Trend, Swap, Lock, Home, Fork, Dumbbell, Spark, Reorder, SelectAll, Pause, Play, Label, Search, Drop, Heart, Eye, Bolt, Smile, Dose, Return, Skip
 }
 
@@ -223,6 +223,8 @@ fun Icon24(icon: Ico, label: String?, tint: Color = Ink, size: Dp = 24.dp, pen: 
         }
         fun stroke(vararg p: Float, close: Boolean = false) = drawPath(shape(*p, close = close), tint, style = line)
         when (icon) {
+            Ico.Bell -> { drawPath(Path().apply { moveTo(5f * u, 17f * u); cubicTo(6.8f * u, 15f * u, 6.6f * u, 13f * u, 6.6f * u, 10.4f * u); cubicTo(6.6f * u, 7f * u, 8.8f * u, 4.6f * u, 12f * u, 4.6f * u); cubicTo(15.2f * u, 4.6f * u, 17.4f * u, 7f * u, 17.4f * u, 10.4f * u)
+                cubicTo(17.4f * u, 13f * u, 17.2f * u, 15f * u, 19f * u, 17f * u); close() }, tint, style = line); drawArc(tint, 20f, 140f, false, at(9.6f, 16.4f), Size(4.8f * u, 4.4f * u), style = line); stroke(12f, 4.6f, 12f, 3.2f) }
             Ico.Back -> { stroke(20f, 12f, 4.5f, 12f); stroke(11f, 5.5f, 4.5f, 12f, 11f, 18.5f) }
             Ico.Left -> stroke(15f, 5f, 8f, 12f, 15f, 19f)
             Ico.Swap -> { stroke(4f, 8f, 20f, 8f); stroke(16.5f, 4.5f, 20f, 8f, 16.5f, 11.5f); stroke(20f, 16f, 4f, 16f); stroke(7.5f, 12.5f, 4f, 16f, 7.5f, 19.5f) }
@@ -424,7 +426,7 @@ fun Segments(options: List<String>, selected: Int, modifier: Modifier = Modifier
     val fill = if (!enabled) Track else if (glass && inBar) Ink.copy(alpha = if (Look.now.dark) 0.18f else 0.11f) else Pick
     // One plate that slides to what's picked. `from` is where it was, for tabs that open a page of their own.
     val at = remember { Animatable(from.toFloat()) }
-    LaunchedEffect(selected) { at.animateTo(selected.toFloat(), spring(0.84f, 560f)) }
+    LaunchedEffect(selected) { at.animateTo(selected.toFloat(), gently()) }
     Row(modifier.fillMaxWidth().then(if (!glass) Modifier.clip(SmallShape).background(FieldBg).border(1.dp, Line, SmallShape) else if (inBar) Modifier.chrome(Pill) else Modifier.clip(Pill).background(Ink.copy(alpha = 0.07f))).padding(3.dp)
         .drawBehind { if (selected >= 0) { val wide = size.width / options.size; drawRoundRect(fill, Offset(wide * at.value.coerceIn(0f, options.size - 1f), 0f), Size(wide, size.height), CornerRadius(if (glass) size.height / 2 else round.toPx())) } }) {
         options.forEachIndexed { i, label ->
@@ -528,7 +530,7 @@ fun Panel(title: String, close: () -> Unit, buttons: List<Pair<String, (() -> Un
             .padding(start = if (!rises) 24.dp else if (low) 0.dp else 10.dp, end = if (!rises) 24.dp else if (low) 0.dp else 10.dp, top = 12.dp, bottom = if (low) 0.dp else if (rises && p.glass) 4.dp else 12.dp), contentAlignment = if (rises) Alignment.BottomCenter else Alignment.Center) {
         // It rises the last bit of the way
         val rise = remember { Animatable(if (rises) 1f else 0f) }
-        LaunchedEffect(Unit) { rise.animateTo(0f, tween(240)) }
+        LaunchedEffect(Unit) { rise.animateTo(0f, gently()) }
         // Taps on the panel itself stay here
         Column((if (rises) Modifier.graphicsLayer { translationY = rise.value * 90.dp.toPx() + pull.y; alpha = 1f - rise.value * 0.6f } else Modifier).widthIn(max = if (p.glass && alert) 320.dp else if (rises) 560.dp else 460.dp).fillMaxWidth().heightIn(max = tallest)
             .pointerInput(Unit) { detectTapGestures { } }.panel(shape).then(if (low) Modifier.windowInsetsPadding(safe.only(WindowInsetsSides.Bottom)).imePadding() else Modifier)) {

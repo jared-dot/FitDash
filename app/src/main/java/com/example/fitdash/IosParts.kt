@@ -304,7 +304,12 @@ fun GlassSwitch(on: Boolean, modifier: Modifier, enabled: Boolean, change: (Bool
 fun TimeWheels(minutes: Int, change: (Int) -> Unit) {
     var hour by remember { mutableIntStateOf(minutes / 60 % 12) }; var minute by remember { mutableIntStateOf(minutes % 60) }; var late by remember { mutableIntStateOf(if (minutes >= 720) 1 else 0) }
     fun tell() = change(late * 720 + hour * 60 + minute)
-    Box(Modifier.fillMaxWidth().height(ROW * 5), contentAlignment = Alignment.Center) {
+    // What's left of a turn at the end of a wheel stays here, or it would pull the whole sheet along
+    val stays = remember { object : NestedScrollConnection {
+        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) = available
+        override suspend fun onPostFling(consumed: Velocity, available: Velocity) = available
+    } }
+    Box(Modifier.fillMaxWidth().height(ROW * 5).nestedScroll(stays), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxWidth().height(ROW - 2.dp).background(Ink.copy(alpha = 0.08f), RoundedCornerShape(12.dp)))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             Wheel("Hour", List(12) { if (it == 0) "12" else "$it" }, hour, 84.dp, round = true) { hour = it; tell() }

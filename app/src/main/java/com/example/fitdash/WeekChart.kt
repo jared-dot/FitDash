@@ -1,15 +1,15 @@
 package com.example.fitdash
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,70 +29,53 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
-/** One bar: what's in it from the bottom up, the letter under it, and what it says when it's tapped. `said` is all of that for a screen reader. */
-class WeekBarData(val letter: String, val parts: List<Pair<Double, Color>>, val value: String, val detail: String?, val said: String) { val sum get() = parts.sumOf { it.first } }
+/** One bar: what's in it from the bottom up, the letter under it, and the number that shows on top of it. `said` is all of that for a screen reader. */
+class WeekBarData(val letter: String, val parts: List<Pair<Double, Color>>, val value: String, val said: String) { val sum get() = parts.sumOf { it.first } }
 
 private val chartHeight = 132.dp
-/** Room for the words over the tallest bar. */
-private val headroom = 30.dp
+/** Room for the number over the tallest bar. */
+private val headroom = 26.dp
 
-/**
- * A week of bars, each split into its parts. The whole column of a day can be tapped: it stands out, and its exact number shows right over the bar. Another tap, or a tap on
- * another day, moves on. `of` is what the chart is about, so the choice is gone when that changes.
- */
+/** A week of bars, each split into its parts. A tap anywhere on it puts the calories on top of every bar at once, and another one takes them away. `labels` is kept by whoever shows it. */
 @Composable
-fun WeekChart(bars: List<WeekBarData>, of: Any, goal: Double? = null) {
-    var chosen by remember(of) { mutableIntStateOf(-1) }
-    // Kept for as long as the words take to fade
-    var last by remember(of) { mutableIntStateOf(0) }
+fun WeekChart(bars: List<WeekBarData>, labels: Boolean, goal: Double? = null, toggle: () -> Unit) {
     val most = maxOf(bars.maxOf { it.sum }, goal ?: 0.0).coerceAtLeast(1.0).toFloat()
-    val quiet = Track; val line = Muted
-    val highest = bars.map { smooth((it.sum / most).toFloat()) }
-    Box(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth()) {
-            bars.forEachIndexed { i, b ->
-                val on = i == chosen
-                val strength = smooth(if (chosen < 0 || on) 1f else 0.36f)
-                Column(Modifier.weight(1f).clip(SmallShape).background(smooth(if (on) Ink.copy(alpha = 0.07f) else Color.Transparent)).selectable(on, role = Role.Button) { chosen = if (on) -1 else i; last = i }
-                    .semantics(mergeDescendants = true) { contentDescription = b.said }.padding(bottom = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Canvas(Modifier.fillMaxWidth().height(chartHeight + headroom)) {
-                        val wide = size.width * 0.62f; val x = (size.width - wide) / 2; val full = size.height - headroom.toPx()
-                        if (b.sum <= 0) { drawCircle(quiet, 2.5.dp.toPx(), Offset(size.width / 2, size.height - 3.dp.toPx())); return@Canvas }
-                        val high = (highest[i] * full).coerceAtLeast(4.dp.toPx()); var y = size.height
-                        val round = CornerRadius(minOf(5.dp.toPx(), high / 2))
-                        clipPath(Path().apply { addRoundRect(RoundRect(Rect(x, size.height - high, x + wide, size.height), topLeft = round, topRight = round)) }) {
-                            b.parts.filter { it.first > 0 }.forEachIndexed { k, (v, c) ->
-                                val h = (v / b.sum).toFloat() * high; y -= h
-                                drawRect(c, Offset(x, y), Size(wide, (h - if (k > 0 || b.parts.size > 1) 1.dp.toPx() else 0f).coerceAtLeast(0f)), alpha = strength)
-                            }
-                        }
+    val quiet = Track; val line = Muted; val ground = lerp(CardBg, Ink, if (Look.now.dark) 0.16f else 0.09f)
+    val high = bars.map { smooth((it.sum / most).toFloat()) }
+    val there by animateFloatAsState(if (labels) 1f else 0f, tween(FADE_MS), label = "labels")
+    Box(Modifier.fillMaxWidth().clip(SmallShape).clickable(role = Role.Button, onClickLabel = if (labels) "Hide the numbers" else "Show the numbers", onClick = toggle).semantics(mergeDescendants = true) { contentDescription = bars.filter { it.sum > 0 }.joinToString { it.said }.ifEmpty { "Nothing logged" } }) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Canvas(Modifier.fillMaxWidth().height(chartHeight + headroom)) {
+                val slot = size.width / bars.size; val wide = slot * 0.62f; val full = size.height - headroom.toPx()
+                bars.forEachIndexed { i, b ->
+                    val x = slot * i + (slot - wide) / 2
+                    if (b.sum <= 0) { drawCircle(quiet, 2.5.dp.toPx(), Offset(x + wide / 2, size.height - 3.dp.toPx())); return@forEachIndexed }
+                    val tall = (high[i] * full).coerceAtLeast(4.dp.toPx()); var y = size.height
+                    val round = CornerRadius(minOf(5.dp.toPx(), tall / 2))
+                    clipPath(Path().apply { addRoundRect(RoundRect(Rect(x, size.height - tall, x + wide, size.height), topLeft = round, topRight = round)) }) {
+                        b.parts.filter { it.first > 0 }.forEach { (v, c) -> val h = (v / b.sum).toFloat() * tall; y -= h; drawRect(c, Offset(x, y), Size(wide, (h - if (b.parts.size > 1) 1.dp.toPx() else 0f).coerceAtLeast(0f))) }
                     }
-                    Text(b.letter, color = smooth(if (on) Ink else Muted), fontSize = 12.sp, lineHeight = 16.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
                 }
+                if (goal != null && goal > 0) { val y = size.height - (goal / most).toFloat() * full; drawLine(line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))) }
             }
+            Row(Modifier.fillMaxWidth()) { bars.forEach { Text(it.letter, Modifier.weight(1f), color = Muted, fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center, maxLines = 1) } }
         }
-        if (goal != null && goal > 0) Canvas(Modifier.fillMaxWidth().height(chartHeight + headroom)) {
-            val y = size.height - (goal / most).toFloat() * (size.height - headroom.toPx())
-            drawLine(line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx())))
-        }
-        val shown = bars.getOrNull(last)
-        val there by animateFloatAsState(if (chosen >= 0) 1f else 0f, tween(140), label = "there")
-        if (shown != null && (chosen >= 0 || there > 0f)) {
-            // From one bar to the next it slides, and the first time it's right where it belongs
-            val at by animateFloatAsState(last + 0.5f, spring(0.9f, 700f), label = "at"); val top = smooth(highest[last])
-            Column(Modifier.layout { words, room ->
-                val p = words.measure(room.copy(minWidth = 0, minHeight = 0))
-                val x = (at / bars.size * room.maxWidth - p.width / 2f).roundToInt().coerceIn(0, (room.maxWidth - p.width).coerceAtLeast(0))
-                val y = (headroom.toPx() + (1f - top) * chartHeight.toPx() - p.height - 6.dp.toPx()).roundToInt().coerceAtLeast(0)
-                layout(room.maxWidth, (chartHeight + headroom).roundToPx()) { p.place(x, y) }
-            }.graphicsLayer { alpha = there; val s = 0.94f + 0.06f * there; scaleX = s; scaleY = s }.clip(SmallShape).background(lerp(Raised, Ink, if (Look.now.dark) 0.10f else 0.04f)).border(1.dp, Line, SmallShape).padding(horizontal = 10.dp, vertical = 5.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(shown.value, color = Ink, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                if (shown.detail != null) Text(shown.detail, color = Muted, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1)
+        if (labels || there > 0f) Row(Modifier.fillMaxWidth().height(chartHeight + headroom)) {
+            bars.forEachIndexed { i, b ->
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                    // Right on top of the bar, and it may be a little wider than that
+                    if (b.sum > 0) Text(b.value, Modifier.layout { words, room ->
+                        val p = words.measure(Constraints())
+                        val y = (headroom.toPx() + (1f - high[i]) * chartHeight.toPx() - p.height - 3.dp.toPx()).roundToInt().coerceAtLeast(0)
+                        layout(room.maxWidth, room.maxHeight) { p.place((room.maxWidth - p.width) / 2, y) }
+                    }.graphicsLayer { alpha = there; translationY = (1f - there) * 6.dp.toPx() }.clip(RoundedCornerShape(5.dp)).background(ground).padding(horizontal = 4.dp, vertical = 2.dp), color = Ink, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                }
             }
         }
     }

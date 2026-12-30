@@ -40,14 +40,13 @@ enum class SettingsPage(val title: String) {
     AI("AI Provider"), NO_KEY("Without an API Key"), FOODS("Food Databases"),
     APPS("Apps & Devices"), HEALTH("Health Connect"), GOOGLE("Google Health"), RENPHO("Renpho Health"), RINGCONN("RingConn"), SHORTCUTS("App Shortcuts"), WIDGETS("Home Screen Widgets"), BACKUP("Backup & Sync"),
     MEALS("Meals"), NUTRIENTS("Nutrient Goals"), DIET("Allergies & Diet"), REMINDERS("Reminders"), DASHBOARD("Dashboard Cards"), AUTOMATION("Quick Logging & Automation"), UNITS("Units"),
-    ALARM("Alarms & Sound"), TAGS("Main Lift or Done Tired"), MUSCLES("Exercise Muscles"), DELETED("Deleted Exercises"), CRASHES("Crash Log");
+    ALARM("Alarms"), TAGS("Main Lift or Done Tired"), MUSCLES("Exercise Muscles"), DELETED("Deleted Exercises"), CRASHES("Crash Log");
 
     /** The page this one is on, which is where back leads. */
     val parent: SettingsPage get() = when (this) {
         GOALS, WEIGHT, BODY, STRENGTH, ACTIVITY, ACTIVE_DAY -> HUB_GOALS
         WORKOUT, TAGS, MUSCLES, DELETED -> HUB_WORKOUTS
         MEALS, NUTRIENTS, DIET, PORTIONS, FOODS -> HUB_FOOD
-        ALARM -> SLEEP
         DASHBOARD, WIDGETS, UNITS -> HUB_LOOK
         REMINDERS, AUTOMATION -> HUB_NOTES
         AI, NO_KEY -> HUB_AI
@@ -70,7 +69,11 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
     var granted by remember { mutableStateOf<Set<String>?>(null) }
     LaunchedEffect(resumes) { granted = runCatching { Health.granted(context) }.getOrDefault(emptySet()) }
     val connect = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted = it; changed() }
-    fun up() { if (page == start) back() else page = page.parent }
+    // The way here, because a page can be reached from more than one other
+    var trail by rememberSaveable { mutableStateOf(arrayListOf<SettingsPage>()) }
+    fun open(p: SettingsPage) { trail = ArrayList(trail + page); page = p }
+    fun up() { if (trail.isNotEmpty()) { page = trail.last(); trail = ArrayList(trail.dropLast(1)) } else if (page == start) back() else page = page.parent }
+    var newAlarm by remember { mutableStateOf(false) }
     if (page != SettingsPage.MAIN) BackHandler { up() }
     var query by rememberSaveable { mutableStateOf("") }
     val secretsChanged = { secretEdits++; changed() }
@@ -78,17 +81,17 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
     if (page == SettingsPage.MAIN) Page({ TopBar("Settings", back, "Back to dashboard", large = true); SearchBar(query, "Search settings", Modifier.padding(bottom = 10.dp)) { query = it } }, main = true) {
         Column(Modifier.weight(1f).pageScroll(scroll).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val found = findSettings(query)
-            if (query.isNotBlank()) { if (found.isEmpty()) Text("No setting found for \"${query.trim()}\".", color = Muted, fontSize = 15.sp) else Rows(*found.map { p -> @Composable { SettingRow(p.title, detail = if (p.parent == SettingsPage.MAIN) null else p.parent.title) { page = p } } }.toTypedArray()) }
-            else MainSettings(t, resumes, restored + secretEdits, granted) { page = it }
+            if (query.isNotBlank()) { if (found.isEmpty()) Text("No setting found for \"${query.trim()}\".", color = Muted, fontSize = 15.sp) else Rows(*found.map { p -> @Composable { SettingRow(p.title, detail = if (p.parent == SettingsPage.MAIN) null else p.parent.title) { open(p) } } }.toTypedArray()) }
+            else MainSettings(t, resumes, restored + secretEdits, granted) { open(it) }
         }
     } else key(page) {
-        Page({ TopBar(page.title, { up() }) }) {
+        Page({ TopBar(page.title, { up() }, actions = if (page == SettingsPage.ALARM) ({ IconBtn(Ico.Plus, "Add an alarm") { newAlarm = true } }) else null) }) {
             Column(Modifier.weight(1f).pageScroll().padding(top = 4.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (page) {
                     SettingsPage.MAIN -> {}
                     SettingsPage.HUB_GOALS, SettingsPage.HUB_WORKOUTS, SettingsPage.HUB_FOOD, SettingsPage.HUB_LOOK, SettingsPage.HUB_NOTES, SettingsPage.HUB_AI, SettingsPage.HUB_APP, SettingsPage.ABOUT ->
-                        HubPage(page, dao, sets, me, t, resumes, restored + secretEdits, granted, { connect.go(context, it) }, { page = it }, changed, openSetup)
-                    SettingsPage.ALARM -> AlarmSettings(resumes, changed)
+                        HubPage(page, dao, sets, me, t, resumes, restored + secretEdits, granted, { connect.go(context, it) }, { open(it) }, changed, openSetup)
+                    SettingsPage.ALARM -> AlarmSettings(resumes, newAlarm, { newAlarm = it }, changed)
                     SettingsPage.TAGS -> Group { TagSettings(dao, sets) }
                     SettingsPage.MUSCLES -> Group { MuscleSettings(dao, sets) }
                     SettingsPage.DELETED -> DeletedExercises(dao)
@@ -117,7 +120,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                         TwoSettings("sleep", "Sleep goal (hours)", "8", changed, null, "", "")
                     }
                     SettingsPage.ACTIVE_DAY -> Group { ActiveDaySettings(t, changed) }
-                    SettingsPage.SLEEP -> { Group { BedtimeSettings(t, changed) }; WakeCard(t, resumes, changed) { page = SettingsPage.ALARM } }
+                    SettingsPage.SLEEP -> { Group { BedtimeSettings(t, changed) }; AlarmsRow { open(SettingsPage.ALARM) } }
                     SettingsPage.WORKOUT -> { Group {
                         TwoSettings("inc", "Weight step (lbs)", "5", changed, "rest", "Rest timer (sec)", "90")
                         EffortSettings()
@@ -148,7 +151,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                     }
                     SettingsPage.NO_KEY -> { NoKeyCard("1. Copy", "Coach: open AI Coach on the dashboard and tap Copy Prompt.\nMeals: in the Food Diary, tap Paste AI Log, then Copy Prompt."); NoKeyCard("2. Ask", "Paste it into any AI app, such as Gemini or ChatGPT. For a meal, add the photo."); NoKeyCard("3. Paste", "Copy the whole answer and paste it into Paste AI Log. FitDash reads the numbers out of it, and you check them before anything is saved.") }
                     SettingsPage.FOODS -> { Group { FoodSourceSettings(remember(secretEdits) { AiSetup.first(context) != null }, secretsChanged) }; FoodSharingCard() }
-                    SettingsPage.APPS -> { AppsAndDevices(granted, resumes, changed) { page = it }; AppLinks(granted, changed) { page = it } }
+                    SettingsPage.APPS -> { AppsAndDevices(granted, resumes, changed) { open(it) }; AppLinks(granted, changed) { open(it) } }
                     SettingsPage.GOOGLE -> GoogleHealthPage(resumes, changed)
                     SettingsPage.CRASHES -> CrashLogPage()
                     SettingsPage.RINGCONN -> RingConnPage(granted, resumes, changed) { connect.go(context, it) }
@@ -159,7 +162,7 @@ fun SettingsScreen(dao: SetDao, sets: List<SetEntry>, raw: List<BodyEntry>, me: 
                     SettingsPage.MEALS -> Group { MealSettings() }
                     SettingsPage.NUTRIENTS -> NutrientSettings()
                     SettingsPage.DIET -> DietSettings()
-                    SettingsPage.REMINDERS -> ReminderSettings { page = it }
+                    SettingsPage.REMINDERS -> ReminderSettings { open(it) }
                     SettingsPage.DASHBOARD -> DashboardSettings(changed)
                     SettingsPage.AUTOMATION -> AutomationSettings()
                     SettingsPage.UNITS -> UnitSettings()
@@ -180,7 +183,7 @@ private fun MainSettings(t: Targets, resumes: Int, edits: Int, granted: Set<Stri
     Spacer(Modifier.height(6.dp))
     val alarm = rememberNextAlarm()
     Rows({ Hub(SettingsPage.HUB_GOALS, Ico.Trend, Gold, "%,d kcal".format(t.kcal)) }, { Hub(SettingsPage.HUB_WORKOUTS, Ico.Dumbbell, Pink, "${t.restSec} s rest") }, { Hub(SettingsPage.HUB_FOOD, Ico.Fork, Green) },
-        { Hub(SettingsPage.SLEEP, Ico.Clock, Violet, alarm?.let { "Alarm ${clock(it.first.minute)}" } ?: t.bedTarget?.let { "Bed ${clock(it)}" }) })
+        { Hub(SettingsPage.SLEEP, Ico.Clock, Violet, t.bedTarget?.let { "Bed ${clock(it)}" }) }, { Hub(SettingsPage.ALARM, Ico.Bell, Orange, alarm?.let { clock(it.first.minute) } ?: "Off") })
     Spacer(Modifier.height(6.dp))
     val ai = remember(edits, resumes) { AiSetup.active(context) }
     val live = prefs(context).getBoolean("live", false)

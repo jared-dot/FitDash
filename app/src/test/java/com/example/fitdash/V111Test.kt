@@ -214,7 +214,7 @@ class V111Test {
 
     @Test fun `every settings page is on a page of the main list, and a search finds the new ones`() {
         for (p in SettingsPage.entries) { var x = p; var steps = 0; while (x != SettingsPage.MAIN) { x = x.parent; steps++; assertTrue("$p", steps <= 2) } }
-        assertTrue(SettingsPage.ALARM in findSettings("alarm")); assertTrue(SettingsPage.BACKUP in findSettings("google drive")); assertTrue(SettingsPage.TAGS in findSettings("secondary")); assertTrue(SettingsPage.BACKUP in findSettings("csv"))
+        assertEquals("alarms are one page, right in the main list", SettingsPage.MAIN, SettingsPage.ALARM.parent); assertTrue(SettingsPage.ALARM in findSettings("alarm") && SettingsPage.ALARM in findSettings("vibration")); assertTrue(SettingsPage.BACKUP in findSettings("google drive")); assertTrue(SettingsPage.TAGS in findSettings("secondary")); assertTrue(SettingsPage.BACKUP in findSettings("csv"))
     }
 
     // ---- One choice for the chips and the body ----

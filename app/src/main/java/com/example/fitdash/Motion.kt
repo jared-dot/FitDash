@@ -1,20 +1,19 @@
 package com.example.fitdash
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.Composable
@@ -37,8 +36,8 @@ import androidx.compose.ui.unit.dp
 
 /** The time a change of color takes. */
 const val COLOR_MS = 160
-/** The time it takes to open or close something. */
-const val OPEN_MS = 210
+/** The time something takes to appear. */
+const val FADE_MS = 190
 
 /** A color that turns into the next one instead of jumping to it. */
 @Composable
@@ -48,24 +47,21 @@ fun smooth(color: Color): Color = animateColorAsState(color, tween(COLOR_MS), la
 @Composable
 fun smooth(value: Float): Float = animateFloatAsState(value, tween(240, easing = FastOutSlowInEasing), label = "value").value
 
+/** How everything changes its size: quick at first, soft at the end and without a bounce. What moves together uses the same one, so nothing arrives before the rest. */
+fun <T> gently(): FiniteAnimationSpec<T> = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)
+
 /** More of something, which pushes what's below it down. */
 @Composable
 fun Unfold(open: Boolean, modifier: Modifier = Modifier, gap: Dp = 0.dp, content: @Composable ColumnScope.() -> Unit) =
-    AnimatedVisibility(open, modifier, expandVertically(tween(OPEN_MS, easing = FastOutSlowInEasing), Alignment.Top) + fadeIn(tween(OPEN_MS, 30)), shrinkVertically(tween(OPEN_MS - 30, easing = FastOutSlowInEasing), Alignment.Top) + fadeOut(tween(110))) {
+    AnimatedVisibility(open, modifier, expandVertically(gently(), Alignment.Top) + fadeIn(tween(FADE_MS, 40)), shrinkVertically(gently(), Alignment.Top) + fadeOut(tween(FADE_MS - 60))) {
         Column(verticalArrangement = Arrangement.spacedBy(gap), content = content)
     }
-
-/** One of two sizes of the same thing. */
-@Composable
-fun Resizing(small: Boolean, content: @Composable (Boolean) -> Unit) = AnimatedContent(small, transitionSpec = {
-    (fadeIn(tween(170, 50)) togetherWith fadeOut(tween(90))).using(SizeTransform(clip = true) { _, _ -> tween(OPEN_MS, easing = FastOutSlowInEasing) })
-}, label = "size") { Box { content(it) } }
 
 /** What a row of tabs leads to. It comes up softly when another tab is picked, and is simply there when the page opens. */
 @Composable
 fun Arriving(tab: Any, modifier: Modifier = Modifier, gap: Dp = 0.dp, content: @Composable ColumnScope.() -> Unit) {
     var opened by remember { mutableStateOf<Any?>(null) }
     val shown = remember(tab) { Animatable(if (opened == null) 1f else 0f) }
-    LaunchedEffect(tab) { opened = tab; shown.animateTo(1f, tween(190)) }
-    Column(modifier.graphicsLayer { alpha = shown.value }, verticalArrangement = Arrangement.spacedBy(gap), content = content)
+    LaunchedEffect(tab) { opened = tab; shown.animateTo(1f, tween(FADE_MS)) }
+    Column(modifier.graphicsLayer { alpha = shown.value; translationY = (1f - shown.value) * 8.dp.toPx() }, verticalArrangement = Arrangement.spacedBy(gap), content = content)
 }

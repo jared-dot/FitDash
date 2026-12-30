@@ -24,7 +24,9 @@ enum class HealthKind(val label: String, val key: String) { STEPS("Steps", "sour
 /** A day's sleep, counted on the day you woke up. `bed` and `wake` are its longest stretch, in minutes after midnight. */
 data class SleepNight(val minutes: Int, val bed: Int? = null, val wake: Int? = null,
     /** Minutes in each stage, when the tracker tells them apart. */
-    val deep: Int? = null, val rem: Int? = null, val light: Int? = null, val awake: Int? = null)
+    val deep: Int? = null, val rem: Int? = null, val light: Int? = null, val awake: Int? = null,
+    /** Which stage came when, when the source says so. */
+    val line: NightLine? = null)
 /** Readings only some watches and rings take: beats a minute, milliseconds (RMSSD), percent and breaths a minute. Null when nothing measured it. */
 data class Recovery(val resting: Int? = null, val hrv: Int? = null, val spo2: Double? = null, val breathing: Double? = null,
     /** ml/kg/min, as estimated by the watch. */
@@ -182,7 +184,7 @@ fun bodyDays(d: SourceData): List<BodyEntry> = (d.weight.keys + d.fat.keys).sort
 fun packSource(d: SourceData): String {
     fun <T> days(map: Map<LocalDate, T>, row: (T) -> List<Any?>) = JSONObject().apply { map.forEach { (day, v) -> put("$day", JSONArray(row(v).map { it ?: JSONObject.NULL })) } }
     fun readings(map: Map<LocalDate, Reading>) = days(map) { listOf(it.value, "${it.at}", it.app) }
-    return JSONObject().put("steps", days(d.steps) { listOf(it) }).put("sleep", days(d.sleep) { listOf(it.minutes, it.bed, it.wake, it.deep, it.rem, it.light, it.awake) })
+    return JSONObject().put("steps", days(d.steps) { listOf(it) }).put("sleep", days(d.sleep) { listOf(it.minutes, it.bed, it.wake, it.deep, it.rem, it.light, it.awake, it.line?.text()) })
         .put("heart", days(d.heart) { listOf(it.resting, it.low, it.high, it.average) }).put("weight", readings(d.weight)).put("fat", readings(d.fat))
         .put("recovery", days(d.recovery) { listOf(it.resting, it.hrv, it.spo2, it.breathing, it.vo2) })
         .put("activities", JSONArray(d.activities.map { a -> JSONArray(listOf(a.name, "${a.start}", a.minutes, a.app, a.distance ?: JSONObject.NULL, a.kcal ?: JSONObject.NULL, a.climb ?: JSONObject.NULL, a.pulse ?: JSONObject.NULL)) })).toString()
@@ -198,7 +200,7 @@ fun unpackSource(text: String?): SourceData = runCatching {
     fun <T> days(key: String, read: (JSONArray) -> T): Map<LocalDate, T> = o.getJSONObject(key).let { all -> all.keys().asSequence().associate { LocalDate.parse(it) to read(all.getJSONArray(it)) } }
     fun JSONArray.n(i: Int): Int? = if (isNull(i)) null else getInt(i)
     fun readings(key: String) = days(key) { Reading(it.getDouble(0), LocalDateTime.parse(it.getString(1)), it.getString(2)) }
-    SourceData(days("steps") { it.getInt(0) }, days("sleep") { SleepNight(it.getInt(0), it.n(1), it.n(2), it.n(3), it.n(4), it.n(5), it.n(6)) }, days("heart") { HeartDay(it.n(0), it.n(1), it.n(2), it.n(3)) }, readings("weight"), readings("fat"),
+    SourceData(days("steps") { it.getInt(0) }, days("sleep") { SleepNight(it.getInt(0), it.n(1), it.n(2), it.n(3), it.n(4), it.n(5), it.n(6), NightLine.read(it.optString(7))) }, days("heart") { HeartDay(it.n(0), it.n(1), it.n(2), it.n(3)) }, readings("weight"), readings("fat"),
         // Kept by an earlier version, there is none
         if (o.has("recovery")) days("recovery") { Recovery(it.n(0), it.n(1), if (it.isNull(2)) null else it.getDouble(2), if (it.isNull(3)) null else it.getDouble(3), if (it.length() < 5 || it.isNull(4)) null else it.getDouble(4)) } else emptyMap(),
         o.optJSONArray("activities")?.let { l -> (0 until l.length()).map { l.getJSONArray(it) }.map { unpackActivity(it) } }.orEmpty())

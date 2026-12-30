@@ -1,5 +1,7 @@
 package com.example.fitdash
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +16,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -90,39 +93,38 @@ private fun ExerciseHead(lift: Lift, date: String, mine: List<SetEntry>, last: L
     val main = works.primary.joinToString { it.label }.ifEmpty { categoryOf(lift.category, lift.name) }
     fun oneMax(s: SetEntry) = "${if (s.rough) "≈ " else ""}${Math.round(s.e1rm)} lbs"
     val folds = mine.any { it.date == date }
-    // Once there are sets, they're what you came for. This makes room for them, and one tap brings it all back.
-    Resizing(small) { folded -> if (folded) Row(Modifier.fillMaxWidth().card().clickable(role = Role.Button, onClick = turn).padding(start = 14.dp, end = 10.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        MiniBody(workedColors(works), 62.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(main, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (before != null) Text("Last ${setsText(worked)}", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (best != null) Text("Best ${liftText(best)}" + (strongest?.let { ", 1RM ${oneMax(it)}" } ?: ""), color = Muted, fontSize = 13.sp, lineHeight = 17.sp)
-        }
-        Icon24(Ico.Down, "Show more", Muted, 20.dp)
-    } else Box(Modifier.card()) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val figure by animateDpAsState(if (small) 62.dp else 112.dp, gently(), label = "figure"); val turned by animateFloatAsState(if (small) 0f else 180f, gently(), label = "chevron")
+    // Once there are sets, they're what you came for. This makes room for them, and one tap brings it all back. It's one layout whose parts grow, so nothing is swapped.
+    Column(Modifier.fillMaxWidth().card().then(if (small) Modifier.clickable(role = Role.Button, onClick = turn) else Modifier).padding(horizontal = 14.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            MiniBody(workedColors(works), 112.dp, Modifier.clip(SmallShape).clickable(role = Role.Button, onClickLabel = "Change the muscles") { show(Open.Muscles) })
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(main, Modifier.padding(end = if (folds) 30.dp else 0.dp), color = Ink, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (works.secondary.isNotEmpty()) Text("Helped by ${(works.secondary - works.primary).joinToString { it.label.lowercase() }}", color = Muted, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(1.dp))
-                if (best == null) Text("Your last, best and estimated one-rep max show here after the first workout.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
-                else {
-                    if (before != null) Fact("Last, ${dayTitle(LocalDate.parse(before.date)).substringAfter(", ")}", setsText(worked))
-                    Fact("Best", liftText(best))
-                    if (strongest != null) Fact("Est. 1RM", oneMax(strongest))
+            MiniBody(workedColors(works), figure, if (small) Modifier else Modifier.clip(SmallShape).clickable(role = Role.Button, onClickLabel = "Change the muscles") { show(Open.Muscles) })
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(main, Modifier.weight(1f), color = Ink, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (folds) Box(Modifier.size(34.dp).clip(CircleShape).then(if (small) Modifier else Modifier.clickable(role = Role.Button, onClick = turn)), contentAlignment = Alignment.Center) { Box(Modifier.rotate(turned)) { Icon24(Ico.Down, if (small) "Show more" else "Show less", Muted, 20.dp) } }
+                }
+                Unfold(small, gap = 2.dp) {
+                    if (before != null) Text("Last ${setsText(worked)}", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (best != null) Text("Best ${liftText(best)}" + (strongest?.let { ", 1RM ${oneMax(it)}" } ?: ""), color = Muted, fontSize = 13.sp, lineHeight = 17.sp)
+                }
+                Unfold(!small, gap = 5.dp) {
+                    if (works.secondary.isNotEmpty()) Text("Helped by ${(works.secondary - works.primary).joinToString { it.label.lowercase() }}", color = Muted, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (best == null) Text("Your last, best and estimated one-rep max show here after the first workout.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
+                    else {
+                        if (before != null) Fact("Last, ${dayTitle(LocalDate.parse(before.date)).substringAfter(", ")}", setsText(worked))
+                        Fact("Best", liftText(best))
+                        if (strongest != null) Fact("Est. 1RM", oneMax(strongest))
+                    }
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Unfold(!small) { Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Act(Ico.Clock, "Rest ${mmss(rest * 1000L)}", "Rest timer") { show(Open.Rest) }
             Act(Ico.Trophy, "Records", "Personal records") { show(Open.Records) }
             Act(Ico.Dumbbell, "Plates", "Plate calculator") { plates() }
             Act(Ico.Person, "Muscles", "Muscles worked") { show(Open.Muscles) }
-        }
+        } }
     }
-        if (folds) IconBtn(Ico.Up, "Show less", Muted, Modifier.align(Alignment.TopEnd).size(46.dp), turn)
-    } }
 }
 
 @Composable
@@ -193,7 +195,7 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
             // Three of the same height and shape, and the one you need most a little wider
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 WarmButton(warm, Modifier.weight(1f)) { warm = !warm }
-                MainButton(if (selected != null) "Update" else "Save", Modifier.weight(1.3f).heightIn(min = 48.dp), enabled = valid) {
+                MainButton(if (selected != null) "Update" else "Save", Modifier.weight(1.3f).heightIn(min = 48.dp), if (Look.now.signature) Teal else Accent, valid) {
                     val target = selected
                     val newWeight = w ?: 0.0
                     val newReps = r ?: 0
@@ -282,7 +284,7 @@ private fun SetRow(set: SetEntry, number: String, pr: Boolean, chosen: Boolean, 
     Column(handle.fillMaxWidth().padding(3.dp).clip(SmallShape).background(smooth(if (chosen) (if (Look.now.glass) Ink.copy(alpha = 0.06f) else AccentDeep) else AccentDeep.copy(alpha = 0f)))) {
         Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(48.dp).clip(SmallShape).clickable(role = Role.Button, onClickLabel = if (set.warmup) "Make it a set that counts" else "Make it a warm-up", onClick = warm), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(28.dp).clip(CircleShape).background(FieldBg).border(1.dp, Line, CircleShape), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(28.dp).clip(CircleShape).background(if (set.warmup && Look.now.signature) Gold.copy(alpha = 0.18f) else FieldBg).border(1.dp, if (set.warmup && Look.now.signature) Gold else Line, CircleShape), contentAlignment = Alignment.Center) {
                     Text(number, color = if (set.warmup) Gold else Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }

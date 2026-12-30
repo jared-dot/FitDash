@@ -2,14 +2,9 @@ package com.example.fitdash
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -166,9 +161,9 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
                 QuietButton("Standards", Modifier.weight(1f), icon = Ico.Trophy) { standards = true }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MainButton("Open Workout Log", Modifier.weight(1f), onClick = go.log)
-                if (RestTimer.tucked) QuietButton(mmss(RestTimer.left), Modifier.semantics { contentDescription = "Show the rest timer" }, icon = Ico.Hourglass) { RestTimer.reveal() }
-                else if (!resting) QuietButton("Rest", icon = Ico.Hourglass) { if (RestTimer.recent) RestTimer.resume() else RestTimer.start(t.restSec, "") }
+                MainButton("Open Workout Log", Modifier.weight(2f), onClick = go.log)
+                if (RestTimer.tucked) QuietButton(mmss(RestTimer.left), Modifier.weight(1f).semantics { contentDescription = "Show the rest timer" }, icon = Ico.Hourglass) { RestTimer.reveal() }
+                else if (!resting) QuietButton("Rest", Modifier.weight(1f), icon = Ico.Hourglass) { if (RestTimer.recent) RestTimer.resume() else RestTimer.start(t.restSec, "") }
             }
         }
         DashCard.STEPS -> {
@@ -196,7 +191,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
         }
         DashCard.SLEEP -> StatCard("Sleep", (if (d.sleepMin > 0) hm(d.sleepMin) else "No sleep recorded") + (d.sleepScore?.let { " • Score $it" } ?: ""),
             if (d.sleepStreak == 0) "No streak" else "${d.sleepStreak}-day streak",
-            Violet, 4f * d.sleepMin / t.sleepMin, Glyph.Eye, sleepFlag(d, t), { tops[2] = it }, foldOf(2)) {
+            Violet, 4f * d.sleepMin / t.sleepMin, Glyph.Eye, sleepFlag(d, t), { tops[2] = it }, foldOf(2), foot = { AlarmPill { go.settings(SettingsPage.ALARM) } }) {
             GaugeWindow("Bedtime window", sleepGauge(t.sleepMin, t.bedTarget, t.wakeTarget, minute), Violet)
             QuietButton(if (t.bedTarget == null) "Set bedtime" else "Bedtime and reminder", Modifier.fillMaxWidth(), icon = Ico.Clock) { bedtime = true }
             if (d.nights.isEmpty()) Fact("Last 7 nights", "No data")
@@ -386,7 +381,7 @@ fun CoachCard(desk: CoachDesk, modes: List<Mode> = Mode.entries, whole: ((Mode) 
                 }.padding(horizontal = 13.dp, vertical = 8.dp), color = if (busy) Muted else textOnButton(buttonFill(Accent)), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.width(8.dp))
-            Box(Modifier.rotate(smooth(if (open) 180f else 0f))) { Icon24(Ico.Down, if (open) "Collapse $short" else "Expand $short", Muted, 22.dp) }
+            Box(Modifier.rotate(animateFloatAsState(if (open) 180f else 0f, gently(), label = "chevron").value)) { Icon24(Ico.Down, if (open) "Collapse $short" else "Expand $short", Muted, 22.dp) }
         }
         Unfold(open) {
             Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
@@ -512,7 +507,6 @@ private fun AtAGlance(all: List<Glance>, open: (Int) -> Unit) {
 /** The numbers of the cards that are folded, from how they're saved: "1,3". */
 fun foldedCards(saved: String?): Set<Int> = saved.orEmpty().split(",").mapNotNull { it.trim().toIntOrNull() }.filter { DashCard.of(it) != null }.toSet()
 
-private const val FOLD_MS = 220
 
 /** Whether a card is open, and what turns that around. */
 class Fold(val open: Boolean, val flip: () -> Unit)
@@ -532,18 +526,19 @@ fun NavCard(icon: Ico, title: String, about: String, open: () -> Unit) = Row(
 
 /**
  * A card of the dashboard. With a `fold`, a tap on its top part, down to the ring, folds it up or opens it. Everything below only reacts to its own
- * buttons. Without one it's always open. `placed` is told how far down the page it starts. `way` says what the ring stands for when the lines above don't.
+ * buttons. Without one it's always open. `placed` is told how far down the page it starts. `way` says what the ring stands for when the lines above don't. `foot` is one more thing under those
+ * lines, which is there when the card is folded too.
  */
 @Composable
 fun StatCard(
     title: String, line1: String, line2: String, accent: Color, progress: Float, glyph: Glyph, flag: Flag?,
-    placed: (Int) -> Unit, fold: Fold? = null, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {}, info: (() -> Unit)? = null, chip: Boolean = false, segments: Int = 4, way: String? = null,
+    placed: (Int) -> Unit, fold: Fold? = null, onDoubleTap: (() -> Unit)? = null, always: @Composable () -> Unit = {}, info: (() -> Unit)? = null, chip: Boolean = false, segments: Int = 4, way: String? = null, foot: (@Composable () -> Unit)? = null,
     detail: @Composable ColumnScope.() -> Unit
 ) {
     // Twice on the card itself opens the page behind it, in the signature look
     val twice = onDoubleTap?.takeIf { Look.now.signature }
     val open = fold?.open ?: true
-    val turn by animateFloatAsState(if (open) 180f else 0f, tween(FOLD_MS), label = "chevron")
+    val turn by animateFloatAsState(if (open) 180f else 0f, gently(), label = "chevron")
     // The top part folds right away. A second tap just after it is a double tap, which takes the fold back and opens the page.
     val tapped = remember { longArrayOf(-1_000L) }
     fun tapTop() {
@@ -575,6 +570,7 @@ fun StatCard(
                     if (info != null) Icon24(Ico.Info, "Strength Standards", accent, 17.dp)
                 }
                 if (way != null) Text(way, color = Muted, fontSize = 13.sp)
+                foot?.invoke()
             }
             // The title keeps the card's own color, and the ring carries the warning
             SegmentedRing(progress, color, glyph, title, mark = flag?.mark, segments = segments, words = way)
@@ -583,7 +579,7 @@ fun StatCard(
             Box(Modifier.fillMaxWidth((progress / segments).coerceIn(0f, 1f)).fillMaxHeight().background(fillOf(color)))
         }
         Column(Modifier.padding(horizontal = side)) { always() }
-        AnimatedVisibility(open, enter = expandVertically(tween(FOLD_MS, easing = FastOutSlowInEasing), Alignment.Top) + fadeIn(tween(FOLD_MS)), exit = shrinkVertically(tween(FOLD_MS, easing = FastOutSlowInEasing), Alignment.Top) + fadeOut(tween(FOLD_MS / 2))) {
+        Unfold(open) {
             Column(Modifier.padding(start = side, end = side, top = if (Look.now.signature) 6.dp else 16.dp, bottom = if (Look.now.signature) 12.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = detail)
         }
     }

@@ -70,7 +70,7 @@ fun FinishCard(day: List<SetEntry>, detail: WorkoutDetail?, today: Boolean, open
         // What the day trained, in sets for each muscle
         val trained = remember(day) { day.firstOrNull()?.let { java.time.LocalDate.parse(it.date) }?.let { d -> muscleVolume(day, d, d).filterValues { it >= 1 }.toList().sortedByDescending { it.second }.take(5) }.orEmpty() }
         if (trained.isNotEmpty()) Text("Sets: " + trained.joinToString(", ") { (m, n) -> "${m.label} ${fmt(tenth(n))}" }, color = Muted, fontSize = 13.sp)
-        if (today && detail?.finished != true) MainButton("Finish Workout", Modifier.fillMaxWidth(), onClick = open) else QuietButton("Workout Details", Modifier.fillMaxWidth(), onClick = open)
+        if (today && detail?.finished != true) MainButton("Finish Workout", Modifier.fillMaxWidth(), if (Look.now.signature) Teal else Accent, onClick = open) else QuietButton("Workout Details", Modifier.fillMaxWidth(), onClick = open)
     }
 }
 
