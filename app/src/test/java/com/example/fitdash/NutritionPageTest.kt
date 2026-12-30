@@ -93,13 +93,36 @@ class NutritionPageTest {
     @Test fun `one control picks a day, a week or a date`() {
         var day by mutableStateOf(today); var week by mutableStateOf(false)
         compose.setContent { AppTheme { SpanBar(day, week, 7, { week = it }) { day = it } } }
+        assertTrue("only the day itself, and not the word for it", there("Today") && !there("Day"))
         compose.onNodeWithContentDescription("Previous day", useUnmergedTree = true).performClick(); compose.waitForIdle(); assertEquals(today.minusDays(1), day)
         compose.onNodeWithText("Yesterday", useUnmergedTree = true).performClick(); compose.waitForIdle()
-        for (x in listOf("Week", "Go to Today", "Pick a Date")) assertTrue(x, there(x))
+        for (x in listOf("Day", "Week", "Go to Today", "Pick Date…")) assertTrue(x, there(x))
         compose.onNodeWithText("Week", useUnmergedTree = true).performClick(); compose.waitForIdle(); assertTrue(week)
         compose.onNodeWithContentDescription("Previous week", useUnmergedTree = true).performClick(); compose.waitForIdle(); assertEquals(today.minusDays(8), day)
-        compose.onNodeWithText(weekRange(startOfWeek(day)), useUnmergedTree = true).performClick(); compose.waitForIdle()
+        compose.onNodeWithText(weekName(startOfWeek(day)), useUnmergedTree = true).performClick(); compose.waitForIdle()
         compose.onNodeWithText("Go to This Week", useUnmergedTree = true).performClick(); compose.waitForIdle(); assertEquals(today, day)
+    }
+
+    @Test fun `a week says its name, and only an older one its days`() {
+        val now = startOfWeek(today)
+        assertEquals(listOf("This Week", "Last Week"), listOf(now, now.minusWeeks(1)).map(::weekName)); assertEquals(weekRange(now.minusWeeks(2)), weekName(now.minusWeeks(2)))
+    }
+
+    @Test fun `a tap on a bar shows its exact number, and another one lets go`() {
+        val bars = listOf("Monday" to 1742.0, "Tuesday" to 0.0, "Average" to 1742.0).map { (n, x) -> WeekBarData(n.take(1), listOf(x * 0.4 to Teal, x * 0.6 to Pink), if (x > 0) "1,742 kcal" else "Nothing logged", if (x > 0) "P 120  C 180  F 43 g" else null, "$n, $x") }
+        var of by mutableStateOf(1)
+        for (look in listOf(AppTemplate.GTA6, AppTemplate.LIQUID_GLASS)) {
+            runBlocking { lookStore(app).setTemplate(look) }
+            if (look == AppTemplate.GTA6) compose.setContent { AppTheme { WeekChart(bars, of, 1800.0) } }
+            compose.waitUntil(5_000) { Look.now.template == look }
+            assertFalse("nothing is chosen at first", there("1,742 kcal"))
+            compose.onNodeWithContentDescription("Monday", substring = true).performClick(); compose.waitForIdle(); assertTrue(there("1,742 kcal") && there("P 120  C 180  F 43 g")); compose.onNodeWithContentDescription("Monday", substring = true).assertIsSelected()
+            compose.onNodeWithContentDescription("Tuesday", substring = true).performClick(); compose.waitForIdle(); assertTrue("a day without food says so", there("Nothing logged")); compose.onNodeWithContentDescription("Monday", substring = true).assertIsNotSelected()
+            compose.onNodeWithContentDescription("Average", substring = true).performClick(); compose.waitForIdle(); assertTrue(there("1,742 kcal"))
+            compose.onNodeWithContentDescription("Average", substring = true).performClick(); compose.waitForIdle(); assertFalse("the same bar again", there("1,742 kcal"))
+            compose.onNodeWithContentDescription("Monday", substring = true).performClick(); compose.waitForIdle(); compose.runOnIdle { of++ }; compose.waitForIdle(); assertFalse("another week starts without a choice", there("1,742 kcal"))
+        }
+        runBlocking { lookStore(app).setTemplate(AppTemplate.GTA6) }
     }
 
     @Test fun `the background only looks when it was asked to, and with live data`() {

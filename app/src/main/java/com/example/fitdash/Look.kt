@@ -40,10 +40,10 @@ enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK
 
 /**
  * Each accent comes in a deeper shade for light screens and a brighter one for dark screens, so text in it stays readable on both. Glass lets light
- * through, which takes a brighter one still. Its blue is the one of iOS, in the stronger shades iOS has for people who ask it for more contrast.
+ * through, which takes a brighter one still. Its blue is a quiet one, because it's on every button.
  */
 enum class AccentPreset(val label: String, val onLight: Color, val onDark: Color, val onDarkGlass: Color, val onLightGlass: Color = onLight) {
-    BLUE("Blue", Color(0xFF0A5BC8), Color(0xFF5EA8FF), Color(0xFF409CFF), Color(0xFF0062CC)),
+    BLUE("Blue", Color(0xFF0A5BC8), Color(0xFF5EA8FF), Color(0xFF94BCEF), Color(0xFF2F5F9B)),
     EMERALD("Emerald", Color(0xFF0A6E4C), Color(0xFF34CF8C), Color(0xFF45DB9B)),
     CORAL("Coral", Color(0xFFB2351F), Color(0xFFFF8266), Color(0xFFFFA592)),
     INDIGO("Indigo", Color(0xFF5146D9), Color(0xFFA39CFF), Color(0xFFB9B4FF)),
@@ -146,11 +146,14 @@ private val pastel = Hues(Color(0xFFF2A7C3), Color(0xFF7FE3CF), Color(0xFFB9A2FF
 private val bright = Hues(Color(0xFFFFB3CE), Color(0xFF7FE3CF), Color(0xFFC9B8FF), Color(0xFFF7D774), Color(0xFF9ACAFF), Color(0xFFFFBB8A), Color(0xFFFFA0A0), Color(0xFF8FE69B))
 private val deep = Hues(Color(0xFFAE2C66), Color(0xFF006E62), Color(0xFF6242CF), Color(0xFF7F5900), Color(0xFF1A5DC4), Color(0xFF9F3F00), Color(0xFFB8242A), Color(0xFF196B33))
 private val lively = Hues(Color(0xFFDB3F80), Color(0xFF009C89), Color(0xFF7C5CF0), Color(0xFFBC8100), Color(0xFF2F7CF0), Color(0xFFDD6500), Color(0xFFDE363C), Color(0xFF2C984C))
-/** The colors of iOS itself. For text and icons they're the shades it has for more contrast, and for bars and rings the ones everybody knows, a little deeper where white would swallow them. */
-private val systemDark = Hues(Color(0xFFFF6482), Color(0xFF5DE6FF), Color(0xFFDA8FFF), Color(0xFFFFD426), Color(0xFF409CFF), Color(0xFFFFB340), Color(0xFFFF6961), Color(0xFF30DB5B))
-private val systemLight = Hues(Color(0xFFD30F45), Color(0xFF00798D), Color(0xFF8944AB), Color(0xFF9A5B00), Color(0xFF0062CC), Color(0xFFBF3100), Color(0xFFD70015), Color(0xFF1C7A33))
-private val systemDarkFills = Hues(Color(0xFFFF375F), Color(0xFF40C8E0), Color(0xFFBF5AF2), Color(0xFFFFD60A), Color(0xFF0A84FF), Color(0xFFFF9F0A), Color(0xFFFF453A), Color(0xFF30D158))
-private val systemLightFills = Hues(Color(0xFFFF2D55), Color(0xFF22A2BA), Color(0xFFAF52DE), Color(0xFFD08700), Color(0xFF007AFF), Color(0xFFEE7300), Color(0xFFFF3B30), Color(0xFF27AB49))
+/**
+ * The colors with a meaning in Liquid Glass: all of them equally light and equally soft, so none of them shouts and they read as one set. The first two are for text and icons,
+ * and the others, a little fuller, for rings and bars.
+ */
+private val calmDark = Hues(Color(0xFFE3AAB3), Color(0xFF82C4C1), Color(0xFFC1B1E0), Color(0xFFCEB687), Color(0xFF9ABCE4), Color(0xFFE7AC88), Color(0xFFEEA7A0), Color(0xFF98C3A0))
+private val calmLight = Hues(Color(0xFF8C4A58), Color(0xFF076A67), Color(0xFF69548C), Color(0xFF775A16), Color(0xFF376090), Color(0xFF924C19), Color(0xFF984540), Color(0xFF316A40))
+private val calmDarkFills = Hues(Color(0xFFD18E9A), Color(0xFF5AAEAB), Color(0xFFAA97CF), Color(0xFFB99D64), Color(0xFF7CA4D3), Color(0xFFD69066), Color(0xFFDD8A84), Color(0xFF78AC83))
+private val calmLightFills = Hues(Color(0xFFBB717F), Color(0xFF269592), Color(0xFF927BBA), Color(0xFFA2823E), Color(0xFF5C89BE), Color(0xFFC17340), Color(0xFFC86C65), Color(0xFF579364))
 private val earthLively = Hues(Color(0xFFC4527A), Color(0xFF3E8C7C), Color(0xFF8A68BD), Color(0xFFB8821E), Color(0xFF4479AE), Color(0xFFC46022), Color(0xFFC8453B), Color(0xFF5B8A40))
 private val earthLight = Hues(Color(0xFFA8325A), Color(0xFF2A675B), Color(0xFF6B4C9A), Color(0xFF7E5200), Color(0xFF2B5A8A), Color(0xFF9A430A), Color(0xFFA92B22), Color(0xFF3B6527))
 private val earthDark = Hues(Color(0xFFE79AAF), Color(0xFF8CC7B5), Color(0xFFC3AEE3), Color(0xFFE3BE72), Color(0xFF98BBDD), Color(0xFFE9A06B), Color(0xFFF08A7C), Color(0xFFA3C585))
@@ -206,14 +209,14 @@ private fun plain(a: Appearance, systemDark: Boolean): Palette {
  * floats above is real glass, and neutral, so it takes its color from what's behind it.
  */
 private fun glassPalette(dark: Boolean, accent: Color): Palette {
-    val hues = if (dark) systemDark else systemLight
+    val hues = if (dark) calmDark else calmLight
     val card = if (dark) Color(0xFF1C1C1E) else Color.White
     return Palette(AppTemplate.LIQUID_GLASS, dark, bg = if (dark) Color.Black else Color(0xFFF2F2F7), card = card, raised = if (dark) Color(0xFF2C2C2E) else Color.White, section = Color.Transparent,
         field = if (dark) Color(0xFF2C2C2E) else Color(0xFFEEEEF0), well = if (dark) Color(0x3D767680) else Color(0x1F767680),
         track = if (dark) Color(0xFF444446) else Color(0xFFD8D8DC), line = if (dark) Color(0x24FFFFFF) else Color(0x1F3C3C43), windowTrack = if (dark) Color(0x5C787880) else Color(0x33787880),
         ink = if (dark) Color.White else Color.Black, soft = if (dark) Color(0xFFE5E5EA) else Color(0xFF3A3A3C), muted = if (dark) Color(0xFFAEAEB2) else Color(0xFF636368),
         dim = if (dark) Color(0xFF98989D) else Color(0xFF6C6C70), faint = if (dark) Color(0xFF7C7C80) else Color(0xFF8E8E93),
-        main = hues, hues = hues, fills = if (dark) systemDarkFills else systemLightFills, accent = accent, accentDeep = accent.copy(alpha = 0.2f).compositeOver(card),
+        main = hues, hues = hues, fills = if (dark) calmDarkFills else calmLightFills, accent = accent, accentDeep = accent.copy(alpha = 0.13f).compositeOver(card),
         pick = if (dark) Color(0xFF636366) else Color.White, toggle = accent, focus = accent)
 }
 

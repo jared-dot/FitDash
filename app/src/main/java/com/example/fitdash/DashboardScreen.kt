@@ -117,7 +117,8 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(headline(name, minute / 60), color = Ink, fontSize = if (Look.now.signature) 25.sp else fontSp(30, 34), lineHeight = if (Look.now.signature) TextUnit.Unspecified else fontSp(36, 41), fontFamily = TitleFont, fontWeight = Heavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val greeting = headline(name, minute / 60)
+                Text(greeting, color = Ink, fontSize = if (Look.now.signature) 25.sp else if (greeting.length > 10) 26.sp else fontSp(30, 34), lineHeight = if (Look.now.signature) TextUnit.Unspecified else fontSp(36, 41), fontFamily = TitleFont, fontWeight = Heavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(status.first, color = status.second, fontSize = 16.sp)
                 // Reading `minute` keeps "3 min ago" current. A sync that failed has its own banner below. A tap reads again, as pulling down does.
                 if (sync.live) Row(Modifier.clip(SmallShape).clickable(enabled = !sync.busy, onClickLabel = "Sync now", role = Role.Button, onClick = sync.now).semantics { contentDescription = "Sync now" }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -153,7 +154,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
         if (at == 0 || cards[at - 1].section != card.section) SectionBar(card.section)
         when (card) {
         DashCard.STRENGTH -> StatCard("Strength", "${s.weekSessions}/${t.gym} workouts this week",
-            if (s.ranked) "${s.rank}, level ${s.level}/$topTier" else s.rank,
+            if (s.ranked) "${s.rank} • Level ${s.level}/$topTier" else s.rank,
             Pink, s.within * 4, Glyph.Heart, strengthFlag(sets, t.gym, today).takeIf { !resting }, { tops[0] = it }, foldOf(0), go.log, info = { standards = true }, chip = true, way = s.way) {
             WeekWindow(remember(sets, t, today) { weekStrip(sets, t.gym, today) })
             Text(s.pr, color = Ink, fontSize = 14.sp)
@@ -193,7 +194,7 @@ fun DashboardScreen(dao: SetDao, name: String, sets: List<SetEntry>, body: List<
             if (cardio) Activities(d.activities, today)
         }
         }
-        DashCard.SLEEP -> StatCard("Sleep", (if (d.sleepMin > 0) hm(d.sleepMin) else "No sleep recorded") + (d.sleepScore?.let { ", score $it" } ?: ""),
+        DashCard.SLEEP -> StatCard("Sleep", (if (d.sleepMin > 0) hm(d.sleepMin) else "No sleep recorded") + (d.sleepScore?.let { " • Score $it" } ?: ""),
             if (d.sleepStreak == 0) "No streak" else "${d.sleepStreak}-day streak",
             Violet, 4f * d.sleepMin / t.sleepMin, Glyph.Eye, sleepFlag(d, t), { tops[2] = it }, foldOf(2)) {
             GaugeWindow("Bedtime window", sleepGauge(t.sleepMin, t.bedTarget, t.wakeTarget, minute), Violet)
@@ -378,16 +379,16 @@ fun CoachCard(desk: CoachDesk, modes: List<Mode> = Mode.entries, whole: ((Mode) 
             verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             OnLight {
-                Text(if (busy) "Analyzing…" else "Analyze", Modifier.clip(ButtonShape).background(if (busy) Track else Accent).clickable(enabled = !busy) {
+                Text(if (busy) "Analyzing…" else "Analyze", Modifier.clip(ButtonShape).background(smooth(if (busy) Track else buttonFill(Accent))).clickable(enabled = !busy) {
                     open = true
                     problem = null
                     if (desk.hasKey) problem = desk.analyze(mode)
-                }.padding(horizontal = 13.dp, vertical = 8.dp), color = if (busy) Muted else textOn(Accent), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }.padding(horizontal = 13.dp, vertical = 8.dp), color = if (busy) Muted else textOnButton(buttonFill(Accent)), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.width(8.dp))
-            Icon24(if (open) Ico.Up else Ico.Down, if (open) "Collapse $short" else "Expand $short", Muted, 22.dp)
+            Box(Modifier.rotate(smooth(if (open) 180f else 0f))) { Icon24(Ico.Down, if (open) "Collapse $short" else "Expand $short", Muted, 22.dp) }
         }
-        AnimatedVisibility(open) {
+        Unfold(open) {
             Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                 Rule()
                 if (modes.size > 1) Segments(modes.map { it.label }, modes.indexOf(mode), compact = true) { mode = modes[it]; problem = null }
@@ -511,7 +512,7 @@ private fun AtAGlance(all: List<Glance>, open: (Int) -> Unit) {
 /** The numbers of the cards that are folded, from how they're saved: "1,3". */
 fun foldedCards(saved: String?): Set<Int> = saved.orEmpty().split(",").mapNotNull { it.trim().toIntOrNull() }.filter { DashCard.of(it) != null }.toSet()
 
-private const val FOLD_MS = 280
+private const val FOLD_MS = 220
 
 /** Whether a card is open, and what turns that around. */
 class Fold(val open: Boolean, val flip: () -> Unit)
@@ -582,7 +583,7 @@ fun StatCard(
             Box(Modifier.fillMaxWidth((progress / segments).coerceIn(0f, 1f)).fillMaxHeight().background(fillOf(color)))
         }
         Column(Modifier.padding(horizontal = side)) { always() }
-        AnimatedVisibility(open, enter = expandVertically(tween(FOLD_MS, easing = FastOutSlowInEasing)) + fadeIn(tween(FOLD_MS)), exit = shrinkVertically(tween(FOLD_MS, easing = FastOutSlowInEasing)) + fadeOut(tween(FOLD_MS / 2))) {
+        AnimatedVisibility(open, enter = expandVertically(tween(FOLD_MS, easing = FastOutSlowInEasing), Alignment.Top) + fadeIn(tween(FOLD_MS)), exit = shrinkVertically(tween(FOLD_MS, easing = FastOutSlowInEasing), Alignment.Top) + fadeOut(tween(FOLD_MS / 2))) {
             Column(Modifier.padding(start = side, end = side, top = if (Look.now.signature) 6.dp else 16.dp, bottom = if (Look.now.signature) 12.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = detail)
         }
     }
@@ -597,7 +598,7 @@ private fun CardTitle(title: String, accent: Color) = when (Look.now.template) {
     AppTemplate.MATERIAL_YOU -> Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
 }
 
-private val leading = Regex("""^\d[\d,.]*(?:h \d+m|h|m| min| lbs|/\d+)?(?=[ ,]|$)""")
+private val leading = Regex("""^\d[\d,.]*(?:h \d+m|h|m| min| lbs|/\d+)?(?= |$)""")
 
 /** The number a line starts with, and the rest. Nothing for a line that starts with a word. */
 fun leadOf(line: String): Pair<String, String>? = leading.find(line)?.value?.let { it to line.removePrefix(it) }

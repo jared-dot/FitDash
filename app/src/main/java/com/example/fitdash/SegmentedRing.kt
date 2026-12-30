@@ -30,16 +30,17 @@ import kotlin.math.roundToInt
 
 enum class Glyph { Heart, Bolt, Eye, Flame, Scale, Drop, Clock, Leaf }
 
-/** progress counts filled segments, out of `segments`. `words` replaces those numbers when it's read out. `mark` tints the icon and adds a badge. */
+/** `reached` counts filled segments, out of `segments`. `words` replaces those numbers when it's read out. `mark` tints the icon and adds a badge. */
 @Composable
-fun SegmentedRing(progress: Float, color: Color, glyph: Glyph, label: String, mark: Mark? = null, segments: Int = 4, words: String? = null) {
-    val said = Modifier.semantics { contentDescription = "$label, ${words ?: "${"%.1f".format(progress)} of $segments segments"}" }
+fun SegmentedRing(reached: Float, color: Color, glyph: Glyph, label: String, mark: Mark? = null, segments: Int = 4, words: String? = null) {
+    val said = Modifier.semantics { contentDescription = "$label, ${words ?: "${"%.1f".format(reached)} of $segments segments"}" }
     val p = Look.now
+    val progress = smooth(reached)
     val ink = if (mark != null) color else p.ink
     val fill = fillOf(color)
     when (p.template) {
         AppTemplate.GTA6 -> Canvas(said.size(88.dp)) { ring(progress, color, glyph, mark, ink, p.track, p.card, segments) }
-        AppTemplate.LIQUID_GLASS -> Canvas(said.size(80.dp)) { closedRing(progress / segments, fill, glyph, mark, ink, fill.copy(alpha = if (p.dark) 0.24f else 0.18f), null, 0.115f, p.bg) }
+        AppTemplate.LIQUID_GLASS -> Canvas(said.size(80.dp)) { closedRing(progress / segments, fill, glyph, mark, ink, p.ink.copy(alpha = if (p.dark) 0.11f else 0.08f), null, 0.105f, p.bg) }
         AppTemplate.MATERIAL_YOU -> Canvas(said.size(76.dp)) { closedRing(progress / segments, fill, glyph, mark, ink, p.track, p.card, 0.095f, p.card) }
         AppTemplate.WARM_PAPER -> Canvas(said.size(76.dp)) { closedRing(progress / segments, fill, glyph, mark, ink, p.track, p.card, 0.07f, p.card) }
         // A number here, and a wide bar along the bottom of the card
@@ -47,14 +48,15 @@ fun SegmentedRing(progress: Float, color: Color, glyph: Glyph, label: String, ma
     }
 }
 
-/** The same without words and badges, for the row of small ones at the top of the dashboard. `share` is 1 when the goal is reached. */
+/** The same without words and badges, for the row of small ones at the top of the dashboard. `reached` is 1 when the goal is. */
 @Composable
-fun SmallRing(share: Float, color: Color, glyph: Glyph) {
+fun SmallRing(reached: Float, color: Color, glyph: Glyph) {
     val p = Look.now
+    val share = smooth(reached)
     val fill = fillOf(color)
     when (p.template) {
         AppTemplate.GTA6 -> Canvas(Modifier.size(42.dp)) { ring(share * 4, color, glyph, null, p.ink, p.track, p.card) }
-        AppTemplate.LIQUID_GLASS -> Canvas(Modifier.size(40.dp)) { closedRing(share, fill, glyph, null, p.ink, fill.copy(alpha = if (p.dark) 0.24f else 0.18f), null, 0.115f, p.bg) }
+        AppTemplate.LIQUID_GLASS -> Canvas(Modifier.size(40.dp)) { closedRing(share, fill, glyph, null, p.ink, p.ink.copy(alpha = if (p.dark) 0.11f else 0.08f), null, 0.105f, p.bg) }
         AppTemplate.MATERIAL_YOU -> Canvas(Modifier.size(40.dp)) { closedRing(share, fill, glyph, null, p.ink, p.track, p.card, 0.10f, p.card) }
         AppTemplate.WARM_PAPER -> Canvas(Modifier.size(40.dp)) { closedRing(share, fill, glyph, null, p.ink, p.track, p.card, 0.08f, p.card) }
         AppTemplate.SWISS -> Canvas(Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(5.dp)) {

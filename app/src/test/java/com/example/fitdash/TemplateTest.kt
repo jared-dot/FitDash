@@ -79,7 +79,7 @@ class TemplateTest {
         compose.onNodeWithText("23 g over").assertExists(); compose.onNodeWithText("26 g left").assertExists()
         compose.onNodeWithContentDescription("Show Percent Share").performScrollTo().performClick()
         compose.waitUntil(5_000) { runBlocking { store.macroMode.first() } == MacroMode.SHARE }
-        compose.onNodeWithText("Protein 38%").assertExists(); compose.onNodeWithContentDescription("Carbs 26%, Fat 36%, Protein 38%").assertExists()
+        compose.onNodeWithText("Protein • 38%").assertExists(); compose.onNodeWithContentDescription("Carbs 26%, Fat 36%, Protein 38%").assertExists()
 
         compose.onNodeWithText("GTA 6").performScrollTo().performClick(); compose.waitUntil(5_000) { Look.now == Night }
     }
@@ -159,13 +159,13 @@ class TemplateTest {
         runBlocking { lookStore(app).setTemplate(AppTemplate.GTA6) }
         compose.setContent { AppTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
             val folds = Look.now.signature
-            StatCard("Strength", "2/4 workouts this week", "Novice, level 2/5", Pink, 2f, Glyph.Heart, null, {}, if (folds) Fold(open) { flips++; open = !open } else null, { doubles++ }, info = { standards++ }, chip = true, way = "45% to Intermediate") {
+            StatCard("Strength", "2/4 workouts this week", "Novice • Level 2/5", Pink, 2f, Glyph.Heart, null, {}, if (folds) Fold(open) { flips++; open = !open } else null, { doubles++ }, info = { standards++ }, chip = true, way = "45% to Intermediate") {
                 MainButton("Open Workout Log") { log++ }
             }
             NavCard(Ico.Trend, "Progress", "Trends & Body Composition") { progress++ }
         } } }
         compose.waitUntil(5_000) { Look.now.signature }
-        compose.onNodeWithText("Open Workout Log").performClick(); compose.onNodeWithText("Novice, level 2/5").performClick()
+        compose.onNodeWithText("Open Workout Log").performClick(); compose.onNodeWithText("Novice • Level 2/5").performClick()
         compose.onNodeWithText("45% to Intermediate", useUnmergedTree = true).assertExists(); compose.onNodeWithContentDescription("Strength, 45% to Intermediate", useUnmergedTree = true).assertExists()
         assertEquals("the buttons do their own thing", listOf(1, 1, 0), listOf(log, standards, flips))
         compose.onNodeWithContentDescription("Collapse Strength", useUnmergedTree = true).performClick()

@@ -134,7 +134,8 @@ fun pickedFill(): Color = if (Look.now.glass) buttonFill(Accent) else Pick
 fun Chips(options: List<String>, chosen: (Int) -> Boolean = { false }, tap: (Int) -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     options.forEachIndexed { i, o ->
         val on = chosen(i)
-        Text(o, Modifier.clip(ChipShape).background(if (on) pickedFill() else FieldBg).border(1.dp, if (on) pickedFill() else Line, ChipShape).semantics { selected = on }.clickable(role = Role.Button) { tap(i) }.padding(horizontal = 13.dp, vertical = 11.dp),
+        val fill = smooth(if (on) pickedFill() else FieldBg)
+        Text(o, Modifier.clip(ChipShape).background(fill).border(1.dp, if (on) fill else Line, ChipShape).semantics { selected = on }.clickable(role = Role.Button) { tap(i) }.padding(horizontal = 13.dp, vertical = 11.dp),
             color = if (on) textOnButton(pickedFill()) else Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }

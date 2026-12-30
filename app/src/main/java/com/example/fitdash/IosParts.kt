@@ -62,8 +62,12 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.math.tan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -79,20 +83,27 @@ import kotlinx.coroutines.launch
 fun fontSp(plain: Int, ios: Int): TextUnit = (if (Look.now.glass) ios else plain).sp
 
 /**
- * The corner of an iPhone's own cards: it starts turning earlier and turns harder in the middle than a quarter of a circle, so there's no point where a straight line suddenly bends.
- * It passes through the same middle as a round corner of `radius`.
+ * The corner of an iPhone's own cards. In the middle it's the same quarter of a circle as any round corner, but it eases into the straight sides over a longer way, so there's no
+ * point where a line suddenly bends.
  */
 class SmoothCorners(private val radius: Dp) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val reach = min(with(density) { radius.toPx() } * 1.5f, min(size.width, size.height) / 2)
-        if (reach <= 0f) return Outline.Rectangle(Rect(Offset.Zero, size))
-        val pull = reach * 0.1874f
-        val w = size.width; val h = size.height
+        val w = size.width; val h = size.height; val half = min(w, h) / 2
+        val r = min(with(density) { radius.toPx() }, half)
+        if (r <= 0f) return Outline.Rectangle(Rect(Offset.Zero, size))
+        // How much longer that way is. A small box has less room for it.
+        val ease = min(0.6f, half / r - 1).coerceAtLeast(0f)
+        val turn = 45.0 * ease; val sweep = (90 * (1 - ease)); val along = (1 + ease) * r
+        val c = (r * tan(Math.toRadians(turn / 2)) * cos(Math.toRadians(turn))).toFloat(); val d = c * tan(Math.toRadians(turn)).toFloat()
+        val b = (along - (sin(Math.toRadians(sweep / 2.0)) * r * sqrt(2.0)).toFloat() - c - d) / 3; val a = 2 * b
+        // From where the side ends: both handles on the line itself, and then into the circle
+        val one = along - a; val two = one - b; val end = two - c; val t = turn.toFloat()
         return Outline.Generic(Path().apply {
-            moveTo(reach, 0f); lineTo(w - reach, 0f); cubicTo(w - pull, 0f, w, pull, w, reach)
-            lineTo(w, h - reach); cubicTo(w, h - pull, w - pull, h, w - reach, h)
-            lineTo(reach, h); cubicTo(pull, h, 0f, h - pull, 0f, h - reach)
-            lineTo(0f, reach); cubicTo(0f, pull, pull, 0f, reach, 0f); close()
+            moveTo(along, 0f)
+            lineTo(w - along, 0f); cubicTo(w - one, 0f, w - two, 0f, w - end, d); arcTo(Rect(w - 2 * r, 0f, w, 2 * r), -90 + t, sweep, false); cubicTo(w, two, w, one, w, along)
+            lineTo(w, h - along); cubicTo(w, h - one, w, h - two, w - d, h - end); arcTo(Rect(w - 2 * r, h - 2 * r, w, h), t, sweep, false); cubicTo(w - two, h, w - one, h, w - along, h)
+            lineTo(along, h); cubicTo(one, h, two, h, end, h - d); arcTo(Rect(0f, h - 2 * r, 2 * r, h), 90 + t, sweep, false); cubicTo(0f, h - two, 0f, h - one, 0f, h - along)
+            lineTo(0f, along); cubicTo(0f, one, 0f, two, d, end); arcTo(Rect(0f, 0f, 2 * r, 2 * r), 180 + t, sweep, false); cubicTo(two, 0f, one, 0f, along, 0f); close()
         })
     }
     override fun equals(other: Any?) = other is SmoothCorners && other.radius == radius
@@ -270,8 +281,9 @@ fun ColumnScope.GlassAlert(title: String, buttons: List<Pair<String, (() -> Unit
     else Column(m, verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons.reversed().forEach { answer(it, Modifier.fillMaxWidth()) } }
 }
 
-/** A filled button in the glass template is deep enough for white words, the way iOS has them. A light color of your own keeps dark ones. */
-fun buttonFill(color: Color): Color = if (!Look.now.glass || contrast(color, Color.White) < 2.2f) color else readable(color, listOf(Color.White), dark = false, least = 4.5f)
+private val deeper = HashMap<Color, Color>()
+/** A filled button in the glass template is deep enough for white words, whatever its color. */
+fun buttonFill(color: Color): Color = if (!Look.now.glass || contrast(color, Color.White) >= 4.5f) color else deeper.getOrPut(color) { Tones.of(color).at(48) }
 fun textOnButton(fill: Color): Color = if (Look.now.glass && contrast(fill, Color.White) >= 4.45f) Color.White else textOn(fill)
 
 // ---- Controls ----
@@ -282,7 +294,7 @@ fun GlassSwitch(on: Boolean, modifier: Modifier, enabled: Boolean, change: (Bool
     val at by animateDpAsState(if (on) 22.dp else 2.dp, spring(0.82f, 700f), label = "thumb")
     val haptics = LocalHapticFeedback.current
     Box(modifier.toggleable(on, remember { MutableInteractionSource() }, null, enabled, Role.Switch) { haptics.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff); change(it) }.size(64.dp, 48.dp), contentAlignment = Alignment.CenterStart) {
-        Box(Modifier.size(64.dp, 28.dp).clip(CircleShape).background(if (on) buttonFill(Toggle).copy(alpha = if (enabled) 1f else 0.4f) else Ink.copy(alpha = if (enabled) 0.18f else 0.09f)))
+        Box(Modifier.size(64.dp, 28.dp).clip(CircleShape).background(smooth(if (on) buttonFill(Toggle).copy(alpha = if (enabled) 1f else 0.4f) else Ink.copy(alpha = if (enabled) 0.18f else 0.09f))))
         Box(Modifier.offset { IntOffset(at.roundToPx(), 0) }.size(40.dp, 24.dp).background(Color.White.copy(alpha = if (enabled) 1f else 0.7f), CircleShape))
     }
 }

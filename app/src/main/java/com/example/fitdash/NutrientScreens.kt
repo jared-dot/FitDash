@@ -116,7 +116,7 @@ fun NutritionSection(w: World, date: LocalDate) {
     val days = if (week) (0L..6L).map { monday.plusDays(it) } else listOf(date)
     val entries = remember(month, date, week) { val shown = days.map { "$it" }.toSet(); month.filter { it.date in shown } }
     Segments(NutritionTab.entries.map { it.label }, tab.ordinal, compact = true) { NutritionView.tab = NutritionTab.entries[it] }
-    when (tab) {
+    Arriving(tab to week, gap = 12.dp) { when (tab) {
         NutritionTab.AI -> { w.desk?.let { CoachCard(it, listOf(Mode.Food), start = true) }; Caption("It looks at your foods, drinks, goals, weight trend, training and recovery together. The coach on Home is about your day and your week as a whole.") }
         NutritionTab.CALORIES -> CaloriesTab(w, entries, days, week)
         NutritionTab.MACROS -> MacrosTab(w, entries, days, week)
@@ -130,12 +130,21 @@ fun NutritionSection(w: World, date: LocalDate) {
                 Caption("This is a pattern in what you logged over 30 days. It isn't a diagnosis, and only a blood test can show a deficiency.")
             }
         }
-    }
+    } }
 }
 
-/** The letters under a chart of a week, with the average at the end when there is one. */
+/** The bars of a week and their average, with what each of them says when it's tapped. `parts` splits a bar, and `detail` is a second line for it. */
 @Composable
-private fun DayLetters(average: Boolean) = Row(Modifier.fillMaxWidth()) { ("MTWTFSS".map { "$it" } + if (average) listOf("Avg") else emptyList()).forEach { Text(it, Modifier.weight(1f), color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center) } }
+private fun WeekOf(days: List<LocalDate>, each: List<Macros?>, goal: Double?, parts: (Macros) -> List<Pair<Double, Color>>, detail: (Macros) -> String?) {
+    val today = LocalDate.now()
+    fun bar(letter: String, name: String, m: Macros?, later: Boolean): WeekBarData {
+        val value = if (m != null) "%,d kcal".format(m.kcal.roundToInt()) else if (later) "Still to come" else "Nothing logged"
+        val more = m?.let(detail)
+        return WeekBarData(letter, m?.let(parts).orEmpty(), value, more, listOfNotNull(name, value, more).joinToString())
+    }
+    val all = days.mapIndexed { i, d -> bar("MTWTFSS"[i].toString(), dayTitle(d), each[i], d > today) } + bar("Avg", "Average", each.meanDay().takeIf { each.any { it != null } }, false)
+    WeekChart(all, days.first(), goal)
+}
 
 private fun byDay(entries: List<FoodLogEntry>, days: List<LocalDate>): List<Macros?> = entries.groupBy { it.date }.let { all -> days.map { d -> all["$d"]?.map { it.macros }?.total() } }
 private fun List<Macros?>.meanDay(): Macros = filterNotNull().let { l -> l.total() * (1.0 / l.size.coerceAtLeast(1)) }
@@ -156,7 +165,8 @@ private fun CaloriesTab(w: World, entries: List<FoodLogEntry>, days: List<LocalD
         if (week) {
             val had = each.count { it != null }; val mean = each.meanDay().kcal; val gap = w.t.kcal.toDouble() * had - sum
             Big("%,d".format(mean.roundToInt()), "kcal a day on average")
-            Bars(each.map { it?.kcal } + mean.takeIf { had > 0 }, Gold, w.t.kcal.toDouble(), "Calories each day of the week, then their average"); DayLetters(true)
+            val tint = fillOf(Gold)
+            WeekOf(days, each, w.t.kcal.toDouble(), { listOf(it.kcal to tint) }) { null }
             Rule()
             Fact(if (gap >= 0) "Under your goal so far" else "Over your goal so far", "%,d kcal".format(kotlin.math.abs(gap).roundToInt()), if (gap >= 0) Green else Orange)
             Fact("Goal", "%,d kcal a day".format(w.t.kcal))
@@ -181,7 +191,7 @@ private fun MacrosTab(w: World, entries: List<FoodLogEntry>, days: List<LocalDat
     val tints = listOf(Pink, Teal, Violet)
     val grams = listOf(mean.protein, mean.carbs, mean.fat)
     Group {
-        if (week) { MacroBars(each + mean.takeIf { entries.isNotEmpty() }, tints.map { fillOf(it) }); DayLetters(true) }
+        if (week) { val (p, c, f) = tints.map { fillOf(it) }; WeekOf(days, each, null, { listOf(it.carbs * 4 to c, it.fat * 9 to f, it.protein * 4 to p) }) { "P ${it.protein.roundToInt()}  C ${it.carbs.roundToInt()}  F ${it.fat.roundToInt()} g" } }
         else Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
             Donut(now.mapIndexed { i, x -> x to fillOf(tints[i]) }, listOf("Protein", "Carbs", "Fat").mapIndexed { i, n -> "$n ${(now[i] * 100).roundToInt()}%" }.joinToString()) {
                 Text("%,d".format(mean.kcal.roundToInt()), color = Ink, fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold); Text("kcal", color = Muted, fontSize = 13.sp)
@@ -193,7 +203,7 @@ private fun MacrosTab(w: World, entries: List<FoodLogEntry>, days: List<LocalDat
             Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) { Spacer(Modifier.weight(1f)); listOf(if (week) "Average" else "Eaten", "Goal").forEach { Text(it, Modifier.width(66.dp), color = Muted, fontSize = 13.sp, textAlign = TextAlign.End) } }
             macroSources.drop(1).forEachIndexed { i, s ->
                 val on = macro == i + 1
-                Row(Modifier.fillMaxWidth().clip(SmallShape).background(if (on) Ink.copy(alpha = 0.08f) else Color.Transparent).selectable(on, role = Role.Tab) { macro = i + 1 }.heightIn(min = 44.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().clip(SmallShape).background(smooth(if (on) Ink.copy(alpha = 0.08f) else Ink.copy(alpha = 0f))).selectable(on, role = Role.Tab) { macro = i + 1 }.heightIn(min = 44.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(12.dp).background(fillOf(tints[i]), CircleShape)); Text("${s.label} (${grams[i].roundToInt()} g)", Modifier.weight(1f).padding(start = 10.dp), color = Ink, fontSize = 15.sp)
                     Text("${(now[i] * 100).roundToInt()}%", Modifier.width(66.dp), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End); Text("${(goal[i] * 100).roundToInt()}%", Modifier.width(66.dp), color = Muted, fontSize = 15.sp, textAlign = TextAlign.End)
                 }
@@ -216,9 +226,11 @@ private fun MealBars(entries: List<FoodLogEntry>, s: Source, tint: Color) {
 @Composable
 fun Donut(parts: List<Pair<Double, Color>>, said: String, modifier: Modifier = Modifier.size(164.dp), middle: @Composable ColumnScope.() -> Unit = {}) = Box(modifier.semantics { contentDescription = said }, contentAlignment = Alignment.Center) {
     val quiet = Track
+    // Another day or another food moves the parts to their new sizes
+    val moving = parts.map { it.first.toFloat().let { x -> smooth(x) }.toDouble() to it.second }
     androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
         val pen = size.minDimension * 0.17f; val at = androidx.compose.ui.geometry.Offset(pen / 2, pen / 2); val box = androidx.compose.ui.geometry.Size(size.width - pen, size.height - pen)
-        val real = parts.filter { it.first > 0 }; val sum = real.sumOf { it.first }
+        val real = moving.filter { it.first > 0.0005 }; val sum = real.sumOf { it.first }
         if (sum <= 0) { drawArc(quiet, 0f, 360f, false, at, box, style = Stroke(pen)); return@Canvas }
         // The same gap between all of them, and none when there's only one
         val gap = if (real.size == 1) 0f else Math.toDegrees(2.5.dp.toPx() / (box.width / 2.0)).toFloat()
@@ -226,23 +238,6 @@ fun Donut(parts: List<Pair<Double, Color>>, said: String, modifier: Modifier = M
         real.forEach { (x, c) -> val sweep = (x / sum * 360).toFloat(); drawArc(c, from + gap / 2, (sweep - gap).coerceAtLeast(0.8f), false, at, box, style = Stroke(pen)); from += sweep }
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally, content = middle)
-}
-
-/** One bar a day, as high as its calories and split into the three macros. */
-@Composable
-private fun MacroBars(days: List<Macros?>, tints: List<Color>) {
-    val quiet = Track
-    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(130.dp).semantics { contentDescription = "Macros each day of the week, then their average" }) {
-        val most = days.mapNotNull { it?.fromMacros }.maxOrNull()?.coerceAtLeast(1.0) ?: 1.0
-        val slot = size.width / days.size; val wide = slot * 0.62f
-        days.forEachIndexed { i, m ->
-            val x = slot * i + (slot - wide) / 2
-            if (m == null || m.fromMacros <= 0) { drawCircle(quiet, 2.5.dp.toPx(), androidx.compose.ui.geometry.Offset(x + wide / 2, size.height - 3.dp.toPx())); return@forEachIndexed }
-            var y = size.height
-            // Carbs at the bottom, then fat, then protein on top
-            listOf(1 to m.carbs * 4, 2 to m.fat * 9, 0 to m.protein * 4).forEach { (k, kcal) -> val h = (kcal / most * size.height).toFloat(); y -= h; drawRect(tints[k], androidx.compose.ui.geometry.Offset(x, y), androidx.compose.ui.geometry.Size(wide, (h - 1.dp.toPx()).coerceAtLeast(0f))) }
-        }
-    }
 }
 
 /** What a row of the table is about, and what its page needs to know. */
@@ -323,7 +318,7 @@ private fun Sources(entries: List<FoodLogEntry>, s: Source, tint: Color = Gold) 
         Column(Modifier.fillMaxWidth().clip(SmallShape).clickable(onClickLabel = "Show entries") { open = if (open == c.name) null else c.name }.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Fact(c.name, "${s.text(c.value)}, ${(c.share * 100).roundToInt()}%")
             Bar(c.share.toFloat(), tint, Modifier.fillMaxWidth().height(4.dp))
-            if (open == c.name) c.entries.forEach { e -> Caption("${e.meal}: ${e.amountText}, ${s.text(s.of(e) ?: 0.0)}") }
+            Unfold(open == c.name, gap = 4.dp) { c.entries.forEach { e -> Caption("${e.meal}: ${e.amountText}, ${s.text(s.of(e) ?: 0.0)}") } }
         }
     }
     if (all.size > 8) Caption("And ${all.size - 8} more with ${(all.drop(8).sumOf { it.share } * 100).roundToInt()}% together")

@@ -118,7 +118,7 @@ class LookTest {
     }
 
     @Test fun `a card's number comes first`() {
-        assertEquals("5,204" to " / 6,500", leadOf("5,204 / 6,500")); assertEquals("7h 48m" to ", score 82", leadOf("7h 48m, score 82")); assertEquals("8h" to "", leadOf("8h")); assertEquals("25m" to "", leadOf("25m"))
+        assertEquals("5,204" to " / 6,500", leadOf("5,204 / 6,500")); assertEquals("7h 48m" to " • Score 82", leadOf("7h 48m • Score 82")); assertEquals("8h" to "", leadOf("8h")); assertEquals("25m" to "", leadOf("25m"))
         assertEquals("2/4" to " workouts this week", leadOf("2/4 workouts this week")); assertEquals("170.8 lbs" to " / 165 lbs", leadOf("170.8 lbs / 165 lbs")); assertEquals("0" to " / 1,700 kcal", leadOf("0 / 1,700 kcal"))
         assertNull(leadOf("No sleep recorded"))
     }

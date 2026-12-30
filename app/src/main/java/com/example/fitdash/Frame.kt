@@ -52,20 +52,27 @@ fun SectionTop(section: Section, open: (Section) -> Unit, back: () -> Unit, peri
 
 /** The way from one part of a tab to the next. */
 @Composable
-fun SectionTabs(now: Section, modifier: Modifier = Modifier, open: (Section) -> Unit) = Section.of(now.tab).let { all -> Segments(all.map { it.label }, all.indexOf(now), modifier, compact = true) { if (all[it] != now) open(all[it]) } }
+fun SectionTabs(now: Section, modifier: Modifier = Modifier, open: (Section) -> Unit) {
+    val all = Section.of(now.tab)
+    // Each part is a page of its own, so where the plate comes from has to be kept outside of them
+    val from = remember { LastPart.at[now.tab] ?: all.indexOf(now) }
+    SideEffect { LastPart.at[now.tab] = all.indexOf(now) }
+    Segments(all.map { it.label }, all.indexOf(now), modifier, compact = true, from = from) { if (all[it] != now) open(all[it]) }
+}
+
+private object LastPart { val at = HashMap<Tab, Int>() }
 
 /**
  * The time a page is about, with a step to either side of it. It looks the same for a day, a night or a week, on every tab. `later` is off where the next one is out of
  * reach. `reset` is there while it's away from now, and leads back. `tap` is what the words do, such as opening a calendar. `marks` puts a dot on an arrow that leads somewhere worth a look.
- * `lead` is a quieter word in front, and `menu` opens under the words.
+ * `menu` opens under the words.
  */
 @Composable
-fun PeriodBar(label: String, unit: String, modifier: Modifier = Modifier, later: Boolean = true, color: Color = Ink, marks: Pair<Boolean, Boolean> = false to false, reset: (() -> Unit)? = null, tap: (() -> Unit)? = null, lead: String? = null, menu: @Composable () -> Unit = {}, step: (Int) -> Unit) =
+fun PeriodBar(label: String, unit: String, modifier: Modifier = Modifier, later: Boolean = true, color: Color = Ink, marks: Pair<Boolean, Boolean> = false to false, reset: (() -> Unit)? = null, tap: (() -> Unit)? = null, menu: @Composable () -> Unit = {}, step: (Int) -> Unit) =
     Row(modifier.fillMaxWidth().barRow(), verticalAlignment = Alignment.CenterVertically) {
         Arrow(Ico.Left, "Previous $unit", true, marks.first) { step(-1) }
         Box(Modifier.weight(1f)) {
             Row(Modifier.fillMaxWidth().clip(SmallShape).then(if (tap != null) Modifier.clickable(onClickLabel = "Pick a $unit", role = Role.Button, onClick = tap) else Modifier).padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-                if (lead != null) Text(lead, color = Muted, fontSize = 15.sp, lineHeight = 24.sp, maxLines = 1)
                 Text(label, Modifier.weight(1f, fill = false), color = color, fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 // Only where the words lead somewhere
                 if (tap != null) Icon24(Ico.Down, null, Muted, 14.dp)
@@ -99,6 +106,9 @@ fun weekWords(monday: LocalDate): String = weekTitle(monday).let { if (it.starts
 /** The first and the last day of a week, such as "Dec 22 – 28". */
 fun weekRange(monday: LocalDate): String = monday.plusDays(6).let { "${monday.format(weekStart)} – ${if (it.month == monday.month) "${it.dayOfMonth}" else it.format(weekStart)}" }
 
+/** "This Week", "Last Week", and the days of any other one, which say which week it is without counting. */
+fun weekName(monday: LocalDate): String = if (daysBetween(startOfWeek(LocalDate.now()), monday) / 7 in -1..0) weekTitle(monday) else weekRange(monday)
+
 /** One week, with a calendar behind its name. `at` counts from this one, so -1 is the last. The weeks ahead are only there where something can be planned. */
 @Composable
 fun WeekBar(at: Int, ahead: Boolean = false, change: (Int) -> Unit) {
@@ -113,12 +123,12 @@ fun WeekBar(at: Int, ahead: Boolean = false, change: (Int) -> Unit) {
 fun SpanBar(date: LocalDate, week: Boolean, ahead: Long, span: (Boolean) -> Unit, change: (LocalDate) -> Unit) {
     val today = LocalDate.now(); val monday = startOfWeek(date); val current = startOfWeek(today)
     var open by remember { mutableStateOf(false) }; var calendar by remember { mutableStateOf(false) }
-    PeriodBar(if (week) weekRange(monday) else dayTitle(date), if (week) "week" else "day", later = if (week) monday < current else date < today.plusDays(ahead), lead = if (week) "Week" else "Day", tap = { open = true }, menu = {
+    PeriodBar(if (week) weekName(monday) else dayTitle(date), if (week) "week" else "day", later = if (week) monday < current else date < today.plusDays(ahead), tap = { open = true }, menu = {
         Menu(open, { open = false }) {
             MenuItem("Day", selected = !week) { open = false; span(false) }
             MenuItem("Week", selected = week) { open = false; span(true) }
             if (if (week) monday != current else date != today) MenuItem(if (week) "Go to This Week" else "Go to Today", color = Accent) { open = false; change(today) }
-            MenuItem("Pick a Date", color = Accent) { open = false; calendar = true }
+            MenuItem("Pick Date…", color = Accent) { open = false; calendar = true }
         }
     }) { step -> change(if (week) minOf(date.plusWeeks(step.toLong()), today) else date.plusDays(step.toLong())) }
     if (calendar) CalendarPanel(emptySet(), date, { calendar = false }) { calendar = false; change(minOf(it, if (week) today else today.plusDays(ahead))) }

@@ -51,11 +51,11 @@ fun TrainingScreen(dao: SetDao, all: List<SetEntry>, lift: Lift, details: Exerci
         }
         Segments(listOf("Track", "History", "Graph"), tab) { tab = it }
     }, rest = true) {
-        when (tab) {
+        Arriving(tab, Modifier.fillMaxSize()) { when (tab) {
             0 -> TrackTab(dao, all, mine, lift, date.toString(), won, saved.increment ?: t.increment, rest, slots, saved, open) { panel = it }
             1 -> HistoryTab(dao, all, mine, won, saved.increment ?: t.increment)
             else -> GraphTab(all, won, mine, movements, { s, role -> keep { tag(dao, s, role) } }, Metric.entries.firstOrNull { it.name == saved.graph } ?: Metric.E1rm)
-        }
+        } }
     }
     when (panel) {
         Open.Rest -> RestPanel(rest, plainName(lift.name), { scope.launch { dao.saveExercise(saved.copy(rest = it)) } }) { panel = Open.None }
@@ -91,7 +91,7 @@ private fun ExerciseHead(lift: Lift, date: String, mine: List<SetEntry>, last: L
     fun oneMax(s: SetEntry) = "${if (s.rough) "≈ " else ""}${Math.round(s.e1rm)} lbs"
     val folds = mine.any { it.date == date }
     // Once there are sets, they're what you came for. This makes room for them, and one tap brings it all back.
-    if (small) Row(Modifier.fillMaxWidth().card().clickable(role = Role.Button, onClick = turn).padding(start = 14.dp, end = 10.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Resizing(small) { folded -> if (folded) Row(Modifier.fillMaxWidth().card().clickable(role = Role.Button, onClick = turn).padding(start = 14.dp, end = 10.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         MiniBody(workedColors(works), 62.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(main, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -122,7 +122,7 @@ private fun ExerciseHead(lift: Lift, date: String, mine: List<SetEntry>, last: L
         }
     }
         if (folds) IconBtn(Ico.Up, "Show less", Muted, Modifier.align(Alignment.TopEnd).size(46.dp), turn)
-    }
+    } }
 }
 
 @Composable
@@ -189,13 +189,11 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
                 weight = fmt(((w ?: 0.0) + if (up) increment else -increment).coerceAtLeast(0.0))
             }
             Stepper("Reps", reps, { reps = it }, KeyboardType.Number) { up -> reps = "${((r ?: 0) + if (up) 1 else -1).coerceAtLeast(0)}" }
-            if (effort != "off") Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                EffortPick(rpe, effort == "rir", Modifier.weight(1f), titled = false) { rpe = it }
-                WarmButton(warm) { warm = !warm }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (effort == "off") WarmButton(warm) { warm = !warm }
-                MainButton(if (selected != null) "Update" else "Save", Modifier.weight(1f).heightIn(min = 48.dp), Teal, valid) {
+            if (effort != "off") EffortPick(rpe, effort == "rir", Modifier.fillMaxWidth(), titled = false) { rpe = it }
+            // Three of the same height and shape, and the one you need most a little wider
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                WarmButton(warm, Modifier.weight(1f)) { warm = !warm }
+                MainButton(if (selected != null) "Update" else "Save", Modifier.weight(1.3f).heightIn(min = 48.dp), enabled = valid) {
                     val target = selected
                     val newWeight = w ?: 0.0
                     val newReps = r ?: 0
@@ -215,8 +213,8 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
                     selectedId = null
                     rpe = null
                 }
-                if (selected != null) QuietButton("Delete", Modifier.heightIn(min = 48.dp), Red) { selectedId = null; deleteSet(dao, selected) }
-                else QuietButton("Clear", Modifier.heightIn(min = 48.dp)) { weight = ""; reps = "" }
+                if (selected != null) QuietButton("Delete", Modifier.weight(1f).heightIn(min = 48.dp), Red) { selectedId = null; deleteSet(dao, selected) }
+                else QuietButton("Clear", Modifier.weight(1f).heightIn(min = 48.dp)) { weight = ""; reps = "" }
             }
         }
         if (tip != null && today.none { it.done && !it.warmup }) Row(Modifier.fillMaxWidth().card().padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -267,19 +265,24 @@ private fun TrackTab(dao: SetDao, all: List<SetEntry>, mine: List<SetEntry>, lif
 /** Takes a set out, with a way back to exactly where it was. */
 private fun deleteSet(dao: SetDao, set: SetEntry) { keep { dao.delete(listOf(set)) }; Undo.offer("Deleted ${liftText(set)}") { dao.insert(listOf(set)) } }
 
-/** Marks what's in the fields as a warm-up. As tall as the buttons next to it. */
+/** Marks what's in the fields as a warm-up. As tall and as round as the buttons next to it. */
 @Composable
-private fun WarmButton(on: Boolean, turn: () -> Unit) = Box(Modifier.heightIn(min = 48.dp).clip(SmallShape).background(if (on) Pick else FieldBg).border(1.dp, if (on) Pick else Line, SmallShape).toggleable(on, role = Role.Checkbox) { turn() }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-    Text("Warm-up", color = if (on) textOn(Pick) else Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+private fun WarmButton(on: Boolean, modifier: Modifier, turn: () -> Unit) {
+    val plain = !Look.now.glass && !Look.now.you
+    val fill = if (plain) Pick else Accent.copy(alpha = 0.22f); val words = if (plain) textOn(Pick) else Accent
+    Box(modifier.heightIn(min = 48.dp).clip(ButtonShape).background(smooth(if (on) fill else if (plain) FieldBg else Ink.copy(alpha = if (Look.now.dark) 0.11f else 0.07f))).then(if (plain) Modifier.border(1.dp, smooth(if (on) Pick else Line), ButtonShape) else Modifier)
+        .toggleable(on, role = Role.Checkbox) { turn() }.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+        Text("Warm-up", color = smooth(if (on) words else Ink), fontSize = fontSp(14, 15), fontWeight = if (Look.now.glass) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+    }
 }
 
 /** A set you're working on. Tick it off, tap its number to make it a warm-up, tap it to change it, and hold it to move it. What's needed less often is only there while it's open. */
 @Composable
 private fun SetRow(set: SetEntry, number: String, pr: Boolean, chosen: Boolean, handle: Modifier, inReserve: Boolean, up: (() -> Unit)?, down: (() -> Unit)?, comment: () -> Unit, warm: () -> Unit, tap: () -> Unit, tick: () -> Unit) {
-    Column(handle.fillMaxWidth().padding(3.dp).clip(SmallShape).background(if (chosen) AccentDeep else Color.Transparent)) {
+    Column(handle.fillMaxWidth().padding(3.dp).clip(SmallShape).background(smooth(if (chosen) (if (Look.now.glass) Ink.copy(alpha = 0.06f) else AccentDeep) else AccentDeep.copy(alpha = 0f)))) {
         Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(48.dp).clip(SmallShape).clickable(role = Role.Button, onClickLabel = if (set.warmup) "Make it a set that counts" else "Make it a warm-up", onClick = warm), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(28.dp).clip(CircleShape).background(if (set.warmup) Gold.copy(alpha = 0.18f) else FieldBg).border(1.dp, if (set.warmup) Gold else Line, CircleShape), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(28.dp).clip(CircleShape).background(FieldBg).border(1.dp, Line, CircleShape), contentAlignment = Alignment.Center) {
                     Text(number, color = if (set.warmup) Gold else Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
@@ -293,11 +296,10 @@ private fun SetRow(set: SetEntry, number: String, pr: Boolean, chosen: Boolean, 
             }
             Box(Modifier.size(48.dp).padding(3.dp).clip(SmallShape).clickable(onClickLabel = if (set.done) "Mark not done" else "Mark done", role = Role.Checkbox, onClick = tick), contentAlignment = Alignment.Center) { Tick(set.done) }
         }
-        if (chosen) Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            QuietButton(if (set.notes.isBlank()) "Comment" else "Edit Comment", Modifier.weight(1f), onClick = comment)
-            for ((icon, said, go) in listOf(Triple(Ico.Up, "Move up", up), Triple(Ico.Down, "Move down", down)))
-                Box(Modifier.size(52.dp, 46.dp).clip(SmallShape).background(FieldBg).clickable(enabled = go != null, role = Role.Button, onClickLabel = said) { go?.invoke() }, contentAlignment = Alignment.Center) { Icon24(icon, said, if (go != null) Ink else Faint, 20.dp) }
-        }
+        Unfold(chosen) { Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            QuietButton(if (set.notes.isBlank()) "Comment" else "Edit Comment", Modifier.weight(2.2f).heightIn(min = 48.dp), onClick = comment)
+            for ((icon, said, go) in listOf(Triple(Ico.Up, "Move up", up), Triple(Ico.Down, "Move down", down))) QuietSign(icon, said, Modifier.weight(1f), go != null) { go?.invoke() }
+        } }
     }
 }
 

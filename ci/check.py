@@ -503,6 +503,7 @@ def glass():
     sheets('light')
     tour((('Liquid Glass', 'Dark'),))
     sheets('dark')
+    fresh()
     drag()
 
 
@@ -530,8 +531,8 @@ def sheets(mode):
     shot(f'54m_{mode}_sheet', log=True)
     cancel, save, title = find('Cancel'), find('Save'), find('Log Weight')
     expect(cancel and save and title and cancel[2] < title[2] < save[2] and abs(cancel[3] - save[3]) < 30, 'Cancel is at the start of the sheet and Save at its end')
-    sh(f'input swipe 540 {title[3]} 540 {title[3] + 700} 250')
-    time.sleep(1.5)
+    sh(f'input swipe 540 {title[3]} 540 {title[3] + 700} 420')
+    time.sleep(2)
     expect(not find('Cancel'), 'a sheet can be pulled down to close it')
     fresh()
     settings_page('Sleep & Bedtime')
@@ -547,16 +548,6 @@ def sheets(mode):
     shot(f'54o_{mode}_menu', log=True)
     back()
     time.sleep(0.5)
-    first = [x for x in nodes() if x[0] in LIFTS + ('Barbell Bench Press',)]
-    if first:
-        hold(first[0][0])
-        tap('Delete selected', scroll=False)
-        time.sleep(1)
-        shot(f'54p_{mode}_alert', log=True)
-        expect(find('Remove') and find('Cancel'), 'it asks before a workout loses an exercise')
-        tap('Cancel', scroll=False)
-        time.sleep(0.5)
-        back()
     alive('sheets on glass')
 
 
@@ -833,6 +824,12 @@ def glass_log():
     hold(LIFTS[0])
     expect(find('1 selected'), 'selecting works on glass')
     shot('54b_glass_selected')
+    tap('Delete selected', scroll=False)
+    time.sleep(1)
+    shot('54p_glass_alert', log=True)
+    expect(find('Remove') and find('Cancel'), 'it asks before a workout loses an exercise')
+    tap('Cancel', scroll=False)
+    time.sleep(0.6)
     back()
     tap(LIFTS[0], scroll=False)
     time.sleep(1.5)
@@ -893,13 +890,13 @@ def macros():
     expect(shows(' g left', False), 'then what is left')
     shot('58_macros_left')
     tap('Show Percent Share')
-    expect(shows('Carbs ', False) and find('%', False), 'then the shares')
+    expect(shows('Carbs • '), 'then the shares')
     shot('59_macros_share')
     fresh()
     card('Nutrition')
     expect(shows('Percent Share'), 'and it stays that way after a restart')
     tap('Open Food Diary')
-    expect(shows('Fat ', False) and find('%', False), 'also in the diary')
+    expect(shows('Fat • '), 'also in the diary')
     shot('59b_macros_diary')
     tap('Show Consumed / Goal')
 
@@ -1312,6 +1309,11 @@ def workout_parts():
     tap('Save', scroll=False)
     time.sleep(1.5)
     expect(count("SetEntry WHERE exercise='Lat Pulldown' AND rpe=8.0") == 1, 'a set keeps its effort')
+    # The first rest is when Android asks about notifications
+    for no in ('Don’t allow', "Don't allow"):
+        if find(no):
+            tap(no, scroll=False)
+            time.sleep(1)
     tap('Show more', scroll=False)
     time.sleep(0.8)
     tap('Plates')
@@ -1706,16 +1708,25 @@ def meals_and_recipes():
         time.sleep(0.8)
         shot('88_day_' + name.lower(), log=True)
         # The words between the arrows open the choice
-        tap('Day', scroll=False)
+        expect(not find('Day'), 'the day has a name of its own')
+        tap('Today', scroll=False)
         time.sleep(0.8)
-        expect(find('Week') and find('Pick a Date'), f'{name}: day, week and a date are behind one control')
+        expect(find('Day') and find('Week') and find('Pick Date…'), f'{name}: day, week and a date are behind one control')
         if name == 'Macros':
             shot('88_period', log=True)
         tap('Week', scroll=False)
         time.sleep(1.2)
         shot('88_week_' + name.lower(), log=True)
-        expect(find('Week') and not find('Day') and lit(name), f'{name} has its week')
-        tap('Week', scroll=False)
+        expect(find('This Week') and not find('Week') and lit(name), f'{name} has its week')
+        if name != 'Nutrients':
+            # A bar says its number when it's tapped, and lets go again
+            tap('Average, ', exact=False, scroll=False)
+            time.sleep(0.8)
+            shot('88_bar_' + name.lower(), log=True)
+            badge = [x for x in nodes() if x[0].endswith(' kcal') and x[3] < 1300]
+            expect(badge, f'{name}: a tap on a bar shows its exact number: {[x[0] for x in badge]}')
+            tap('Average, ', exact=False, scroll=False)
+        tap('This Week', scroll=False)
         time.sleep(0.8)
         tap('Day', scroll=False)
         time.sleep(0.8)

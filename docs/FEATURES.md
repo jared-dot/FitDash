@@ -38,7 +38,7 @@ The magnifying glass on Home finds foods, recipes, exercises, records, pages and
 
 **Nutrition**, for the day that's open in the diary or for its whole week. The date at the top opens a short list: day, week, back to today, or a calendar. In the diary, the calories and the macros of the summary each lead to their page here
 
-- **Calories**: each day against your goal, your average, how far you are under or over, and the foods with the most.
+- **Calories**: each day against your goal, your average, how far you are under or over, and the foods with the most. Tap a bar of the week, or the one for the average, and its exact number shows. That works for the macros too, with the grams of each.
 - **Nutrients**: a table with what you had, your goal and what's left. 31 nutrients, from fiber and sodium to vitamin B12. A food that doesn't list a nutrient counts as unknown, never as zero, and the page says how many of your foods do. Every nutrient you track is always there, also on a day without any. Tap one for its meals, foods and the last 30 days. **Nutrient Goals**, under the table, sets a minimum, a maximum, a range, or just watches it.
 - **Macros**: how a day splits between protein, carbs and fat as a ring, or a week as bars, next to your goal. Tap a macro for its share of each meal and the foods with the most of it.
 - **Where numbers come from.** Labels and databases are exact. What an AI estimated is marked with ≈, and a total says so when part of it is.

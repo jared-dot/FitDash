@@ -43,7 +43,7 @@ def guide():
     fresh()
     expect(find('Step 3 of 7') and not find('Faithful dark palette'), 'the look that was picked is kept')
     tap('GTA 6', scroll=False)
-    expect(find('Faithful dark palette'), 'and the signature look says that it is always dark')
+    expect(shows('Faithful dark palette'), 'and the signature look says that it is always dark')
     tap('Continue', scroll=False)
     expect(find('Step 4 of 7'), 'then comes the health data')
     shot('43c_guide_health')

@@ -13,6 +13,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.IndicationNodeFactory
@@ -39,6 +41,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -350,7 +353,7 @@ fun BarActions(content: @Composable RowScope.() -> Unit) =
 @Composable
 fun MainButton(text: String, modifier: Modifier = Modifier, color: Color = Accent, enabled: Boolean = true, onClick: () -> Unit) = OnLight {
     val fill = buttonFill(color)
-    Row(modifier.heightIn(min = if (Look.now.glass || Look.now.you) 48.dp else 46.dp).clip(ButtonShape).background(if (enabled) fill else Track).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 18.dp, vertical = 10.dp),
+    Row(modifier.heightIn(min = if (Look.now.glass || Look.now.you) 48.dp else 46.dp).clip(ButtonShape).background(smooth(if (enabled) fill else Track)).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 18.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         Text(text, color = if (enabled) textOnButton(fill) else Muted, fontSize = fontSp(14, 16), fontWeight = if (Look.now.you) FontWeight.Medium else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -368,8 +371,13 @@ fun QuietButton(text: String, modifier: Modifier = Modifier, color: Color = Ink,
     }
 }
 
+/** A button like that with a sign alone. It has the same height and shape, so a row of both lines up. */
+@Composable
+fun QuietSign(icon: Ico, said: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) =
+    Box(modifier.heightIn(min = 48.dp).clip(ButtonShape).quiet().clickable(enabled, role = Role.Button, onClickLabel = said, onClick = onClick), contentAlignment = Alignment.Center) { Icon24(icon, said, if (!enabled) Faint else if (Look.now.glass) Accent else Ink, 20.dp) }
+
 /** An outline in the signature look and in print, a faint fill in the glass template, and the second color in Material You. */
-private fun Modifier.quiet(): Modifier = if (Look.now.you) background(Look.now.pick) else if (Look.now.glass) background(Ink.copy(alpha = if (Look.now.dark) 0.11f else 0.07f)) else border(1.dp, Line, SmallShape)
+private fun Modifier.quiet(): Modifier = if (Look.now.you) background(Look.now.pick) else if (Look.now.glass) background(Ink.copy(alpha = if (Look.now.dark) 0.11f else 0.07f)) else border(1.dp, Line, ButtonShape)
 
 /** What separates groups: the slate strip of the in-game phone, or a heading in the template's own style. */
 @Composable
@@ -407,18 +415,23 @@ fun TopBar(title: String, back: () -> Unit, backLabel: String = "Back", subtitle
 
 /** Segmented control, white on black in the signature look. In the glass template it's a capsule with a plate on it, like the bar at the bottom. */
 @Composable
-fun Segments(options: List<String>, selected: Int, modifier: Modifier = Modifier, compact: Boolean = false, enabled: Boolean = true, pick: (Int) -> Unit) {
+fun Segments(options: List<String>, selected: Int, modifier: Modifier = Modifier, compact: Boolean = false, enabled: Boolean = true, from: Int = selected, pick: (Int) -> Unit) {
     if (Look.now.you) { ConnectedButtons(options, selected, modifier, compact, enabled, pick); return }
     val glass = Look.now.glass
     val inBar = floats()
-    val inner = if (glass) Pill else RoundedCornerShape((smallRadius - 2.dp).coerceAtLeast(6.dp))
-    Row(modifier.fillMaxWidth().then(if (!glass) Modifier.clip(SmallShape).background(FieldBg).border(1.dp, Line, SmallShape) else if (inBar) Modifier.chrome(Pill) else Modifier.clip(Pill).background(Ink.copy(alpha = 0.07f))).padding(3.dp)) {
+    val round = (smallRadius - 2.dp).coerceAtLeast(6.dp)
+    val inner = if (glass) Pill else RoundedCornerShape(round)
+    val fill = if (!enabled) Track else if (glass && inBar) Ink.copy(alpha = if (Look.now.dark) 0.18f else 0.11f) else Pick
+    // One plate that slides to what's picked. `from` is where it was, for tabs that open a page of their own.
+    val at = remember { Animatable(from.toFloat()) }
+    LaunchedEffect(selected) { at.animateTo(selected.toFloat(), spring(0.84f, 560f)) }
+    Row(modifier.fillMaxWidth().then(if (!glass) Modifier.clip(SmallShape).background(FieldBg).border(1.dp, Line, SmallShape) else if (inBar) Modifier.chrome(Pill) else Modifier.clip(Pill).background(Ink.copy(alpha = 0.07f))).padding(3.dp)
+        .drawBehind { if (selected >= 0) { val wide = size.width / options.size; drawRoundRect(fill, Offset(wide * at.value.coerceIn(0f, options.size - 1f), 0f), Size(wide, size.height), CornerRadius(if (glass) size.height / 2 else round.toPx())) } }) {
         options.forEachIndexed { i, label ->
             val on = i == selected
-            val fill = if (!enabled) Track else if (glass && inBar) Ink.copy(alpha = if (Look.now.dark) 0.18f else 0.11f) else Pick
-            Text(label, Modifier.weight(1f).clip(inner).background(if (on) fill else Color.Transparent)
-                .semantics { this.selected = on }.clickable(enabled, role = Role.Tab) { pick(i) }.padding(vertical = if (compact) 7.dp else 10.dp),
-                color = if (on) (if (glass && enabled) Ink else textOn(fill)) else if (enabled) Muted else Faint, fontSize = 14.sp, fontWeight = if (glass && on) FontWeight.SemiBold else FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 1)
+            Text(label, Modifier.weight(1f).clip(inner)
+                .semantics { this.selected = on }.clickable(enabled, role = Role.Tab) { pick(i) }.heightIn(min = if (compact) 40.dp else 44.dp).padding(horizontal = 2.dp).wrapContentHeight(),
+                color = smooth(if (on) (if (glass && enabled) Ink else textOn(fill)) else if (enabled) Muted else Faint), fontSize = 14.sp, fontWeight = if (glass && on) FontWeight.SemiBold else FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 1)
         }
     }
 }
@@ -594,9 +607,13 @@ fun Switcher(on: Boolean, said: String?, enabled: Boolean = true, change: (Boole
 @Composable
 fun Tick(on: Boolean, modifier: Modifier = Modifier) {
     // Round on an iPhone, and nearly square in Material
-    val shape = if (Look.now.glass) CircleShape else if (Look.now.you) RoundedCornerShape(3.dp) else RoundedCornerShape(5.dp)
-    Box(modifier.size(if (Look.now.you) 20.dp else 24.dp).clip(shape).background(if (on) Toggle else Color.Transparent).border(1.5.dp, if (on) Toggle else Faint, shape),
-        contentAlignment = Alignment.Center) { if (on) Icon24(Ico.Check, null, textOn(Toggle), 18.dp) }
+    val glass = Look.now.glass
+    val shape = if (glass) CircleShape else if (Look.now.you) RoundedCornerShape(3.dp) else RoundedCornerShape(5.dp)
+    // In glass it's a tint with the sign in color. A whole column of filled ones would be the loudest thing on the page.
+    val fill = if (glass) Toggle.copy(alpha = 0.2f) else Toggle
+    val there by animateFloatAsState(if (on) 1f else 0f, spring(0.62f, 900f), label = "tick")
+    Box(modifier.size(if (Look.now.you) 20.dp else 24.dp).clip(shape).background(smooth(if (on) fill else fill.copy(alpha = 0f))).border(1.5.dp, smooth(if (on) (if (glass) Color.Transparent else Toggle) else Faint), shape),
+        contentAlignment = Alignment.Center) { if (there > 0.01f) Box(Modifier.graphicsLayer { alpha = there.coerceIn(0f, 1f); val s = 0.5f + 0.5f * there; scaleX = s; scaleY = s }) { Icon24(Ico.Check, null, if (glass) Toggle else textOn(Toggle), if (glass) 16.dp else 18.dp, pen = if (glass) 2.5f else 1.9f) } }
 }
 
 /** Minus, value, plus: the FitNotes number control. */
@@ -626,7 +643,7 @@ private fun StepKey(sign: String, label: String, onClick: () -> Unit) {
 @Composable
 fun Bar(fraction: Float, color: Color, modifier: Modifier = Modifier.fillMaxWidth().height(10.dp), track: Color = Track) {
     Box(modifier.clip(CircleShape).background(track)) {
-        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().background(fillOf(color), CircleShape))
+        Box(Modifier.fillMaxWidth(smooth(fraction.coerceIn(0f, 1f))).fillMaxHeight().background(fillOf(color), CircleShape))
     }
 }
 
